@@ -4,6 +4,8 @@ import android.app.NativeActivity;
 import android.content.*;
 import android.content.pm.ActivityInfo;
 import android.os.*;
+import android.view.Surface;
+import android.view.WindowManager;
 
 import androidx.core.content.ContextCompat;
 
@@ -69,6 +71,35 @@ public class ClientActivity extends SDLActivity {
 		}
 
 		super.onCreate(savedInstanceState);
+		requestHighRefreshRate();
+		if(mSurface != null) {
+			mSurface.postDelayed(this::requestHighRefreshRate, 1500);
+			mSurface.postDelayed(this::requestHighRefreshRate, 4000);
+			mSurface.postDelayed(this::requestHighRefreshRate, 8000);
+		}
+	}
+
+	private void requestHighRefreshRate() {
+		if(Build.VERSION.SDK_INT < Build.VERSION_CODES.R || mSurface == null) {
+			return;
+		}
+		WindowManager.LayoutParams attributes = getWindow().getAttributes();
+		attributes.preferredRefreshRate = 120.0f;
+		getWindow().setAttributes(attributes);
+		Surface surface = mSurface.getHolder().getSurface();
+		if(surface != null && surface.isValid()) {
+			if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+				surface.setFrameRate(120.0f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ALWAYS);
+			} else {
+				surface.setFrameRate(120.0f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+			}
+		}
+	}
+
+	@Override
+	protected void onResume() {
+		super.onResume();
+		requestHighRefreshRate();
 	}
 
 	private static String[] appendArgument(String[] arguments, String argument) {

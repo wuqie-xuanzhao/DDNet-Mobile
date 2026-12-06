@@ -69,6 +69,7 @@ class LobbyActivity : ComponentActivity() {
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
+		requestHighRefreshRate()
 		settingsStore = LobbySettingsStore(this)
 		friendsStore = FriendsStore(this)
 		WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -79,9 +80,16 @@ class LobbyActivity : ComponentActivity() {
 		}
 	}
 
+	private fun requestHighRefreshRate() {
+		val attributes = window.attributes
+		attributes.preferredRefreshRate = 120f
+		window.attributes = attributes
+	}
+
 	private fun launchSpectate(server: ServerInfo, settings: LobbySettings) {
 		stopStaleClientProcess()
 		val commands = arrayOf(
+			"gfx_fullscreen 1",
 			"cl_spectate_on_join ${if(settings.autoSpectate) 1 else 0}",
 			"cl_spectate_hide_touch_controls ${if(settings.hideHud) 1 else 0}",
 			"connect ${server.address}",
