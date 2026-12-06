@@ -1,39 +1,21 @@
 package org.ddnet.client;
 
-import android.app.NativeActivity;
 import android.content.*;
 import android.content.pm.ActivityInfo;
 import android.os.*;
 import android.view.Surface;
+import android.view.SurfaceHolder;
 import android.view.WindowManager;
-
-import androidx.core.content.ContextCompat;
+import android.widget.Toast;
 
 import org.libsdl.app.SDLActivity;
+import java.nio.charset.StandardCharsets;
 
 public class ClientActivity extends SDLActivity {
 
 	private static final int COMMAND_RESTART_APP = SDLActivity.COMMAND_USER + 1;
 
-	private String[] launchArguments = new String[0];
-
-	private final Object serverServiceMonitor = new Object();
-	private Messenger serverServiceMessenger = null;
-	private final ServiceConnection serverServiceConnection = new ServiceConnection() {
-		@Override
-		public void onServiceConnected(ComponentName name, IBinder service) {
-			synchronized(serverServiceMonitor) {
-				serverServiceMessenger = new Messenger(service);
-			}
-		}
-
-		@Override
-		public void onServiceDisconnected(ComponentName name) {
-			synchronized(serverServiceMonitor) {
-				serverServiceMessenger = null;
-			}
-		}
-	};
+	private int frameRate = 120;
 
 	@Override
 	protected String[] getLibraries() {
@@ -46,36 +28,16 @@ public class ClientActivity extends SDLActivity {
 	public void onCreate(Bundle savedInstanceState) {
 		setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
 
-		Intent intent = getIntent();
-		if(intent != null) {
-			String connectCommand = intent.getStringExtra("connect-command");
-			if(connectCommand != null && !connectCommand.isEmpty()) {
-				launchArguments = appendArgument(launchArguments, connectCommand);
-			}
-			String[] extraCommands = intent.getStringArrayExtra("extra-commands");
-			if(extraCommands != null) {
-				for(String command : extraCommands) {
-					if(command != null && !command.isEmpty()) {
-						launchArguments = appendArgument(launchArguments, command);
-					}
-				}
-			}
-			String gfxBackend = intent.getStringExtra("gfx-backend");
-			if(gfxBackend != null) {
-				if(gfxBackend.equals("Vulkan")) {
-					launchArguments = appendArgument(launchArguments, "gfx_backend Vulkan");
-				} else if(gfxBackend.equals("GLES")) {
-					launchArguments = appendArgument(launchArguments, "gfx_backend GLES");
-				}
-			}
-		}
+		frameRate = Math.max(30, getIntent().getIntExtra(ClientSession.FRAME_RATE, 120));
 
 		super.onCreate(savedInstanceState);
 		requestHighRefreshRate();
 		if(mSurface != null) {
-			mSurface.postDelayed(this::requestHighRefreshRate, 1500);
-			mSurface.postDelayed(this::requestHighRefreshRate, 4000);
-			mSurface.postDelayed(this::requestHighRefreshRate, 8000);
+			mSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
+				public void surfaceCreated(SurfaceHolder holder) { requestHighRefreshRate(); }
+				public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { requestHighRefreshRate(); }
+				public void surfaceDestroyed(SurfaceHolder holder) {}
+			});
 		}
 	}
 
@@ -84,14 +46,14 @@ public class ClientActivity extends SDLActivity {
 			return;
 		}
 		WindowManager.LayoutParams attributes = getWindow().getAttributes();
-		attributes.preferredRefreshRate = 120.0f;
+		attributes.preferredRefreshRate = frameRate;
 		getWindow().setAttributes(attributes);
 		Surface surface = mSurface.getHolder().getSurface();
 		if(surface != null && surface.isValid()) {
 			if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-				surface.setFrameRate(120.0f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ALWAYS);
+				surface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ALWAYS);
 			} else {
-				surface.setFrameRate(120.0f, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+				surface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
 			}
 		}
 	}
@@ -102,26 +64,21 @@ public class ClientActivity extends SDLActivity {
 		requestHighRefreshRate();
 	}
 
-	private static String[] appendArgument(String[] arguments, String argument) {
-		String[] newArguments = new String[arguments.length + 1];
-		System.arraycopy(arguments, 0, newArguments, 0, arguments.length);
-		newArguments[arguments.length] = argument;
-		return newArguments;
+	private static byte[] utf8(String value) {
+		return value == null ? new byte[0] : value.getBytes(StandardCharsets.UTF_8);
 	}
 
-	@Override
-	protected void onDestroy() {
-		super.onDestroy();
-		synchronized(serverServiceMonitor) {
-			if(serverServiceMessenger != null) {
-				unbindService(serverServiceConnection);
-			}
-		}
-	}
+	public static native void nativeConfigureSession(byte[] server, byte[] name, byte[] clan,
+		byte[] demo, int frameRate, boolean autoSpectate, boolean hideHud);
 
 	@Override
-	protected String[] getArguments() {
-		return launchArguments;
+	protected void main() {
+		Intent request = getIntent();
+		nativeConfigureSession(utf8(request.getStringExtra(ClientSession.SERVER)),
+			utf8(request.getStringExtra(ClientSession.FOLLOW_NAME)), utf8(request.getStringExtra(ClientSession.FOLLOW_CLAN)),
+			utf8(request.getStringExtra(ClientSession.DEMO)), frameRate,
+			request.getBooleanExtra(ClientSession.AUTO_SPECTATE, true), request.getBooleanExtra(ClientSession.HIDE_HUD, false));
+		super.main();
 	}
 
 	@Override
@@ -146,36 +103,16 @@ public class ClientActivity extends SDLActivity {
 	}
 
 	// Called from native code, see android_main.cpp
-	public void startServer(String[] arguments) {
-		synchronized(serverServiceMonitor) {
-			if(serverServiceMessenger != null) {
+	public void finishWithMessage(byte[] utf8Message) {
+		runOnUiThread(() -> {
+			if(isFinishing()) {
 				return;
 			}
-			Intent startIntent = ServerService.createStartIntent(this, arguments);
-			ContextCompat.startForegroundService(this, startIntent);
-			bindService(startIntent, serverServiceConnection, 0);
-		}
+			if(utf8Message.length != 0) {
+				Toast.makeText(this, new String(utf8Message, StandardCharsets.UTF_8), Toast.LENGTH_SHORT).show();
+			}
+			finish();
+		});
 	}
 
-	// Called from native code, see android_main.cpp
-	public void executeCommand(String command) {
-		synchronized(serverServiceMonitor) {
-			if(serverServiceMessenger == null) {
-				return;
-			}
-			try {
-				serverServiceMessenger.send(ServerService.createExecuteCommandMessage(command));
-			} catch (RemoteException e) {
-				// Connection broken
-				unbindService(serverServiceConnection);
-			}
-		}
-	}
-
-	// Called from native code, see android_main.cpp
-	public boolean isServerRunning() {
-		synchronized(serverServiceMonitor) {
-			return serverServiceMessenger != null;
-		}
-	}
 }

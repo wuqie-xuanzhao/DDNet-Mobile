@@ -6,7 +6,20 @@
 #error "This header should only be included when compiling for Android"
 #endif
 
-#include <cstddef>
+#include <string>
+
+struct CAndroidSession
+{
+	std::string m_Server;
+	std::string m_FollowName;
+	std::string m_FollowClan;
+	std::string m_Demo;
+	int m_FrameRate = 120;
+	bool m_AutoSpectate = true;
+	bool m_HideHud = false;
+};
+
+const CAndroidSession &AndroidSession();
 
 /**
  * @defgroup Android Android
@@ -46,36 +59,12 @@ const char *InitAndroid();
 void RestartAndroidApp();
 
 /**
- * Starts the local server as an Android service.
+ * Closes the game activity and returns to the lobby.
  *
  * @ingroup Android
  *
- * This will request the notification-permission as it is required for
- * foreground services to show a notification.
- *
- * @param ppArguments Array of arguments to pass to the server on launch.
- * @param NumArguments The number of arguments.
- *
- * @return `true` on success, `false` on error.
+ * @param pReason Short message shown to the user before the activity closes.
  */
-bool StartAndroidServer(const char **ppArguments, size_t NumArguments);
-
-/**
- * Adds a command to the execution queue of the local server.
- *
- * @ingroup Android
- *
- * @param pCommand The command to enqueue.
- */
-void ExecuteAndroidServerCommand(const char *pCommand);
-
-/**
- * Returns whether the local server and its Android service are running.
- *
- * @ingroup Android
- *
- * @return `true` if the server is running, `false` if the server is stopped.
- */
-bool IsAndroidServerRunning();
+void FinishAndroidApp(const char *pReason);
 
 #endif // ANDROID_ANDROID_MAIN_H

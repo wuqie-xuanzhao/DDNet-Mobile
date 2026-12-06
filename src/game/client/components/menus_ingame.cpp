@@ -42,6 +42,34 @@
 
 using namespace std::chrono_literals;
 
+#if defined(CONF_PLATFORM_ANDROID)
+void CMenus::RenderMobileSpectatorMenu(CUIRect MainView)
+{
+	CUIRect Panel, Button;
+	MainView.HSplitTop(44.0f, &Panel, nullptr);
+	Panel.VMargin(std::max(0.0f, (Panel.w - 380.0f) / 2.0f), &Panel);
+	Panel.Draw(ColorRGBA(0.05f, 0.07f, 0.09f, 0.9f), IGraphics::CORNER_ALL, 10.0f);
+	Panel.Margin(5.0f, &Panel);
+
+	static CButtonContainer s_Resume, s_Record, s_Disconnect;
+	Panel.VSplitLeft(Panel.w * 0.30f, &Button, &Panel);
+	if(DoButton_Menu(&s_Resume, Localize("Resume"), 0, &Button))
+		SetActive(false);
+	Panel.VSplitLeft(Panel.w * 0.53f, &Button, &Panel);
+	auto *pRecorder = DemoRecorder(RECORDER_MANUAL);
+	const bool Recording = pRecorder->IsRecording();
+	if(DoButton_Menu(&s_Record, Recording ? Localize("Stop record") : Localize("Record demo"), 0, &Button))
+	{
+		if(Recording)
+			pRecorder->Stop(IDemoRecorder::EStopMode::KEEP_FILE);
+		else
+			Client()->DemoRecorder_Start(GameClient()->Map()->BaseName(), true, RECORDER_MANUAL);
+	}
+	if(DoButton_Menu(&s_Disconnect, Localize("Disconnect"), 0, &Panel))
+		Client()->Disconnect();
+}
+#endif
+
 void CMenus::RenderGame(CUIRect MainView)
 {
 	CUIRect Button, ButtonBars, ButtonBar, ButtonBar2;

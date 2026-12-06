@@ -58,11 +58,11 @@ sed -i "s/\"DDNet\"/\"${APK_BASENAME}\"/g" src/main/AndroidManifest.xml
 sed -i "s/org.ddnet.client/${APK_PACKAGE_NAME}/g" src/main/AndroidManifest.xml
 
 if [ "${APK_PACKAGE_FOLDER}" != "org/ddnet/client" ]; then
+	mkdir -p "$(dirname "src/main/java/${APK_PACKAGE_FOLDER}")"
 	mv src/main/java/org/ddnet/client src/main/java/"${APK_PACKAGE_FOLDER}"
 fi
 
-sed -i "s/org.ddnet.client/${APK_PACKAGE_NAME}/g" src/main/java/"${APK_PACKAGE_FOLDER}"/ClientActivity.java
-sed -i "s/org.ddnet.client/${APK_PACKAGE_NAME}/g" src/main/java/"${APK_PACKAGE_FOLDER}"/ServerService.java
+sed -i "s/org\.ddnet\.client/${APK_PACKAGE_NAME}/g" src/main/java/"${APK_PACKAGE_FOLDER}"/*.java src/main/java/"${APK_PACKAGE_FOLDER}"/*.kt
 sed -i "s/org.ddnet.client/${APK_PACKAGE_NAME}/g" proguard-rules.pro
 
 # Disable HID manager as we compile SDL without hidapi and libusb support
@@ -76,11 +76,5 @@ function build_gradle() {
 	./gradlew --warning-mode all "$1"
 }
 
-if [[ "${APK_BUILD_TYPE}" == "Debug" ]]; then
-	build_gradle builddebug
-	build_gradle assembleDebug
-else
-	build_gradle buildrelease
-	build_gradle assembleRelease
-fi
+build_gradle "assemble${APK_BUILD_TYPE}"
 cp build/outputs/apk/"$RELEASE_TYPE_NAME"/"$APK_BASENAME"-"$RELEASE_TYPE_NAME".apk "$APK_BASENAME".apk

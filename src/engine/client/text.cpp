@@ -327,6 +327,7 @@ private:
 	// Font faces
 	FT_Face m_DefaultFace = nullptr;
 	FT_Face m_IconFace = nullptr;
+	FT_Face m_MobileSpectatorIconFace = nullptr;
 	FT_Face m_VariantFace = nullptr;
 	FT_Face m_SelectedFace = nullptr;
 	std::vector<FT_Face> m_vFallbackFaces;
@@ -691,7 +692,15 @@ public:
 		case EFontPreset::ICON_FONT:
 			m_SelectedFace = m_IconFace;
 			break;
+		case EFontPreset::MOBILE_SPECTATOR_ICONS:
+			m_SelectedFace = m_MobileSpectatorIconFace;
+			break;
 		}
+	}
+
+	void SetMobileSpectatorIconFace()
+	{
+		m_MobileSpectatorIconFace = GetFaceByName("Phosphor-Bold");
 	}
 
 	void Clear()
@@ -1328,6 +1337,21 @@ public:
 		}
 
 		json_value_free(pJsonData);
+#if defined(CONF_PLATFORM_ANDROID)
+		const char *pMobileIcons = "fonts/Phosphor-Bold.ttf";
+		void *pMobileFontData;
+		unsigned MobileFontSize;
+		if(Storage()->ReadFile(pMobileIcons, IStorage::TYPE_ALL, &pMobileFontData, &MobileFontSize))
+		{
+			if(LoadFontCollection(pMobileIcons, static_cast<FT_Byte *>(pMobileFontData), MobileFontSize))
+			{
+				m_vpFontData.push_back(pMobileFontData);
+				m_pGlyphMap->SetMobileSpectatorIconFace();
+			}
+			else
+				free(pMobileFontData);
+		}
+#endif
 		return Success;
 	}
 

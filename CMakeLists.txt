@@ -2720,6 +2720,12 @@ if(CLIENT)
     components/menus_settings_tee7.cpp
     components/menus_start.cpp
     components/menus_start.h
+    components/mobile_back.h
+    components/mobile_spectator.cpp
+    components/mobile_spectator.h
+    components/mobile_spectator_controls.h
+    components/mobile_touch_rules.h
+    components/mobile_vote_bar.h
     components/motd.cpp
     components/motd.h
     components/nameplates.cpp

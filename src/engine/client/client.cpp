@@ -448,6 +448,13 @@ void CClient::SetState(EClientState State)
 	m_StateStartTime = time_get();
 	GameClient()->OnStateChange(m_State, OldState);
 
+#if defined(CONF_PLATFORM_ANDROID)
+	// Spectator-only build: leaving a server always returns to the portrait lobby
+	// instead of showing the in-game main menu.
+	if(State == IClient::STATE_OFFLINE && OldState >= IClient::STATE_CONNECTING && OldState < IClient::STATE_QUITTING)
+		FinishAndroidApp(ErrorString());
+#endif
+
 	if(State == IClient::STATE_OFFLINE && m_ReconnectTime == 0)
 	{
 		if(g_Config.m_ClReconnectFull > 0 && (str_find_nocase(ErrorString(), "full") || str_find_nocase(ErrorString(), "reserved")))
@@ -3346,7 +3353,12 @@ void CClient::Run()
 		{
 			const char *pError = DemoPlayer_Play(m_aCmdPlayDemo, IStorage::TYPE_ALL_OR_ABSOLUTE);
 			if(pError)
+			{
 				log_error("demo_player", "playing passed demo file '%s' failed: %s", m_aCmdPlayDemo, pError);
+#if defined(CONF_PLATFORM_ANDROID)
+				FinishAndroidApp(pError);
+#endif
+			}
 			m_aCmdPlayDemo[0] = 0;
 		}
 
@@ -5190,6 +5202,21 @@ int main(int argc, const char **argv)
 	pConsole->SetUnknownCommandCallback(UnknownArgumentCallback, pClient);
 	pConsole->ParseArguments(argc - 1, &argv[1]);
 	pConsole->SetUnknownCommandCallback(IConsole::EmptyUnknownCommandCallback, nullptr);
+
+#if defined(CONF_PLATFORM_ANDROID)
+	const CAndroidSession &Session = AndroidSession();
+	g_Config.m_GfxFullscreen = 1;
+	g_Config.m_ClShowWelcome = 0;
+	g_Config.m_ClRefreshRate = Session.m_FrameRate;
+	g_Config.m_GfxRefreshRate = Session.m_FrameRate;
+	g_Config.m_ClSpectateOnJoin = Session.m_AutoSpectate || !Session.m_FollowName.empty();
+	g_Config.m_ClSpectateHideTouchControls = Session.m_HideHud;
+	str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
+	if(!Session.m_Demo.empty())
+		pClient->HandleDemoPath(Session.m_Demo.c_str());
+	else if(!Session.m_Server.empty())
+		pClient->HandleConnectLink(Session.m_Server.c_str());
+#endif
 
 	if(pSteam->GetConnectAddress())
 	{

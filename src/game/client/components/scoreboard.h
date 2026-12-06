@@ -106,6 +106,8 @@ public:
 	void OnShutdown() override;
 	void OnWindowResize() override;
 	void OnRender() override;
+	void SetActive(bool Active) { m_Active = Active; }
+	bool MobilePanelContains(vec2 Position);
 	void OnRelease() override;
 	bool OnCursorMove(float x, float y, IInput::ECursorType CursorType) override;
 	bool OnInput(const IInput::CEvent &Event) override;

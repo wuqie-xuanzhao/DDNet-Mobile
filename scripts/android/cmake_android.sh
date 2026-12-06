@@ -163,7 +163,7 @@ function build_for_type() {
 		-DANDROID_PACKAGE_NAME_JNI="${PACKAGE_NAME//./_}" \
 		-DIPO="${build_ipo}" \
 		-DPREFER_BUNDLED_LIBS=ON \
-		-DSERVER=ON \
+		-DSERVER=OFF \
 		-DTOOLS=OFF \
 		-DVULKAN=ON \
 		-DVIDEORECORDER=OFF
@@ -171,7 +171,7 @@ function build_for_type() {
 		cd "${BUILD_FOLDER}/$ANDROID_SUB_BUILD_DIR/$1"
 		# We want word splitting
 		# shellcheck disable=SC2086
-		cmake --build . --target game-client game-server $BUILD_FLAGS
+		cmake --build . --target game-client $BUILD_FLAGS
 	)
 }
 
@@ -232,7 +232,7 @@ log_info "Copying libraries..."
 function copy_libs() {
 	mkdir -p "lib/$2"
 	cp "$ANDROID_SUB_BUILD_DIR/$1/libDDNet.so" "lib/$2"
-	cp "$ANDROID_SUB_BUILD_DIR/$1/libDDNet-Server.so" "lib/$2"
+	rm -f "lib/$2/libDDNet-Server.so"
 }
 
 if [[ "${ANDROID_BUILD}" == "arm" || "${ANDROID_BUILD}" == "all" ]]; then
@@ -260,6 +260,12 @@ log_info "Copying data folder..."
 rm -rf assets/asset_integrity_files/data
 mkdir -p assets/asset_integrity_files
 cp -R "$ANDROID_SUB_BUILD_DIR/$ANDROID_BUILD_DUMMY/data" ./assets/asset_integrity_files
+DATA_DIR=assets/asset_integrity_files/data
+cp ../scripts/android/files/Phosphor-Bold.ttf ../scripts/android/files/Phosphor-LICENSE.txt "$DATA_DIR/fonts/"
+cp -R "$DATA_DIR/editor/entities_clear" "$DATA_DIR/mapres/"
+cp "$DATA_DIR/editor/speed_arrow_array.png" "$DATA_DIR/mapres/"
+rm -rf "$DATA_DIR/maps" "$DATA_DIR/maps7" "$DATA_DIR/editor"
+rm -f "$DATA_DIR/autoexec_server.cfg" "$DATA_DIR/touch_controls_spectator.json"
 
 log_info "Creating integrity index file..."
 python3 "${SCRIPT_DIR}/generate_asset_integrity_index.py"

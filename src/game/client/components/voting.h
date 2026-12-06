@@ -59,6 +59,9 @@ public:
 	int SecondsLeft() const;
 	bool IsVoting() const { return m_Closetime != 0; }
 	int TakenChoice() const { return m_Voted; }
+	int TotalCount() const { return m_Total; }
+	int YesCount() const { return m_Yes; }
+	int NoCount() const { return m_No; }
 	const char *VoteDescription() const { return m_aDescription; }
 	const char *VoteReason() const { return m_aReason; }
 	bool IsReceivingOptions() const { return m_ReceivingOptions; }

@@ -61,6 +61,7 @@ enum class EFontPreset
 {
 	DEFAULT_FONT,
 	ICON_FONT,
+	MOBILE_SPECTATOR_ICONS,
 };
 
 enum ETextCursorSelectionMode

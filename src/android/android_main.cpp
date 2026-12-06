@@ -4,7 +4,6 @@
 #include <base/hash.h>
 #include <base/io.h>
 #include <base/log.h>
-#include <base/sphore.h>
 #include <base/str.h>
 
 #include <engine/shared/linereader.h>
@@ -257,92 +256,48 @@ void RestartAndroidApp()
 	SDL_SendAndroidMessage(COMMAND_RESTART_APP, 0);
 }
 
-// Result of an SDL_RequestAndroidPermission call, which is answered asynchronously.
-class CPermissionRequest
-{
-public:
-	CSemaphore m_Semaphore;
-	bool m_Granted = false;
-};
+static CAndroidSession gs_AndroidSession;
 
-static void PermissionRequestCallback(void *pUser, const char *pPermission, bool Granted)
+const CAndroidSession &AndroidSession()
 {
-	CPermissionRequest *pRequest = static_cast<CPermissionRequest *>(pUser);
-	pRequest->m_Granted = Granted;
-	pRequest->m_Semaphore.Signal();
+	return gs_AndroidSession;
 }
 
-bool StartAndroidServer(const char **ppArguments, size_t NumArguments)
+static std::string CopyUtf8(JNIEnv *pEnv, jbyteArray Value)
 {
-	// We need the notification-permission to show a notification for the foreground service.
-	// We use SDL for this instead of doing it on the Java side because we can simply wait
-	// until the user made a choice, which is easier to handle. Only Android 13 (API 33) and
-	// newer support requesting this permission at runtime.
-	if(SDL_GetAndroidSDKVersion() >= 33)
-	{
-		CPermissionRequest Request;
-		if(!SDL_RequestAndroidPermission("android.permission.POST_NOTIFICATIONS", PermissionRequestCallback, &Request))
-		{
-			return false;
-		}
-		Request.m_Semaphore.Wait();
-		if(!Request.m_Granted)
-		{
-			return false;
-		}
-	}
-
-	JNIEnv *pEnv = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
-	jobject Activity = (jobject)SDL_GetAndroidActivity();
-	jclass ActivityClass = pEnv->GetObjectClass(Activity);
-
-	jclass StringClass = pEnv->FindClass("java/lang/String");
-	jobjectArray ArgumentsArray = pEnv->NewObjectArray(NumArguments, StringClass, nullptr);
-	pEnv->DeleteLocalRef(StringClass);
-	for(size_t ArgumentIndex = 0; ArgumentIndex < NumArguments; ArgumentIndex++)
-	{
-		jstring ArgumentString = pEnv->NewStringUTF(ppArguments[ArgumentIndex]);
-		pEnv->SetObjectArrayElement(ArgumentsArray, ArgumentIndex, ArgumentString);
-		pEnv->DeleteLocalRef(ArgumentString);
-	}
-
-	jmethodID MethodId = pEnv->GetMethodID(ActivityClass, "startServer", "([Ljava/lang/String;)V");
-	pEnv->CallVoidMethod(Activity, MethodId, ArgumentsArray);
-
-	pEnv->DeleteLocalRef(ArgumentsArray);
-	pEnv->DeleteLocalRef(Activity);
-	pEnv->DeleteLocalRef(ActivityClass);
-
-	return true;
-}
-
-void ExecuteAndroidServerCommand(const char *pCommand)
-{
-	JNIEnv *pEnv = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
-	jobject Activity = (jobject)SDL_GetAndroidActivity();
-	jclass ActivityClass = pEnv->GetObjectClass(Activity);
-
-	jstring Command = pEnv->NewStringUTF(pCommand);
-
-	jmethodID MethodId = pEnv->GetMethodID(ActivityClass, "executeCommand", "(Ljava/lang/String;)V");
-	pEnv->CallVoidMethod(Activity, MethodId, Command);
-
-	pEnv->DeleteLocalRef(Command);
-	pEnv->DeleteLocalRef(Activity);
-	pEnv->DeleteLocalRef(ActivityClass);
-}
-
-bool IsAndroidServerRunning()
-{
-	JNIEnv *pEnv = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
-	jobject Activity = (jobject)SDL_GetAndroidActivity();
-	jclass ActivityClass = pEnv->GetObjectClass(Activity);
-
-	jmethodID MethodId = pEnv->GetMethodID(ActivityClass, "isServerRunning", "()Z");
-	const bool Result = pEnv->CallBooleanMethod(Activity, MethodId);
-
-	pEnv->DeleteLocalRef(Activity);
-	pEnv->DeleteLocalRef(ActivityClass);
-
+	std::string Result(pEnv->GetArrayLength(Value), '\0');
+	if(!Result.empty())
+		pEnv->GetByteArrayRegion(Value, 0, Result.size(), reinterpret_cast<jbyte *>(Result.data()));
 	return Result;
+}
+
+#define DDNET_CLIENT_JNI_IMPL(Package, Method) Java_##Package##_ClientActivity_##Method
+#define DDNET_CLIENT_JNI(Package, Method) DDNET_CLIENT_JNI_IMPL(Package, Method)
+
+extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeConfigureSession)(
+	JNIEnv *pEnv, jclass Class, jbyteArray Server, jbyteArray Name, jbyteArray Clan, jbyteArray Demo,
+	jint FrameRate, jboolean AutoSpectate, jboolean HideHud)
+{
+	gs_AndroidSession = {CopyUtf8(pEnv, Server), CopyUtf8(pEnv, Name), CopyUtf8(pEnv, Clan),
+		CopyUtf8(pEnv, Demo), FrameRate, AutoSpectate == JNI_TRUE, HideHud == JNI_TRUE};
+}
+
+void FinishAndroidApp(const char *pReason)
+{
+	JNIEnv *pEnv = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
+	jobject Activity = (jobject)SDL_GetAndroidActivity();
+	if(Activity == nullptr)
+		return;
+	jclass ActivityClass = pEnv->GetObjectClass(Activity);
+
+	jmethodID MethodId = pEnv->GetMethodID(ActivityClass, "finishWithMessage", "([B)V");
+	const int Length = pReason != nullptr ? str_length(pReason) : 0;
+	jbyteArray Reason = pEnv->NewByteArray(Length);
+	if(Length != 0)
+		pEnv->SetByteArrayRegion(Reason, 0, Length, reinterpret_cast<const jbyte *>(pReason));
+	pEnv->CallVoidMethod(Activity, MethodId, Reason);
+
+	pEnv->DeleteLocalRef(Reason);
+	pEnv->DeleteLocalRef(Activity);
+	pEnv->DeleteLocalRef(ActivityClass);
 }

@@ -2,8 +2,8 @@
 param(
 	[ValidateSet('x86_64', 'arm64-v8a', 'all')]
 	[string]$Abi = 'all',
-	[ValidateSet('Debug')]
-	[string]$BuildType = 'Debug'
+	[ValidateSet('Debug', 'RelWithDebInfo', 'Release')]
+	[string]$BuildType = 'RelWithDebInfo'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,11 +47,13 @@ $env:ANDROID_SDK_ROOT = $androidHome
 $env:ANDROID_NDK_HOME = $ndk.FullName
 $env:JAVA_HOME = $javaHome
 $env:PATH = "$($javaHome)\bin;$($ndk.FullName)\toolchains\llvm\prebuilt\windows-x86_64\bin;$($env:USERPROFILE)\.cargo\bin;$env:PATH"
-$gradleHome = if($env:GRADLE_HOME) { $env:GRADLE_HOME } else { Join-Path $root 'build-android/tools/gradle-8.14.3' }
+$gradleVersion = '9.3.1'
+$gradleDistribution = "gradle-$gradleVersion-bin.zip"
+$gradleHome = if($env:GRADLE_HOME) { $env:GRADLE_HOME } else { Join-Path $root "build-android/tools/gradle-$gradleVersion" }
 $gradleBat = Join-Path $gradleHome 'bin/gradle.bat'
 if(-not (Test-Path $gradleBat)) {
 	$toolsDir = Join-Path $root 'build-android/tools'
-	$gradleZip = Join-Path $toolsDir 'gradle-8.14.3-bin.zip'
+	$gradleZip = Join-Path $toolsDir $gradleDistribution
 	New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
 	if(-not (Test-Path $gradleZip)) {
 		$aria2 = Get-Command aria2c -ErrorAction SilentlyContinue
@@ -60,9 +62,9 @@ if(-not (Test-Path $gradleBat)) {
 			$proxyArgs = @("--all-proxy=$($env:HTTPS_PROXY)")
 		}
 		if($aria2) {
-			Invoke-Checked 'aria2c' (@('-x', '16', '-s', '16', '-k', '1M') + $proxyArgs + @('-d', $toolsDir, '-o', 'gradle-8.14.3-bin.zip', 'https://services.gradle.org/distributions/gradle-8.14.3-bin.zip'))
+			Invoke-Checked 'aria2c' (@('-x', '16', '-s', '16', '-k', '1M') + $proxyArgs + @('-d', $toolsDir, '-o', $gradleDistribution, "https://services.gradle.org/distributions/$gradleDistribution"))
 		} else {
-			Invoke-Checked 'curl.exe' @('-L', '--retry', '3', '-o', $gradleZip, 'https://services.gradle.org/distributions/gradle-8.14.3-bin.zip')
+			Invoke-Checked 'curl.exe' @('-L', '--retry', '3', '-o', $gradleZip, "https://services.gradle.org/distributions/$gradleDistribution")
 		}
 	}
 	New-Item -ItemType Directory -Force -Path $gradleHome | Out-Null
@@ -90,12 +92,11 @@ foreach($name in $selected) {
 	$target = $targets[$name]
 	$buildDir = $target.BuildDir
 	New-Item -ItemType Directory -Force -Path $buildDir | Out-Null
-	if(-not (Test-Path (Join-Path $buildDir 'CMakeCache.txt'))) {
 		$arguments = @(
 			'-S', '.',
 			'-B', $buildDir,
 			'-G', 'Ninja',
-			'-DCMAKE_BUILD_TYPE=Debug',
+			"-DCMAKE_BUILD_TYPE=$BuildType",
 			'-DANDROID_PLATFORM=android-24',
 			"-DCMAKE_TOOLCHAIN_FILE=$($ndk.FullName)/build/cmake/android.toolchain.cmake",
 			"-DANDROID_NDK=$($ndk.FullName)",
@@ -111,7 +112,7 @@ foreach($name in $selected) {
 			'-DANDROID_PACKAGE_NAME_JNI=org_ddnet_client',
 			'-DIPO=OFF',
 			'-DPREFER_BUNDLED_LIBS=ON',
-			'-DSERVER=ON',
+			'-DSERVER=OFF',
 			'-DTOOLS=OFF',
 			'-DVULKAN=ON',
 			'-DVIDEORECORDER=OFF'
@@ -120,8 +121,7 @@ foreach($name in $selected) {
 			$arguments += '-DANDROID_ARM_NEON=ON'
 		}
 		Invoke-Checked 'cmake' $arguments
-	}
-	Invoke-Checked 'cmake' @('--build', $buildDir, '--target', 'game-client', 'game-server', '-j', "$([Environment]::ProcessorCount)")
+	Invoke-Checked 'cmake' @('--build', $buildDir, '--target', 'game-client', '-j', "$([Environment]::ProcessorCount)")
 }
 
 $apkKey = if($Abi -eq 'all') { 'universal' } else { $Abi }
@@ -129,6 +129,12 @@ $apkDir = "build-android/project-$apkKey"
 $clientJavaDir = Join-Path $apkDir 'src/main/java/org/ddnet/client'
 if([IO.Directory]::Exists($clientJavaDir)) {
 	[IO.Directory]::Delete($clientJavaDir, $true)
+}
+foreach($name in $selected) {
+	$serverSo = Join-Path $apkDir "lib/$name/libDDNet-Server.so"
+	if(Test-Path $serverSo) {
+		Remove-Item -LiteralPath $serverSo -Force
+	}
 }
 foreach($resDir in 'layout', 'drawable', 'color') {
 	$resPath = Join-Path $apkDir "src/main/res/$resDir"
@@ -162,25 +168,54 @@ Copy-Item 'other/icons/DDNet_256x256x32.png' "$apkDir/src/main/res/mipmap/ic_lau
 $versionCode = Get-Date -Format 'yyyyMMdd'
 $buildGradle = Get-Content -Raw "$apkDir/build.gradle"
 $buildGradle = $buildGradle.Replace('TW_VERSION_CODE', $versionCode)
-$buildGradle = $buildGradle.Replace('"TW_VERSION_NAME"', '"0.2.0-mvp"')
+$buildGradle = $buildGradle.Replace('"TW_VERSION_NAME"', '"0.3.0-mvp"')
 $buildGradle = $buildGradle.Replace('TW_KEY_NAME', 'debug.keystore')
 $buildGradle = $buildGradle.Replace('TW_KEY_PW', 'android')
 $buildGradle = $buildGradle.Replace('TW_KEY_ALIAS', 'androiddebugkey')
-Set-Content -Path "$apkDir/build.gradle" -Value $buildGradle -NoNewline -Encoding utf8
+[IO.File]::WriteAllText("$apkDir/build.gradle", $buildGradle)
 
 $sdlActivity = "$apkDir/src/main/java/org/libsdl/app/SDLActivity.java"
 $sdlText = Get-Content -Raw $sdlActivity
 $sdlText = $sdlText.Replace('mHIDDeviceManager = HIDDeviceManager.acquire(this);', 'mHIDDeviceManager=null;')
-Set-Content -Path $sdlActivity -Value $sdlText -NoNewline -Encoding utf8
+[IO.File]::WriteAllText($sdlActivity, $sdlText)
 
 $dataSource = Join-Path $targets[$selected[0]].BuildDir 'data'
 $dataTarget = "$apkDir/assets/asset_integrity_files/data"
 New-Item -ItemType Directory -Force -Path $dataTarget | Out-Null
 Copy-Item (Join-Path $dataSource '*') $dataTarget -Recurse -Force
+$legacyTouchLayout = Join-Path $dataTarget 'touch_controls_spectator.json'
+if(Test-Path -LiteralPath $legacyTouchLayout) {
+	Remove-Item -LiteralPath $legacyTouchLayout -Force
+}
+Copy-Item 'scripts/android/files/Phosphor-Bold.ttf', 'scripts/android/files/Phosphor-LICENSE.txt' (Join-Path $dataTarget 'fonts') -Force
+$mapResources = Join-Path $dataTarget 'mapres'
+Copy-Item (Join-Path $dataSource 'editor/entities_clear') $mapResources -Recurse -Force
+Copy-Item (Join-Path $dataSource 'editor/speed_arrow_array.png') $mapResources -Force
+$dataRoot = (Resolve-Path $dataTarget).Path
+$workspaceRoot = (Resolve-Path $root).Path
+if(-not $dataRoot.StartsWith($workspaceRoot, [StringComparison]::OrdinalIgnoreCase)) {
+	throw "Refusing to trim data outside workspace: $dataRoot"
+}
+foreach($name in 'maps', 'maps7', 'editor') {
+	$path = Join-Path $dataRoot $name
+	if(Test-Path $path) {
+		Remove-Item -LiteralPath $path -Recurse -Force
+	}
+}
+$autoexecServer = Join-Path $dataRoot 'autoexec_server.cfg'
+if(Test-Path $autoexecServer) {
+	Remove-Item -LiteralPath $autoexecServer -Force
+}
 foreach($name in $selected) {
 	$target = $targets[$name]
-	Copy-Item (Join-Path $target.BuildDir 'libDDNet.so') "$apkDir/lib/$name/libDDNet.so" -Force
-	Copy-Item (Join-Path $target.BuildDir 'libDDNet-Server.so') "$apkDir/lib/$name/libDDNet-Server.so" -Force
+	$apkSo = "$apkDir/lib/$name/libDDNet.so"
+	Copy-Item (Join-Path $target.BuildDir 'libDDNet.so') $apkSo -Force
+	if($BuildType -ne 'Debug') {
+		$strip = Join-Path $ndk.FullName 'toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-strip.exe'
+		if(Test-Path $strip) {
+			Invoke-Checked $strip @('--strip-unneeded', $apkSo)
+		}
+	}
 }
 
 Push-Location $apkDir

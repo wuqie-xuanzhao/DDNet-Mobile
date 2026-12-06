@@ -3,6 +3,10 @@
 
 #include "gameclient.h"
 
+#if defined(CONF_PLATFORM_ANDROID)
+#include <android/android_main.h>
+#endif
+
 #include "components/background.h"
 #include "components/binds.h"
 #include "components/broadcast.h"
@@ -159,6 +163,7 @@ void CGameClient::OnConsoleInit()
 					      &m_DebugHud,
 					      &m_TouchControls,
 					      &m_Scoreboard,
+					      &m_MobileSpectator,
 					      &m_Statboard,
 					      &m_Motd,
 					      &m_Menus,
@@ -170,6 +175,7 @@ void CGameClient::OnConsoleInit()
 	// build the input stack
 	m_vpInput.insert(m_vpInput.end(), {&m_KeyBinder, // this will take over all input when we want to bind a key
 						  &m_Binds.m_SpecialBinds,
+						  &m_MobileSpectator,
 						  &m_GameConsole,
 						  &m_Chat, // chat has higher prio, due to that you can quit it by pressing esc
 						  &m_Scoreboard,
@@ -781,7 +787,23 @@ void CGameClient::UpdatePositions()
 		}
 		else if(!m_SpectateOnJoinFreeViewRequested)
 		{
-			m_Spectator.Spectate(SPEC_FREEVIEW);
+			int SpectatorId = SPEC_FREEVIEW;
+			if(g_Config.m_ClSpectateFollow[0] != '\0')
+			{
+				for(int ClientId = 0; ClientId < MAX_CLIENTS; ClientId++)
+				{
+					if(m_aClients[ClientId].m_Active && str_comp_nocase(m_aClients[ClientId].m_aName, g_Config.m_ClSpectateFollow) == 0
+#if defined(CONF_PLATFORM_ANDROID)
+						&& (AndroidSession().m_FollowClan.empty() || str_comp_nocase(m_aClients[ClientId].m_aClan, AndroidSession().m_FollowClan.c_str()) == 0)
+#endif
+					)
+					{
+						SpectatorId = ClientId;
+						break;
+					}
+				}
+			}
+			m_Spectator.Spectate(SpectatorId);
 			m_SpectateOnJoinFreeViewRequested = true;
 		}
 	}

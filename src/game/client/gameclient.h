@@ -68,6 +68,7 @@
 #include "components/statboard.h"
 #include "components/tooltips.h"
 #include "components/touch_controls.h"
+#include "components/mobile_spectator.h"
 #include "components/voting.h"
 
 #include <memory>
@@ -177,6 +178,7 @@ public:
 	CEmoticon m_Emoticon;
 	CDamageInd m_DamageInd;
 	CTouchControls m_TouchControls;
+	CQmMobileSpectator m_MobileSpectator;
 	CVoting m_Voting;
 	CSpectator m_Spectator;
 

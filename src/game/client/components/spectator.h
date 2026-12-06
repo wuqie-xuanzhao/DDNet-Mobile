@@ -28,7 +28,6 @@ class CSpectator : public CComponent
 	float m_MultiViewActivateDelay;
 
 	bool CanChangeSpectatorId();
-	void SpectateNext(bool Reverse);
 
 	static void ConKeySpectator(IConsole::IResult *pResult, void *pUserData);
 	static void ConSpectate(IConsole::IResult *pResult, void *pUserData);
@@ -49,6 +48,7 @@ public:
 	void OnReset() override;
 
 	void Spectate(int SpectatorId);
+	void SpectateNext(bool Reverse);
 	void SpectateClosest();
 
 	bool IsActive() const { return m_Active; }

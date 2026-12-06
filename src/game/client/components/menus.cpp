@@ -1037,6 +1037,20 @@ void CMenus::Render()
 		Screen.Margin(10.0f, &Screen);
 	}
 
+#if defined(CONF_PLATFORM_ANDROID)
+	if(ClientState == IClient::STATE_ONLINE && m_Popup == POPUP_NONE)
+	{
+		RenderMobileSpectatorMenu(Screen);
+		return;
+	}
+	if(ClientState == IClient::STATE_OFFLINE)
+	{
+		if(m_Popup != POPUP_NONE)
+			RenderPopupFullscreen(Screen);
+		return;
+	}
+#endif
+
 	switch(ClientState)
 	{
 	case IClient::STATE_QUITTING:

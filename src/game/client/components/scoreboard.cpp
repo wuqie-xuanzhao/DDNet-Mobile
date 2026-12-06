@@ -897,6 +897,15 @@ void CScoreboard::RenderRecordingNotification(float x)
 	Ui()->DoLabel(&Rect, aBuf, FontSize, TEXTALIGN_ML);
 }
 
+bool CScoreboard::MobilePanelContains(vec2 Position)
+{
+	const CUIRect Screen = *Ui()->Screen();
+	const bool Compact = !GameClient()->IsTeamPlay() && GameClient()->m_Snap.m_aTeamSize[TEAM_RED] <= 16;
+	const float Width = Compact ? 385.0f : 750.0f;
+	const CUIRect Panel{(Screen.w - Width) / 2.0f, 75.0f, Width, 490.0f};
+	return Panel.Inside(Position * Screen.Size());
+}
+
 void CScoreboard::OnRender()
 {
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)

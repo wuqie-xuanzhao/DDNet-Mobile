@@ -1724,14 +1724,15 @@ void CHud::OnRender()
 				RenderPlayerState(SpectatorId);
 			}
 			RenderMovementInformation();
-			RenderSpectatorHud();
+			if(!qm_mobile_spectator::Enabled())
+				RenderSpectatorHud();
 		}
 
 		if(g_Config.m_ClShowhudTimer)
 			RenderGameTimer();
 		RenderPauseNotification();
 		RenderSuddenDeath();
-		if(g_Config.m_ClShowhudScore)
+		if(g_Config.m_ClShowhudScore && !qm_mobile_spectator::Enabled())
 			RenderScoreHud();
 		RenderDummyActions();
 		RenderWarmupTimer();
@@ -1740,7 +1741,8 @@ void CHud::OnRender()
 		if(Client()->State() != IClient::STATE_DEMOPLAYBACK)
 			RenderConnectionWarning();
 		RenderTeambalanceWarning();
-		GameClient()->m_Voting.Render();
+		if(!GameClient()->m_MobileSpectator.MobileVoteBarVisible())
+			GameClient()->m_Voting.Render();
 		if(g_Config.m_ClShowRecord)
 			RenderRecord();
 	}

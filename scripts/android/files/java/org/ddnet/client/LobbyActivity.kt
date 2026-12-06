@@ -1,45 +1,76 @@
 package org.ddnet.client
 
 import android.app.ActivityManager
-import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.People
-import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
-private val LobbyColorScheme = darkColorScheme(
+private val LobbyDarkColorScheme = darkColorScheme(
 	primary = Color(0xFF7FA6C9),
 	onPrimary = Color(0xFF0E1B26),
 	primaryContainer = Color(0xFF233445),
@@ -54,51 +85,80 @@ private val LobbyColorScheme = darkColorScheme(
 	outlineVariant = Color(0xFF2A2F38),
 	error = Color(0xFFFFB4AB),
 	onError = Color(0xFF690005),
+	surfaceContainer = Color(0xFF1D2025),
+	surfaceContainerHigh = Color(0xFF242830),
+	surfaceContainerHighest = Color(0xFF2B303A),
+	surfaceContainerLow = Color(0xFF171A1F),
+	surfaceContainerLowest = Color(0xFF0F1114),
+)
+
+private val LobbyLightColorScheme = lightColorScheme(
+	primary = Color(0xFF3F6378),
+	onPrimary = Color(0xFFFFFFFF),
+	primaryContainer = Color(0xFFC3E7FF),
+	onPrimaryContainer = Color(0xFF001E2C),
+	background = Color(0xFFF8F9FC),
+	onBackground = Color(0xFF191C20),
+	surface = Color(0xFFF8F9FC),
+	onSurface = Color(0xFF191C20),
+	surfaceVariant = Color(0xFFDDE3EA),
+	onSurfaceVariant = Color(0xFF41474D),
+	outline = Color(0xFF71787E),
+	outlineVariant = Color(0xFFC1C7CE),
+	error = Color(0xFFBA1A1A),
+	onError = Color(0xFFFFFFFF),
+	surfaceContainer = Color(0xFFECEEF2),
+	surfaceContainerHigh = Color(0xFFE6E8EC),
+	surfaceContainerHighest = Color(0xFFE0E2E6),
+	surfaceContainerLow = Color(0xFFF2F4F8),
+	surfaceContainerLowest = Color(0xFFFFFFFF),
+)
+
+private val LobbyExpressiveShapes = Shapes(
+	extraSmall = RoundedCornerShape(8.dp),
+	small = RoundedCornerShape(12.dp),
+	medium = RoundedCornerShape(18.dp),
+	large = RoundedCornerShape(28.dp),
+	extraLarge = RoundedCornerShape(36.dp),
 )
 
 private enum class LobbyTab(val label: String, val icon: ImageVector) {
-	Servers("服务器", Icons.Rounded.Dns),
-	Friends("好友", Icons.Rounded.People),
-	Community("社区", Icons.Rounded.Public),
-	Settings("设置", Icons.Rounded.Tune),
+	Servers("服务器", Icons.Filled.List),
+	Friends("好友", Icons.Filled.Person),
+	Community("社区", Icons.Filled.Info),
+	Demos("回放", Icons.Filled.PlayArrow),
+	Settings("设置", Icons.Filled.Settings),
 }
 
 class LobbyActivity : ComponentActivity() {
 	private lateinit var settingsStore: LobbySettingsStore
 	private lateinit var friendsStore: FriendsStore
+	private lateinit var profileStore: FriendProfileStore
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
-		requestHighRefreshRate()
 		settingsStore = LobbySettingsStore(this)
 		friendsStore = FriendsStore(this)
+		profileStore = FriendProfileStore(this)
 		WindowCompat.setDecorFitsSystemWindows(window, false)
 		setContent {
-			DdnetLobbyTheme {
-				LobbyApp(settingsStore, friendsStore, ::launchSpectate)
-			}
+			LobbyApp(settingsStore, friendsStore, profileStore, ::launchSpectate, ::launchDemo)
 		}
 	}
 
-	private fun requestHighRefreshRate() {
-		val attributes = window.attributes
-		attributes.preferredRefreshRate = 120f
-		window.attributes = attributes
+	private fun launchSpectate(server: ServerInfo, target: ServerClient?, settings: LobbySettings) {
+		launchSession(server.address, target, null, settings)
 	}
 
-	private fun launchSpectate(server: ServerInfo, settings: LobbySettings) {
+	private fun launchDemo(demo: java.io.File, settings: LobbySettings) {
+		launchSession(null, null, demo.absolutePath, settings)
+	}
+
+	private fun launchSession(server: String?, target: ServerClient?, demo: String?, settings: LobbySettings) {
 		stopStaleClientProcess()
-		val commands = arrayOf(
-			"gfx_fullscreen 1",
-			"cl_spectate_on_join ${if(settings.autoSpectate) 1 else 0}",
-			"cl_spectate_hide_touch_controls ${if(settings.hideHud) 1 else 0}",
-			"connect ${server.address}",
-		)
-		startActivity(
-			Intent(this, ClientActivity::class.java).apply {
-				putExtra("extra-commands", commands)
-			},
-		)
+		val frameRate = settings.frameRate.takeIf { it > 0 } ?: supportedRefreshRates(this).first()
+		startActivity(ClientSession.intent(this, server, target?.name, target?.clan, demo, frameRate,
+			settings.autoSpectate, settings.hideHud))
 	}
 
 	private fun stopStaleClientProcess() {
@@ -112,38 +172,109 @@ class LobbyActivity : ComponentActivity() {
 	}
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun DdnetLobbyTheme(content: @Composable () -> Unit) {
-	MaterialTheme(colorScheme = LobbyColorScheme, content = content)
+private fun DdnetLobbyTheme(
+	themeMode: ThemeMode,
+	dynamicColor: Boolean,
+	content: @Composable () -> Unit,
+) {
+	val context = LocalContext.current
+	val dark = when(themeMode) {
+		ThemeMode.SYSTEM -> isSystemInDarkTheme()
+		ThemeMode.LIGHT -> false
+		ThemeMode.DARK -> true
+	}
+	val colorScheme = when {
+		dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+			if(dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+		dark -> LobbyDarkColorScheme
+		else -> LobbyLightColorScheme
+	}
+	MaterialExpressiveTheme(colorScheme = colorScheme, shapes = LobbyExpressiveShapes, motionScheme = MotionScheme.expressive(), content = content)
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun LobbyApp(
 	settingsStore: LobbySettingsStore,
 	friendsStore: FriendsStore,
-	onSpectate: (ServerInfo, LobbySettings) -> Unit,
+	profileStore: FriendProfileStore,
+	onSpectate: (ServerInfo, ServerClient?, LobbySettings) -> Unit,
+	onPlayDemo: (java.io.File, LobbySettings) -> Unit,
 ) {
 	var settings by remember { mutableStateOf(settingsStore.load()) }
 	var friends by remember { mutableStateOf(friendsStore.load()) }
+	var profiles by remember { mutableStateOf(profileStore.load()) }
 	var tabName by rememberSaveable { mutableStateOf(LobbyTab.Servers.name) }
+	var adminOpen by rememberSaveable { mutableStateOf(false) }
 	var query by rememberSaveable { mutableStateOf("") }
 	var selectedCommunity by rememberSaveable { mutableStateOf("all") }
 	var reloadToken by remember { mutableIntStateOf(0) }
 	var state by remember { mutableStateOf<LobbyState>(LobbyState.Loading) }
+	var refreshing by remember { mutableStateOf(false) }
+	var refreshError by remember { mutableStateOf<String?>(null) }
+	var pingGeneration by remember { mutableIntStateOf(0) }
 	val pings = remember { mutableStateMapOf<String, Int?>() }
+	val context = LocalContext.current
+	val scope = rememberCoroutineScope()
+	val pageState = rememberSaveableStateHolder()
+	var importResult by rememberSaveable { mutableStateOf("") }
+	var importing by remember { mutableStateOf(false) }
+	val importFriends = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+		if(uri != null) scope.launch {
+			importing = true
+			try {
+				val imported = withContext(Dispatchers.IO) {
+					val input = context.contentResolver.openInputStream(uri) ?: error("无法打开文件")
+					input.use(FriendConfig::read)
+				}
+				val existing = friends.mapTo(HashSet()) { it.key }
+				val added = imported.filter { it.key !in existing }
+				if(added.isNotEmpty()) {
+					friends = friends + added
+					friendsStore.save(friends)
+				}
+				importResult = if(imported.isEmpty()) "文件中没有好友记录" else "已导入 ${added.size} 位好友，跳过 ${imported.size - added.size} 位重复好友"
+			} catch(exception: CancellationException) {
+				throw exception
+			} catch(exception: Exception) {
+				importResult = "导入失败：${exception.message ?: "无法读取配置文件"}"
+			} finally {
+				importing = false
+			}
+		}
+	}
+	val refreshRates = remember(context) { supportedRefreshRates(context) }
+	val frameRate = settings.frameRate.takeIf { it in refreshRates } ?: refreshRates.first()
+
+	LaunchedEffect(frameRate) {
+		if(settings.frameRate != frameRate) {
+			val updated = settings.copy(frameRate = frameRate)
+			settings = updated
+			settingsStore.save(updated)
+		}
+	}
 
 	LaunchedEffect(reloadToken) {
-		state = LobbyState.Loading
-		pings.clear()
-		state = try {
-			LobbyState.Ready(LobbyRepository.load())
+		refreshing = true
+		refreshError = null
+		if(state is LobbyState.Error) state = LobbyState.Loading
+		try {
+			state = LobbyState.Ready(LobbyRepository.load())
+		} catch(exception: CancellationException) {
+			throw exception
 		} catch(exception: Exception) {
-			LobbyState.Error(exception.message ?: "无法连接 DDNet 主服务器")
+			val message = exception.message ?: "无法连接 DDNet 主服务器"
+			if(state is LobbyState.Ready) refreshError = message else state = LobbyState.Error(message)
+		} finally {
+			refreshing = false
 		}
 	}
 
 	val currentTab = LobbyTab.valueOf(tabName)
 	val snapshot = (state as? LobbyState.Ready)?.snapshot
+	val communitiesById = remember(snapshot) { snapshot?.communities.orEmpty().associateBy { it.id } }
 	val filtered = remember(snapshot, query, selectedCommunity, settings.onlyNonEmpty) {
 		val normalizedQuery = query.trim().lowercase(Locale.ROOT)
 		snapshot?.servers.orEmpty().filter { server ->
@@ -156,27 +287,15 @@ private fun LobbyApp(
 					)
 		}
 	}
-	val pingSnapshot = pings.toMap()
-	val displayed = if(settings.sortByPing) {
-		filtered.sortedWith(
-			compareBy<ServerInfo> { pingSnapshot[it.address] ?: Int.MAX_VALUE }
-				.thenByDescending { it.players },
-		)
-	} else {
-		filtered
-	}
-
-	LaunchedEffect(snapshot, query, selectedCommunity, settings.onlyNonEmpty) {
-		val addresses = filtered.take(80).map { it.address }
-		addresses.chunked(12).forEach { chunk ->
-			coroutineScope {
-				chunk.map { address ->
-					async {
-						if(!pings.containsKey(address)) {
-							pings[address] = ServerPing.ping(address)
-						}
-					}
-				}.awaitAll()
+	val displayed by remember(filtered, settings.sortByPing) {
+		derivedStateOf {
+			if(settings.sortByPing) {
+				filtered.sortedWith(
+					compareBy<ServerInfo> { pings[it.address] ?: Int.MAX_VALUE }
+						.thenByDescending { it.players },
+				)
+			} else {
+				filtered
 			}
 		}
 	}
@@ -189,33 +308,109 @@ private fun LobbyApp(
 		}
 	}
 
-	val onlineMap = remember(snapshot) { buildOnlineMap(snapshot?.servers.orEmpty()) }
+	val presenceMap = remember(snapshot, friends) { buildPresenceMap(snapshot?.servers.orEmpty(), friends) }
+	val pingAddresses = remember(currentTab, presenceMap, filtered) {
+		when(currentTab) {
+			LobbyTab.Servers -> filtered.take(80).map { it.address }
+			LobbyTab.Friends -> presenceMap.values.flatten().map { it.server.address }.distinct()
+			else -> emptyList()
+		}
+	}
 
-	Scaffold(
+	LaunchedEffect(pingAddresses, pingGeneration) {
+		pingAddresses.filterNot(pings::containsKey).chunked(12).forEach { chunk ->
+			coroutineScope {
+				chunk.map { address -> async { address to ServerPing.ping(address) } }.awaitAll()
+			}.forEach { (address, ping) -> pings[address] = ping }
+		}
+	}
+
+	val lifecycle = LocalLifecycleOwner.current.lifecycle
+	LaunchedEffect(currentTab, lifecycle) {
+		if(currentTab != LobbyTab.Friends) return@LaunchedEffect
+		lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+			while(true) {
+				delay(60_000)
+				if(!refreshing) reloadToken++
+			}
+		}
+	}
+
+	LaunchedEffect(friends, presenceMap) {
+		val now = System.currentTimeMillis()
+		val pending = friends
+			.filter { it.name.isNotEmpty() && presenceMap[it.key].isNullOrEmpty() }
+			.map { it.name }
+			.distinctBy { it.lowercase(Locale.ROOT) }
+			.filter { name ->
+			val profile = profiles[name.lowercase(Locale.ROOT)]
+			profile == null || now - profile.fetchedAt > PROFILE_TTL_MS
+		}
+		if(pending.isEmpty()) return@LaunchedEffect
+		val updates = HashMap<String, FriendProfile>()
+		pending.chunked(4).forEach { chunk ->
+			coroutineScope {
+				chunk.map { name ->
+					async {
+						val profile = DdStatsClient.fetch(name)
+							?: FriendProfile(
+								name,
+								fetchedAt = System.currentTimeMillis() - PROFILE_TTL_MS + PROFILE_RETRY_MS,
+							)
+						name.lowercase(Locale.ROOT) to profile
+					}
+				}.awaitAll()
+			}.forEach { (key, profile) -> updates[key] = profile }
+		}
+		if(updates.isNotEmpty()) {
+			profiles = profiles + updates
+			profileStore.save(profiles)
+		}
+	}
+
+	DdnetLobbyTheme(settings.themeMode, settings.dynamicColor) {
+		if(adminOpen) {
+			AdminWorkspace(onExit = { adminOpen = false })
+			return@DdnetLobbyTheme
+		}
+		Scaffold(
 		containerColor = MaterialTheme.colorScheme.background,
 		bottomBar = {
-			NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+			NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
 				LobbyTab.entries.forEach { tab ->
 					NavigationBarItem(
 						selected = currentTab == tab,
 						onClick = { tabName = tab.name },
-						icon = { Icon(tab.icon, contentDescription = tab.label) },
+						icon = { Icon(tab.icon, contentDescription = null) },
 						label = { Text(tab.label) },
 					)
 				}
 			}
 		},
 	) { innerPadding ->
-		Box(
+		val motion = MaterialTheme.motionScheme
+		AnimatedContent(
+			targetState = currentTab,
+			transitionSpec = {
+				val direction = if(targetState.ordinal > initialState.ordinal) 1 else -1
+				(fadeIn(motion.defaultEffectsSpec()) +
+					slideInHorizontally(motion.fastSpatialSpec()) { direction * (it / 24) }) togetherWith
+					fadeOut(motion.fastEffectsSpec())
+			},
+			label = "Lobby tab",
 			modifier = Modifier
 				.fillMaxSize()
-				.padding(innerPadding),
-		) {
-			when(currentTab) {
+				.padding(innerPadding)
+				.clipToBounds(),
+		) { tab ->
+			pageState.SaveableStateProvider(tab.name) {
+			when(tab) {
 				LobbyTab.Servers -> ServersScreen(
 					state = state,
+					refreshing = refreshing,
+					refreshError = refreshError,
 					servers = displayed,
-					communities = snapshot?.communities.orEmpty(),
+					communities = communitiesById,
 					query = query,
 					onQueryChange = { query = it },
 					selectedCommunity = selectedCommunity,
@@ -225,59 +420,96 @@ private fun LobbyApp(
 						settings = settings.copy(onlyNonEmpty = !settings.onlyNonEmpty)
 						settingsStore.save(settings)
 					},
-					pings = pingSnapshot,
+					pings = pings,
 					onRefresh = { reloadToken++ },
-					onSpectate = { onSpectate(it, settings) },
+					onSpectate = { onSpectate(it, null, settings) },
 				)
 
 				LobbyTab.Friends -> FriendsScreen(
 					friends = friends,
-					onlineMap = onlineMap,
+					importing = importing,
+					importResult = importResult,
+					onImport = { importFriends.launch(arrayOf("*/*")) },
+					presenceMap = presenceMap,
+					presenceKnown = snapshot != null,
+					profiles = profiles,
+					pings = pings,
 					onAddFriend = { name ->
 						val trimmed = name.trim()
-						if(trimmed.isNotEmpty()) {
-							friends = friends + trimmed
+						if(trimmed.isNotEmpty() && friends.none { it.key == FriendEntry(trimmed).key }) {
+							friends = friends + FriendEntry(trimmed)
 							friendsStore.save(friends)
 						}
 					},
-					onRemoveFriend = { name ->
-						friends = friends - name
+					onRemoveFriend = { key ->
+						friends = friends.filterNot { it.key == key }
 						friendsStore.save(friends)
 					},
-					onSpectate = { onSpectate(it, settings) },
+					onTogglePin = { key ->
+						friends = friends.map {
+							if(it.key == key) it.copy(pinned = !it.pinned) else it
+						}
+						friendsStore.save(friends)
+					},
+					onSpectate = { server, target -> onSpectate(server, target, settings) },
 				)
 
 				LobbyTab.Community -> CommunityScreen(
+					state = state,
 					communities = snapshot?.communities.orEmpty(),
+					onRetry = { reloadToken++ },
 					onOpenCommunity = { id ->
 						selectedCommunity = id
+						query = ""
 						tabName = LobbyTab.Servers.name
 					},
 				)
 
+				LobbyTab.Demos -> DemoScreen { onPlayDemo(it, settings) }
+
 				LobbyTab.Settings -> SettingsScreen(
 					settings = settings,
+					onOpenAdmin = { adminOpen = true },
 					friendCount = friends.size,
+					refreshRates = refreshRates,
+					frameRate = frameRate,
 					onSettingsChange = {
 						settings = it
 						settingsStore.save(it)
 					},
-					onClearPings = { pings.clear() },
+					onClearPings = {
+						pings.clear()
+						pingGeneration++
+					},
 					onClearFriends = {
-						friends = emptySet()
+						friends = emptyList()
 						friendsStore.save(friends)
 					},
 				)
 			}
+			}
+		}
 		}
 	}
 }
 
-private fun buildOnlineMap(servers: List<ServerInfo>): Map<String, List<ServerInfo>> {
-	val result = HashMap<String, MutableList<ServerInfo>>()
+private const val PROFILE_TTL_MS = 24L * 60L * 60L * 1000L
+private const val PROFILE_RETRY_MS = 30L * 60L * 1000L
+
+private fun buildPresenceMap(servers: List<ServerInfo>, friends: List<FriendEntry>): Map<String, List<FriendPresence>> {
+	val byName = friends.filter { it.name.isNotEmpty() }.groupBy { it.name.lowercase(Locale.ROOT) }
+	val byClan = friends.filter { it.name.isEmpty() }.groupBy { it.clan.lowercase(Locale.ROOT) }
+	val result = HashMap<String, MutableList<FriendPresence>>()
 	for(server in servers) {
-		for(name in server.clientNames.distinct()) {
-			result.getOrPut(name.lowercase(Locale.ROOT)) { mutableListOf() }.add(server)
+		val seen = HashSet<String>()
+		for(client in server.clients) {
+			val name = client.name.lowercase(Locale.ROOT)
+			val clan = client.clan.lowercase(Locale.ROOT)
+			for(friend in byName[name].orEmpty() + byClan[clan].orEmpty()) {
+				if(friend.matches(client) && seen.add("${friend.key}\u0000$name\u0000$clan")) {
+					result.getOrPut(friend.key) { mutableListOf() }.add(FriendPresence(server, client))
+				}
+			}
 		}
 	}
 	return result

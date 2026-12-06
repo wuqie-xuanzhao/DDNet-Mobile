@@ -8,14 +8,16 @@
 #include <game/client/gameclient.h>
 #include <game/localization.h>
 
-#if defined(CONF_PLATFORM_ANDROID)
-#include <android/android_main.h>
-#else
+#if !defined(CONF_PLATFORM_ANDROID)
 #include <base/process.h>
 #endif
 
 bool CLocalServer::RunServer(const std::vector<const char *> &vpArguments)
 {
+#if defined(CONF_PLATFORM_ANDROID)
+	Client()->AddWarning(SWarning(Localize("Local servers are not available in the Android spectator client.")));
+	return false;
+#else
 	secure_random_password(m_aRconPassword, sizeof(m_aRconPassword), 16);
 	char aAuthCommand[64 + sizeof(m_aRconPassword)];
 	str_format(aAuthCommand, sizeof(aAuthCommand), "auth_add %s admin %s", DEFAULT_SAVED_RCON_USER, m_aRconPassword);
@@ -23,19 +25,6 @@ bool CLocalServer::RunServer(const std::vector<const char *> &vpArguments)
 	std::vector<const char *> vpArgumentsWithAuth = vpArguments;
 	vpArgumentsWithAuth.push_back(aAuthCommand);
 
-#if defined(CONF_PLATFORM_ANDROID)
-	if(StartAndroidServer(vpArgumentsWithAuth.data(), vpArgumentsWithAuth.size()))
-	{
-		GameClient()->m_Menus.ForceRefreshLanPage();
-		return true;
-	}
-	else
-	{
-		Client()->AddWarning(SWarning(Localize("Server could not be started. Make sure to grant the notification permission in the app settings so the server can run in the background.")));
-		mem_zero(m_aRconPassword, sizeof(m_aRconPassword));
-		return false;
-	}
-#else
 	char aBuf[IO_MAX_PATH_LENGTH];
 	Storage()->GetBinaryPath(PLAT_SERVER_EXEC, aBuf, sizeof(aBuf));
 #if defined(CONF_PLATFORM_MACOS)
@@ -72,10 +61,7 @@ bool CLocalServer::RunServer(const std::vector<const char *> &vpArguments)
 
 void CLocalServer::KillServer()
 {
-#if defined(CONF_PLATFORM_ANDROID)
-	ExecuteAndroidServerCommand("shutdown");
-	GameClient()->m_Menus.ForceRefreshLanPage();
-#else
+#if !defined(CONF_PLATFORM_ANDROID)
 	if(m_Process != INVALID_PROCESS && process_kill(m_Process))
 	{
 		m_Process = INVALID_PROCESS;
@@ -88,7 +74,7 @@ void CLocalServer::KillServer()
 bool CLocalServer::IsServerRunning()
 {
 #if defined(CONF_PLATFORM_ANDROID)
-	return IsAndroidServerRunning();
+	return false;
 #else
 	if(m_Process != INVALID_PROCESS && !process_is_alive(m_Process))
 	{
