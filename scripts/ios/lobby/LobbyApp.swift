@@ -15,11 +15,13 @@ struct LobbyApp: App {
 
 struct LobbyTabs: View {
     @State private var settings = false
+    @State private var servers: [Server] = []
+    @State private var directoryLoaded = false
 
     var body: some View {
         TabView {
             NavigationStack {
-                ServerBrowser()
+                ServerBrowser(servers: $servers, loaded: $directoryLoaded)
                     .toolbar {
                         Button("设置", systemImage: "gearshape") { settings = true }
                             .labelStyle(.iconOnly)
@@ -27,7 +29,7 @@ struct LobbyTabs: View {
             }
             .tabItem { Label("服务器", systemImage: "server.rack") }
 
-            NavigationStack { FriendList() }
+            NavigationStack { FriendList(servers: servers, directoryLoaded: directoryLoaded) }
                 .tabItem { Label("好友", systemImage: "person.2") }
 
             NavigationStack { DemoLibrary() }
@@ -50,7 +52,10 @@ private struct DirectoryEntry: Decodable {
 
 private struct ServerInfo: Decodable {
     struct Map: Decodable { let name: String }
-    struct Player: Decodable { let isPlayer: Bool? }
+    struct Player: Decodable {
+        let name: String?
+        let isPlayer: Bool?
+    }
 
     let name: String
     let map: Map?
@@ -68,14 +73,15 @@ private struct Server: Identifiable, Hashable {
     let mode: String
     let players: Int
     let capacity: Int
+    let clientNames: Set<String>
 }
 
 private struct ServerBrowser: View {
-    @State private var servers: [Server] = []
+    @Binding var servers: [Server]
     @State private var search = ""
     @State private var error = false
     @State private var loading = false
-    @State private var loaded = false
+    @Binding var loaded: Bool
     @AppStorage("occupiedOnly") private var occupiedOnly = true
 
     private var filtered: [Server] {
@@ -167,7 +173,8 @@ private struct ServerBrowser: View {
                       let address = entry.addresses.first(where: { $0.hasPrefix("tw-0.6+udp://") }),
                       seen.insert(address).inserted else { return nil }
                 return Server(id: address, name: info.name, map: info.map?.name ?? "",
-                              mode: info.gameType ?? "", players: info.players, capacity: info.maxPlayers ?? 0)
+                              mode: info.gameType ?? "", players: info.players, capacity: info.maxPlayers ?? 0,
+                              clientNames: Set(info.clients?.compactMap(\.name) ?? []))
             }.sorted { $0.players == $1.players ? $0.name.localizedStandardCompare($1.name) == .orderedAscending : $0.players > $1.players }
             error = false
             loaded = true
@@ -178,6 +185,8 @@ private struct ServerBrowser: View {
 }
 
 private struct FriendList: View {
+    let servers: [Server]
+    let directoryLoaded: Bool
     @AppStorage("friends") private var saved = ""
     @State private var search = ""
     @State private var name = ""
@@ -192,7 +201,21 @@ private struct FriendList: View {
     var body: some View {
         List {
             ForEach(visible, id: \.self) { friend in
-                Label(friend, systemImage: "person.crop.circle")
+                let matches = servers.filter { $0.clientNames.contains(friend) }
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(friend, systemImage: matches.isEmpty ? "person.crop.circle" : "person.crop.circle.badge.checkmark")
+                    if matches.isEmpty {
+                        Text(directoryLoaded ? "离线" : "状态未知")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(matches) { server in
+                            Text(server.name)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
             .onDelete { offsets in
                 let removed = Set(offsets.map { visible[$0] })

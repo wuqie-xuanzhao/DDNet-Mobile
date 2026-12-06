@@ -1,6 +1,7 @@
 import { http } from '@kit.NetworkKit';
 
 interface MasterClient {
+  name?: string;
   is_player?: boolean;
 }
 
@@ -32,7 +33,8 @@ export class LobbyServer {
     public map: string,
     public mode: string,
     public players: number,
-    public capacity: number
+    public capacity: number,
+    public clientNames: string[]
   ) {}
 }
 
@@ -63,7 +65,7 @@ export async function loadServers(): Promise<LobbyServer[]> {
       addresses.add(address);
       const players = info.clients?.filter((client: MasterClient) => client.is_player !== false).length ?? 0;
       result.push(new LobbyServer(address, name, info.map?.name ?? '', info.game_type ?? '',
-        players, info.max_players ?? 0));
+        players, info.max_players ?? 0, (info.clients ?? []).map((client: MasterClient) => client.name ?? '')));
     });
     return result.sort((a: LobbyServer, b: LobbyServer) => b.players - a.players || a.name.localeCompare(b.name));
   } finally {

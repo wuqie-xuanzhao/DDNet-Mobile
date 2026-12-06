@@ -11,6 +11,7 @@ struct Index {
   @State private friends: string[] = [];
   @State private demos: string[] = [];
   @State private name: string = '';
+  @State private friendQuery: string = '';
   @State private busy: boolean = false;
   @State private failed: boolean = false;
   @State private loaded: boolean = false;
@@ -236,9 +237,20 @@ struct Index {
     }.height('100%').padding({ left: 16, right: 16, top: 8 })
   }
 
+  private visibleFriends(): string[] {
+    const query = this.friendQuery.trim().toLowerCase();
+    return this.friends.filter((friend: string) => friend.toLowerCase().includes(query));
+  }
+
+  private friendServers(friend: string): LobbyServer[] {
+    return this.servers.filter((server: LobbyServer) => server.clientNames.includes(friend));
+  }
+
   @Builder
   private friendPage() {
     Column({ space: 12 }) {
+      Search({ value: this.friendQuery, placeholder: '搜索好友' })
+        .onChange((value: string) => { this.friendQuery = value; })
       Row({ space: 8 }) {
         TextInput({ text: this.name, placeholder: '玩家名' }).layoutWeight(1)
           .onChange((value: string) => { this.name = value; }).onSubmit(() => { this.addFriend(); })
@@ -246,12 +258,23 @@ struct Index {
       }
       if (this.friends.length === 0) {
         this.empty('暂无好友')
+      } else if (this.visibleFriends().length === 0) {
+        this.empty('没有匹配的好友')
       } else {
         List({ space: 8 }) {
-          ForEach(this.friends, (friend: string) => {
+          ForEach(this.visibleFriends(), (friend: string) => {
             ListItem() {
               Row({ space: 8 }) {
-                Text(friend).layoutWeight(1).fontSize(16).maxLines(2)
+                Column({ space: 4 }) {
+                  Text(friend).fontSize(16).maxLines(2)
+                  if (this.friendServers(friend).length === 0) {
+                    Text(this.loaded ? '离线' : '状态未知').fontSize(12)
+                  } else {
+                    ForEach(this.friendServers(friend), (server: LobbyServer) => {
+                      Text(server.name).fontSize(12).maxLines(2)
+                    }, (server: LobbyServer) => server.address)
+                  }
+                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
                 Button('移除', { type: ButtonType.Normal, style: ButtonStyleMode.TEXTUAL })
                   .onClick(() => { this.saveFriends(this.friends.filter((name: string) => name !== friend)); })
               }.width('100%').padding({ left: 16, right: 8, top: 4, bottom: 4 })
