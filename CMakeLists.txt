@@ -84,6 +84,8 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
   set(TARGET_OS "haiku")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
   set(TARGET_OS "android")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "OHOS")
+  set(TARGET_OS "harmonyos")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
   set(TARGET_OS "emscripten")
 endif()
@@ -107,7 +109,9 @@ endif()
 set(AUTO_DEPENDENCIES_DEFAULT OFF)
 
 set(AUTO_VULKAN_BACKEND ON)
-if(TARGET_OS STREQUAL "windows")
+if(TARGET_OS STREQUAL "harmonyos")
+  set(AUTO_VULKAN_BACKEND OFF)
+elseif(TARGET_OS STREQUAL "windows")
   set(AUTO_DEPENDENCIES_DEFAULT ON)
   set(AUTO_VULKAN_BACKEND OFF)
 elseif(TARGET_OS STREQUAL "mac")
@@ -585,17 +589,32 @@ if(TARGET_OS STREQUAL "android")
 endif()
 find_package(ZLIB)
 find_package(Crypto)
-if(NOT TARGET_OS STREQUAL "emscripten")
+if(TARGET_OS STREQUAL "harmonyos")
+  set(DDNET_OHOS_LIBRARY_PREFIX "${PROJECT_SOURCE_DIR}/ddnet-libs/harmonyos/${OHOS_ARCH}")
+  if(IS_DIRECTORY "${DDNET_OHOS_LIBRARY_PREFIX}/share")
+    list(APPEND CMAKE_PREFIX_PATH "${DDNET_OHOS_LIBRARY_PREFIX}")
+    list(APPEND CMAKE_FIND_ROOT_PATH "${DDNET_OHOS_LIBRARY_PREFIX}")
+  endif()
+  find_package(CURL CONFIG REQUIRED)
+  set(CURL_LIBRARIES CURL::libcurl)
+elseif(NOT TARGET_OS STREQUAL "emscripten")
   find_package(Curl)
 endif()
 if(CLIENT AND VIDEORECORDER)
   find_package(FFMPEG)
 endif()
-find_package(Freetype)
+if(TARGET_OS STREQUAL "harmonyos")
+  find_package(BZip2 REQUIRED)
+  find_package(freetype CONFIG REQUIRED)
+  set(FREETYPE_FOUND TRUE)
+  set(FREETYPE_LIBRARIES Freetype::Freetype)
+else()
+  find_package(Freetype)
+endif()
 if(DOWNLOAD_GTEST)
   find_package(Git)
 endif()
-if(NOT(TARGET_OS STREQUAL "android" OR TARGET_OS STREQUAL "ios"))
+if(NOT(TARGET_OS STREQUAL "android" OR TARGET_OS STREQUAL "ios" OR TARGET_OS STREQUAL "harmonyos"))
   find_package(GLEW)
 endif()
 find_package(EGL QUIET)
@@ -620,6 +639,10 @@ if(CLIENT AND TARGET_OS STREQUAL "android")
   set(SDL3_LIBRARIES SDL3::SDL3-static)
   file(WRITE "${CMAKE_BINARY_DIR}/sdl3-android-java.txt"
     "${sdl3_SOURCE_DIR}/android-project/app/src/main/java/org")
+elseif(CLIENT AND TARGET_OS STREQUAL "harmonyos")
+  include(cmake/MobileSDL3.cmake)
+  set(SDL3_FOUND TRUE)
+  set(SDL3_LIBRARIES SDL3::SDL3)
 else()
   find_package(SDL3)
 endif()
@@ -893,6 +916,11 @@ elseif(TARGET_OS STREQUAL "android")
     set(PLATFORM_LIBS ${TW_ANDROID_LIBS})
     set(PLATFORM_CLIENT_LIBS ${TW_ANDROID_LIBS_CLIENT})
     set(PLATFORM_CLIENT_INCLUDE_DIRS)
+elseif(TARGET_OS STREQUAL "harmonyos")
+  set(PLATFORM_CLIENT_LIBS EGL GLESv3)
+  set(PLATFORM_CLIENT_INCLUDE_DIRS)
+  set(PLATFORM_CLIENT)
+  set(PLATFORM_LIBS ${CMAKE_DL_LIBS})
 elseif(TARGET_OS STREQUAL "emscripten")
   find_package(OpenGL)
   set(PLATFORM_CLIENT_LIBS GL)
@@ -1077,6 +1105,23 @@ if(TARGET_OS STREQUAL "ios")
   list(APPEND CARGO_TEST --target ${CMAKE_RUST_COMPILER_TARGET})
   set(CARGO_BUILD_DIR "${CMAKE_RUST_COMPILER_TARGET}/")
 endif()
+if(TARGET_OS STREQUAL "harmonyos" AND NOT DEFINED CMAKE_RUST_COMPILER_TARGET)
+  if(OHOS_ARCH STREQUAL "arm64-v8a")
+    set(CMAKE_RUST_COMPILER_TARGET aarch64-unknown-linux-ohos)
+  else()
+    message(FATAL_ERROR "Set CMAKE_RUST_COMPILER_TARGET for HarmonyOS architecture ${OHOS_ARCH}")
+  endif()
+endif()
+if(TARGET_OS STREQUAL "harmonyos")
+  string(REPLACE "-" "_" OHOS_RUST_ENV_TARGET "${CMAKE_RUST_COMPILER_TARGET}")
+  set(RUST_BUILD_COMMAND_OPTIONS VERBATIM)
+  list(INSERT CARGO_BUILD 3
+    "CC_${OHOS_RUST_ENV_TARGET}=${CMAKE_C_COMPILER}"
+    "CXX_${OHOS_RUST_ENV_TARGET}=${CMAKE_CXX_COMPILER}"
+    "CC_SHELL_ESCAPED_FLAGS=1"
+    "CXXFLAGS_${OHOS_RUST_ENV_TARGET}=--target=${CMAKE_CXX_COMPILER_TARGET} \"--sysroot=${CMAKE_SYSROOT}\""
+  )
+endif()
 if(NOT CMAKE_OSX_ARCHITECTURES AND (DEFINED CMAKE_RUST_COMPILER_TARGET OR RUST_NIGHTLY))
   if(DEFINED CMAKE_RUST_COMPILER_TARGET)
     list(APPEND CARGO_TEST --target ${CMAKE_RUST_COMPILER_TARGET})
@@ -1166,6 +1211,7 @@ if(NOT CMAKE_OSX_ARCHITECTURES OR TARGET_OS STREQUAL "ios")
   add_custom_command(
     OUTPUT ${RUST_OUTPUTS}
     COMMAND ${CARGO_BUILD}
+    ${RUST_BUILD_COMMAND_OPTIONS}
     WORKING_DIRECTORY ${PROJECT_BINARY_DIR}
     USES_TERMINAL
     DEPENDS ${RUST_SRC}
@@ -1655,6 +1701,8 @@ set(EXPECTED_DATA
   fonts/DejaVuSans.ttf
   fonts/Font_Awesome_6_Free-Solid-900.otf
   fonts/GlowSansJ-Compressed-Book.otf
+  fonts/Phosphor-Bold.ttf
+  fonts/Phosphor-LICENSE.txt
   fonts/SourceHanSans.ttc
   fonts/index.json
   game.png
@@ -2728,12 +2776,6 @@ if(CLIENT)
     components/menus_settings_tee7.cpp
     components/menus_start.cpp
     components/menus_start.h
-    components/mobile_back.h
-    components/mobile_spectator.cpp
-    components/mobile_spectator.h
-    components/mobile_spectator_controls.h
-    components/mobile_touch_rules.h
-    components/mobile_vote_bar.h
     components/motd.cpp
     components/motd.h
     components/nameplates.cpp
@@ -2928,7 +2970,8 @@ if(CLIENT)
     src/generated/client_data7.h
     # tidy-alphabetical-end
   )
-  set(CLIENT_SRC ${ENGINE_CLIENT} ${PLATFORM_CLIENT} ${GAME_CLIENT} ${GAME_EDITOR} ${GAME_MAP} ${GAME_GENERATED_CLIENT})
+  add_subdirectory(src/mobile/spectator)
+  set(CLIENT_SRC ${ENGINE_CLIENT} ${PLATFORM_CLIENT} ${GAME_CLIENT} ${GAME_EDITOR} ${GAME_MAP} ${GAME_GENERATED_CLIENT} ${MOBILE_SPECTATOR_SRC})
 
   set(DEPS_CLIENT ${DEPS} ${GLEW_DEP})
 
@@ -2983,7 +3026,7 @@ if(CLIENT)
   endif()
 
   # Target
-  if(TARGET_OS STREQUAL "android")
+  if(TARGET_OS STREQUAL "android" OR TARGET_OS STREQUAL "harmonyos")
     add_library(game-client SHARED
       ${CLIENT_SRC}
       ${CLIENT_ICON}
@@ -3033,13 +3076,28 @@ if(CLIENT)
   set_property(TARGET game-client
       PROPERTY OUTPUT_NAME ${CLIENT_EXECUTABLE}
   )
+  if(TARGET_OS STREQUAL "harmonyos")
+    set_target_properties(game-client PROPERTIES OUTPUT_NAME main)
+    target_sources(game-client PRIVATE src/harmonyos/session.cpp)
+    target_link_libraries(game-client ace_napi.z hilog_ndk.z)
+    set(HARMONY_FONT_DIR "${PROJECT_SOURCE_DIR}/mobile/harmonyos/lobby/entry/src/main/resources/rawfile/engine/data/fonts")
+    add_custom_target(harmony-spectator-font
+      COMMAND ${CMAKE_COMMAND} -E make_directory "${HARMONY_FONT_DIR}"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${PROJECT_SOURCE_DIR}/data/fonts/Phosphor-Bold.ttf"
+        "${PROJECT_SOURCE_DIR}/data/fonts/Phosphor-LICENSE.txt"
+        "${HARMONY_FONT_DIR}"
+      VERBATIM
+    )
+    add_dependencies(game-client harmony-spectator-font)
+  endif()
   target_link_libraries(game-client ${LIBS_CLIENT})
 
   if(TARGET_OS STREQUAL "ios")
     set(IOS_INFO_PLIST "${PROJECT_BINARY_DIR}/ios-Info.plist")
-    configure_file("${PROJECT_SOURCE_DIR}/scripts/ios/files/Info.plist.in" "${IOS_INFO_PLIST}")
-    target_sources(game-client PRIVATE "${PROJECT_SOURCE_DIR}/scripts/ios/files/Assets.xcassets")
-    set_source_files_properties("${PROJECT_SOURCE_DIR}/scripts/ios/files/Assets.xcassets" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    configure_file("${PROJECT_SOURCE_DIR}/mobile/ios/resources/Info.plist.in" "${IOS_INFO_PLIST}")
+    target_sources(game-client PRIVATE "${PROJECT_SOURCE_DIR}/mobile/ios/resources/Assets.xcassets")
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/mobile/ios/resources/Assets.xcassets" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     set_target_properties(game-client PROPERTIES
       MACOSX_BUNDLE_INFO_PLIST "${IOS_INFO_PLIST}"
       MACOSX_BUNDLE_GUI_IDENTIFIER "${IOS_BUNDLE_IDENTIFIER}"

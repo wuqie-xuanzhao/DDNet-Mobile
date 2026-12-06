@@ -156,10 +156,10 @@ foreach($directory in $directories) {
 }
 New-Item -ItemType Directory -Force -Path "$apkDir/src/main/res/mipmap" | Out-Null
 
-Copy-Item 'scripts/android/files/build.gradle', 'scripts/android/files/build.sh', 'scripts/android/files/gradle.properties', 'scripts/android/files/gradlew', 'scripts/android/files/gradlew.bat', 'scripts/android/files/proguard-rules.pro', 'scripts/android/files/settings.gradle' $apkDir -Force
-Copy-Item 'scripts/android/files/gradle/wrapper/*' "$apkDir/gradle/wrapper" -Force
-Copy-Item 'scripts/android/files/AndroidManifest.xml' "$apkDir/src/main/AndroidManifest.xml" -Force
-Copy-Item 'scripts/android/files/java/org' "$apkDir/src/main/java" -Recurse -Force
+Copy-Item 'mobile/android/build.gradle', 'mobile/android/build.sh', 'mobile/android/gradle.properties', 'mobile/android/gradlew', 'mobile/android/gradlew.bat', 'mobile/android/proguard-rules.pro', 'mobile/android/settings.gradle' $apkDir -Force
+Copy-Item 'mobile/android/gradle/wrapper/*' "$apkDir/gradle/wrapper" -Force
+Copy-Item 'mobile/android/AndroidManifest.xml' "$apkDir/src/main/AndroidManifest.xml" -Force
+Copy-Item 'mobile/android/java/org' "$apkDir/src/main/java" -Recurse -Force
 $sdlBuildDir = $targets[$selected[0]].BuildDir
 $sdlJava = Get-Content -Raw (Join-Path $sdlBuildDir 'sdl3-android-java.txt')
 $sdlJavaTarget = Join-Path $apkDir 'src/main/java/org/libsdl'
@@ -172,7 +172,7 @@ if([IO.Directory]::Exists($sdlJavaTarget)) {
 	Remove-Item -LiteralPath $validatedTarget -Recurse -Force
 }
 Copy-Item (Join-Path $sdlJava 'libsdl') $sdlJavaTarget -Recurse
-Copy-Item 'scripts/android/files/res/*' "$apkDir/src/main/res" -Recurse -Force
+Copy-Item 'mobile/android/res/*' "$apkDir/src/main/res" -Recurse -Force
 Copy-Item 'other/icons/DDNet_256x256x32.png' "$apkDir/src/main/res/mipmap/ic_launcher.png" -Force
 Copy-Item 'other/icons/DDNet_256x256x32.png' "$apkDir/src/main/res/mipmap/ic_launcher_round.png" -Force
 
@@ -198,7 +198,6 @@ $legacyTouchLayout = Join-Path $dataTarget 'touch_controls_spectator.json'
 if(Test-Path -LiteralPath $legacyTouchLayout) {
 	Remove-Item -LiteralPath $legacyTouchLayout -Force
 }
-Copy-Item 'scripts/android/files/Phosphor-Bold.ttf', 'scripts/android/files/Phosphor-LICENSE.txt' (Join-Path $dataTarget 'fonts') -Force
 $mapResources = Join-Path $dataTarget 'mapres'
 Copy-Item (Join-Path $dataSource 'editor/entities_clear') $mapResources -Recurse -Force
 Copy-Item (Join-Path $dataSource 'editor/speed_arrow_array.png') $mapResources -Force

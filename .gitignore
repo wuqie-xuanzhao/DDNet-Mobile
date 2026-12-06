@@ -157,3 +157,5 @@ tags
 *.vcxproj
 *.zip
 # tidy-alphabetical-end
+/mobile/harmonyos/lobby/.hvigor/
+/mobile/harmonyos/lobby/**/oh_modules/

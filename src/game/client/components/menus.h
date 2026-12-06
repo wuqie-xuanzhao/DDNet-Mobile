@@ -493,7 +493,7 @@ protected:
 	// found in menus_ingame.cpp
 	STextContainerIndex m_MotdTextContainerIndex;
 	void RenderGame(CUIRect MainView);
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
 	void RenderMobileSpectatorMenu(CUIRect MainView);
 #endif
 	void PopupConfirmDisconnect();

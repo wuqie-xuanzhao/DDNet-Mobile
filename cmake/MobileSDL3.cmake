@@ -22,3 +22,17 @@ elseif(OHOS)
 endif()
 
 FetchContent_MakeAvailable(SDL3)
+
+if(OHOS)
+  set_property(TARGET SDL3-shared PROPERTY VERSION)
+  set_property(TARGET SDL3-shared PROPERTY SOVERSION)
+  # The SDL host shares the entry module with the lobby and needs its own page.
+  set(SDL3_OHOS_CORE "${sdl3_SOURCE_DIR}/src/core/openharmony/SDL_openharmony.c")
+  file(READ "${SDL3_OHOS_CORE}" SDL3_OHOS_CONTENT)
+  string(REPLACE "\"pages/Index\"" "\"pages/Game\"" SDL3_OHOS_CONTENT "${SDL3_OHOS_CONTENT}")
+  set(SDL3_OHOS_GENERATED "${sdl3_BINARY_DIR}/SDL_openharmony_ddnet.c")
+  file(CONFIGURE OUTPUT "${SDL3_OHOS_GENERATED}" CONTENT "${SDL3_OHOS_CONTENT}" @ONLY)
+  set_source_files_properties("${SDL3_OHOS_CORE}" TARGET_DIRECTORY SDL3-shared PROPERTIES HEADER_FILE_ONLY TRUE)
+  target_sources(SDL3-shared PRIVATE "${SDL3_OHOS_GENERATED}")
+  target_include_directories(SDL3-shared PRIVATE "${sdl3_SOURCE_DIR}/src/core/openharmony")
+endif()

@@ -1,0 +1,4 @@
+set(MOBILE_SPECTATOR_SRC
+  "${CMAKE_CURRENT_SOURCE_DIR}/mobile_spectator.cpp"
+  PARENT_SCOPE
+)

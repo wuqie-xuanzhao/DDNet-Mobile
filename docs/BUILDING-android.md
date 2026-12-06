@@ -213,6 +213,6 @@ Maintainers' notes
 	To update the Gradle Wrapper, a working build folder is required, so first build the Android client normally.
 	Update the Gradle version and SHA256 in the file `gradle/wrapper/gradle-wrapper.properties` *in the build folder*.
 	Next run `./gradlew wrapper` **twice** *in the build folder*.
-	Lastly, copy the files `gradlew`, `gradlew.bat` and the folder `gradle` from the build folder to the folder `scripts/android/files` in the project root and override the existing files.
+	Lastly, copy the files `gradlew`, `gradlew.bat` and the folder `gradle` from the build folder to the folder `mobile/android` in the project root and override the existing files.
 	Commit changed files to version control.
-	Running the wrapper directly in the `scripts/android/files` folder does not work.
+	Running the wrapper directly in the `mobile/android` folder does not work.

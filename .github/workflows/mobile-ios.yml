@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'scripts/ios/**'
+      - 'mobile/ios/**'
       - '.github/workflows/mobile-ios.yml'
 
 permissions:
@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v5
       - run: brew install xcodegen
       - name: Build SwiftUI lobby
-        working-directory: scripts/ios/lobby
+        working-directory: mobile/ios/lobby
         run: |
           xcodebuild -version
           xcodegen generate
@@ -27,5 +27,5 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: DDNetLobby-iOS-Simulator
-          path: scripts/ios/lobby/build/Build/Products/Debug-iphonesimulator/DDNetLobby.app
+          path: mobile/ios/lobby/build/Build/Products/Debug-iphonesimulator/DDNetLobby.app
           if-no-files-found: error

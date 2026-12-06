@@ -209,19 +209,19 @@ function copy_project_files() {
 	cp ../"$1" "$2"
 }
 
-copy_project_files scripts/android/files/build.sh build.sh
-copy_project_files scripts/android/files/build.gradle build.gradle
-copy_project_files scripts/android/files/gradlew gradlew
-copy_project_files scripts/android/files/gradlew.bat gradlew.bat
-copy_project_files scripts/android/files/gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.jar
-copy_project_files scripts/android/files/gradle/wrapper/gradle-wrapper.properties gradle/wrapper/gradle-wrapper.properties
-copy_project_files scripts/android/files/gradle.properties gradle.properties
-copy_project_files scripts/android/files/proguard-rules.pro proguard-rules.pro
-copy_project_files scripts/android/files/settings.gradle settings.gradle
-copy_project_files scripts/android/files/AndroidManifest.xml src/main/AndroidManifest.xml
+copy_project_files mobile/android/build.sh build.sh
+copy_project_files mobile/android/build.gradle build.gradle
+copy_project_files mobile/android/gradlew gradlew
+copy_project_files mobile/android/gradlew.bat gradlew.bat
+copy_project_files mobile/android/gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.jar
+copy_project_files mobile/android/gradle/wrapper/gradle-wrapper.properties gradle/wrapper/gradle-wrapper.properties
+copy_project_files mobile/android/gradle.properties gradle.properties
+copy_project_files mobile/android/proguard-rules.pro proguard-rules.pro
+copy_project_files mobile/android/settings.gradle settings.gradle
+copy_project_files mobile/android/AndroidManifest.xml src/main/AndroidManifest.xml
 
 rm -rf src/main/res
-cp -R ../scripts/android/files/res src/main/
+cp -R ../mobile/android/res src/main/
 mkdir -p src/main/res/mipmap
 cp ../other/icons/DDNet_256x256x32.png src/main/res/mipmap/ic_launcher.png
 cp ../other/icons/DDNet_256x256x32.png src/main/res/mipmap/ic_launcher_round.png
@@ -261,7 +261,6 @@ rm -rf assets/asset_integrity_files/data
 mkdir -p assets/asset_integrity_files
 cp -R "$ANDROID_SUB_BUILD_DIR/$ANDROID_BUILD_DUMMY/data" ./assets/asset_integrity_files
 DATA_DIR=assets/asset_integrity_files/data
-cp ../scripts/android/files/Phosphor-Bold.ttf ../scripts/android/files/Phosphor-LICENSE.txt "$DATA_DIR/fonts/"
 cp -R "$DATA_DIR/editor/entities_clear" "$DATA_DIR/mapres/"
 cp "$DATA_DIR/editor/speed_arrow_array.png" "$DATA_DIR/mapres/"
 rm -rf "$DATA_DIR/maps" "$DATA_DIR/maps7" "$DATA_DIR/editor"
@@ -273,9 +272,9 @@ python3 "${SCRIPT_DIR}/generate_asset_integrity_index.py"
 log_info "Preparing gradle build..."
 rm -rf src/main/java/org
 mkdir -p src/main/java
-cp -R ../scripts/android/files/java/org src/main/java/
+cp -R ../mobile/android/java/org src/main/java/
 sdl_java_dir=$(cat "$ANDROID_SUB_BUILD_DIR/$ANDROID_BUILD_DUMMY/sdl3-android-java.txt")
 cp -R "$sdl_java_dir" src/main/java/
-# shellcheck source=scripts/android/files/build.sh
+# shellcheck source=mobile/android/build.sh
 source ./build.sh "$GAME_NAME" "$PACKAGE_NAME" "$BUILD_TYPE"
 cd ..

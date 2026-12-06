@@ -68,7 +68,7 @@
 #include "components/statboard.h"
 #include "components/tooltips.h"
 #include "components/touch_controls.h"
-#include "components/mobile_spectator.h"
+#include <mobile/spectator/mobile_spectator.h>
 #include "components/voting.h"
 
 #include <memory>

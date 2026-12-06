@@ -297,7 +297,7 @@ void CMenusSettingsControls::UpdateBindOptions()
 		if(Option.m_vCurrentBinds.empty() ||
 			(Option.m_AddNewBind && Option.GetBindSlotElement(EMPTY_BIND_SLOT) == Option.m_vCurrentBinds.end()))
 		{
-			Option.m_vCurrentBinds.emplace_back(EMPTY_BIND_SLOT);
+			Option.m_vCurrentBinds.push_back({EMPTY_BIND_SLOT});
 		}
 	}
 

@@ -53,6 +53,13 @@
 #define PLATFORM_STRING "android"
 #define CONF_BACKEND_OPENGL_ES 1
 #define CONF_BACKEND_OPENGL_ES3 1
+#elif defined(__OHOS__)
+#define CONF_FAMILY_UNIX 1
+#define CONF_FAMILY_STRING "unix"
+#define CONF_PLATFORM_HARMONYOS 1
+#define PLATFORM_STRING "harmonyos"
+#define CONF_BACKEND_OPENGL_ES 1
+#define CONF_BACKEND_OPENGL_ES3 1
 #elif defined(__EMSCRIPTEN__)
 #define CONF_FAMILY_UNIX 1
 #define CONF_FAMILY_STRING "unix"

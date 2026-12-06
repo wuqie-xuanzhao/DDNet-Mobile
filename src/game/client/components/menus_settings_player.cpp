@@ -108,12 +108,12 @@ void CMenus::RenderSettingsPlayer(CUIRect MainView)
 			const char *pNameMatchStart = str_utf8_find_nocase(Entry.m_aCountryCodeString, s_FlagFilterInput.GetString(), &pNameMatchEnd);
 			if(pNameMatchStart != nullptr)
 			{
-				vFilteredFlags.emplace_back(&Entry, std::make_pair<int, int>(pNameMatchStart - Entry.m_aCountryCodeString, pNameMatchEnd - pNameMatchStart));
+				vFilteredFlags.push_back({&Entry, std::make_pair<int, int>(pNameMatchStart - Entry.m_aCountryCodeString, pNameMatchEnd - pNameMatchStart)});
 			}
 		}
 		else
 		{
-			vFilteredFlags.emplace_back(&Entry, std::nullopt);
+			vFilteredFlags.push_back({&Entry, std::nullopt});
 		}
 	}
 

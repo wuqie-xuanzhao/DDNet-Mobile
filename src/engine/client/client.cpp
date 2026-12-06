@@ -74,6 +74,8 @@
 
 #if defined(CONF_PLATFORM_ANDROID)
 #include <android/android_main.h>
+#elif defined(CONF_PLATFORM_HARMONYOS)
+#include <harmonyos/session.h>
 #elif defined(CONF_PLATFORM_IOS)
 #include <ios/ios_main.h>
 #endif
@@ -453,6 +455,9 @@ void CClient::SetState(EClientState State)
 	// instead of showing the in-game main menu.
 	if(State == IClient::STATE_OFFLINE && OldState >= IClient::STATE_CONNECTING && OldState < IClient::STATE_QUITTING)
 		FinishAndroidApp(ErrorString());
+#elif defined(CONF_PLATFORM_HARMONYOS)
+	if(State == IClient::STATE_OFFLINE && OldState >= IClient::STATE_CONNECTING && OldState < IClient::STATE_QUITTING)
+		RequestHarmonySessionEnd();
 #endif
 
 	if(State == IClient::STATE_OFFLINE && m_ReconnectTime == 0)
@@ -3357,6 +3362,8 @@ void CClient::Run()
 				log_error("demo_player", "playing passed demo file '%s' failed: %s", m_aCmdPlayDemo, pError);
 #if defined(CONF_PLATFORM_ANDROID)
 				FinishAndroidApp(pError);
+#elif defined(CONF_PLATFORM_HARMONYOS)
+				RequestHarmonySessionEnd();
 #endif
 			}
 			m_aCmdPlayDemo[0] = 0;
@@ -3517,6 +3524,10 @@ void CClient::Run()
 
 		m_Fifo.Update();
 
+#if defined(CONF_PLATFORM_HARMONYOS)
+		if(HarmonySessionEndRequested())
+			SetState(IClient::STATE_QUITTING);
+#endif
 		if(State() == IClient::STATE_QUITTING || State() == IClient::STATE_RESTARTING)
 			break;
 
@@ -4815,6 +4826,9 @@ extern "C" int TWMain(int argc, const char **argv)
 static int gs_AndroidStarted = false;
 extern "C" [[gnu::visibility("default")]] int SDL_main(int argc, char *argv[]);
 int SDL_main(int argc, char *argv2[])
+#elif defined(CONF_PLATFORM_HARMONYOS)
+extern "C" [[gnu::visibility("default")]] int SDL_main(int argc, char *argv[]);
+int SDL_main(int argc, char *argv2[])
 #elif defined(CONF_PLATFORM_IOS)
 extern "C" int SDL_main(int argc, char *argv[]);
 int SDL_main(int argc, char *argv2[])
@@ -4824,7 +4838,7 @@ int main(int argc, const char **argv)
 {
 	const int64_t MainStart = time_get();
 
-#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_IOS)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_IOS) || defined(CONF_PLATFORM_HARMONYOS)
 	const char **argv = const_cast<const char **>(argv2);
 #endif
 #if defined(CONF_PLATFORM_ANDROID)
@@ -5211,6 +5225,16 @@ int main(int argc, const char **argv)
 	g_Config.m_GfxRefreshRate = Session.m_FrameRate;
 	g_Config.m_ClSpectateOnJoin = Session.m_AutoSpectate || !Session.m_FollowName.empty();
 	g_Config.m_ClSpectateHideTouchControls = Session.m_HideHud;
+	str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
+	if(!Session.m_Demo.empty())
+		pClient->HandleDemoPath(Session.m_Demo.c_str());
+	else if(!Session.m_Server.empty())
+		pClient->HandleConnectLink(Session.m_Server.c_str());
+#elif defined(CONF_PLATFORM_HARMONYOS)
+	const CHarmonySession &Session = HarmonySession();
+	g_Config.m_GfxFullscreen = 1;
+	g_Config.m_ClShowWelcome = 0;
+	g_Config.m_ClSpectateOnJoin = !Session.m_Server.empty();
 	str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
 	if(!Session.m_Demo.empty())
 		pClient->HandleDemoPath(Session.m_Demo.c_str());

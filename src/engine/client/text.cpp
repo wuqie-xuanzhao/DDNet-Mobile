@@ -1337,7 +1337,7 @@ public:
 		}
 
 		json_value_free(pJsonData);
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_IOS) || defined(CONF_PLATFORM_HARMONYOS)
 		const char *pMobileIcons = "fonts/Phosphor-Bold.ttf";
 		void *pMobileFontData;
 		unsigned MobileFontSize;
