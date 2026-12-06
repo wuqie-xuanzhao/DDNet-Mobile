@@ -56,6 +56,7 @@ bool InitIosLobby(bool ShowLobby)
 	gs_pLobbyWindow.rootViewController = (__bridge_transfer UIViewController *)DDNetCreateLobby(QueueIosSession);
 	gs_pLobbyWindow.hidden = YES;
 	EndIosSession("");
+	log_info("ios", "Native lobby is visible");
 	return true;
 }
 

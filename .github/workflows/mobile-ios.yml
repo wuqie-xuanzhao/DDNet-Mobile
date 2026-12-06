@@ -32,14 +32,21 @@ jobs:
           UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if "iPhone" in d["name"]))')
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" build-ios-sim/Debug-iphonesimulator/DDNet.app
-          xcrun simctl launch "$UDID" org.ddnet.client
-          sleep 12
+          xcrun simctl launch --stdout="$PWD/ios-console.log" --stderr="$PWD/ios-stderr.log" "$UDID" org.ddnet.client
+          for attempt in {1..60}; do
+            if grep -q "Native lobby is visible" ios-console.log 2>/dev/null; then break; fi
+            sleep 2
+          done
+          grep -q "Native lobby is visible" ios-console.log
           xcrun simctl io "$UDID" screenshot ios-lobby.png
           xcrun simctl terminate "$UDID" org.ddnet.client
       - uses: actions/upload-artifact@v6
+        if: always()
         with:
           name: DDNet-iOS-Simulator
           path: |
             build-ios-sim/Debug-iphonesimulator/DDNet.app
             ios-lobby.png
+            ios-console.log
+            ios-stderr.log
           if-no-files-found: error
