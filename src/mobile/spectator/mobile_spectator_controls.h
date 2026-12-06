@@ -42,6 +42,7 @@ namespace qm_mobile_spectator
 		MENU,
 		CHAT,
 		PAUSE,
+		CLOSE_DEMO,
 		NUM_ACTIONS,
 	};
 
@@ -114,7 +115,7 @@ namespace qm_mobile_spectator
 		std::array<CUIRect, NUM_ACTIONS> m_aButtons;
 	};
 
-	// Demo=true 才有暂停键（回放/录像需要），JoystickActive=false 时摇杆区域不抢触摸。
+	// JoystickActive=false 时摇杆区域不抢触摸。
 	inline SLayout Layout(vec2 Screen, bool Demo = true, bool JoystickActive = true)
 	{
 		SLayout Result{};
@@ -130,7 +131,10 @@ namespace qm_mobile_spectator
 		Result.m_aButtons[MENU] = {Screen.x - 62.0f, 16.0f, 44.0f, 34.0f};
 		Result.m_aButtons[CHAT] = {Screen.x - 112.0f, 16.0f, 44.0f, 34.0f};
 		if(Demo)
+		{
 			Result.m_aButtons[PAUSE] = {Screen.x - 162.0f, 16.0f, 44.0f, 34.0f};
+			Result.m_aButtons[CLOSE_DEMO] = {Screen.x - 262.0f, 16.0f, 44.0f, 34.0f};
+		}
 		const float IslandWidth = std::min(Screen.x * 0.5f, 360.0f);
 		Result.m_Island = {(Screen.x - IslandWidth) * 0.5f, Screen.y - 46.0f, IslandWidth, 32.0f};
 		return Result;

@@ -542,10 +542,15 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 	{
 		Geometry.m_JoystickActive = false;
 		for(int i = 0; i < NUM_ACTIONS; ++i)
-			if(i != MENU)
+			if(i != MENU && i != CLOSE_DEMO)
 				Geometry.m_aButtons[i] = {};
 	}
 	const unsigned Actions = m_Touch.Update(vFingers, Geometry, Screen, Client()->GlobalTime());
+	if((Actions & (1U << CLOSE_DEMO)) != 0 && Client()->State() == IClient::STATE_DEMOPLAYBACK)
+	{
+		Client()->Disconnect();
+		return true;
+	}
 	for(int i = 0; i < NUM_ACTIONS; ++i)
 		if((Actions & (1U << i)) != 0)
 			PerformAction(i);
@@ -656,13 +661,14 @@ void CQmMobileSpectator::OnRender()
 		"\xEE\x96\xA4", "\xEE\x93\x96", "\xEE\x96\xA6", "\xEE\x88\xA0",
 		"\xEE\x8B\xB0", "\xEE\x91\xA6", "\xEE\xAC\x84",
 		"\xEE\x89\xB0", "\xEE\x85\x9C",
-		Client()->State() == IClient::STATE_DEMOPLAYBACK && DemoPlayer()->BaseInfo()->m_Paused ? "\xEE\x8F\x90" : "\xEE\x8E\x9E"};
+		Client()->State() == IClient::STATE_DEMOPLAYBACK && DemoPlayer()->BaseInfo()->m_Paused ? "\xEE\x8F\x90" : "\xEE\x8E\x9E",
+		"\xEE\x93\xB6"};
 	const ColorRGBA Accent = ColorRGBA(0.35f, 0.59f, 0.89f, 1.0f);
 	for(int i = 0; i < NUM_ACTIONS; ++i)
 	{
-		if(g_Config.m_ClSpectateHideTouchControls && i != MENU)
+		if(g_Config.m_ClSpectateHideTouchControls && i != MENU && i != CLOSE_DEMO)
 			continue;
-		if(i == PAUSE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
+		if((i == PAUSE || i == CLOSE_DEMO) && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 			continue;
 		const auto &Rect = Geometry.m_aButtons[i];
 		// 取景按钮在拖动模式下点亮，等同于“当前状态”指示，不额外加文案。
