@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<color name="background">#111316</color>
+	<color name="surface">#181B20</color>
+	<color name="surface_variant">#22262E</color>
+	<color name="primary">#7FA6C9</color>
+	<color name="primary_container">#233445</color>
+	<color name="on_primary_container">#D5E6F7</color>
+	<color name="text_primary">#E6E8EC</color>
+	<color name="text_secondary">#9AA1AE</color>
+	<color name="outline">#3C444F</color>
+	<color name="outline_variant">#2A2F38</color>
+	<color name="ping_good">#6BBF8A</color>
+	<color name="error">#FFB4AB</color>
+	<color name="players_active_background">#1E3A2B</color>
+</resources>

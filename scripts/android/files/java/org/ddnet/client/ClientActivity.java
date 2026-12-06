@@ -46,17 +46,36 @@ public class ClientActivity extends SDLActivity {
 
 		Intent intent = getIntent();
 		if(intent != null) {
+			String connectCommand = intent.getStringExtra("connect-command");
+			if(connectCommand != null && !connectCommand.isEmpty()) {
+				launchArguments = appendArgument(launchArguments, connectCommand);
+			}
+			String[] extraCommands = intent.getStringArrayExtra("extra-commands");
+			if(extraCommands != null) {
+				for(String command : extraCommands) {
+					if(command != null && !command.isEmpty()) {
+						launchArguments = appendArgument(launchArguments, command);
+					}
+				}
+			}
 			String gfxBackend = intent.getStringExtra("gfx-backend");
 			if(gfxBackend != null) {
 				if(gfxBackend.equals("Vulkan")) {
-					launchArguments = new String[] {"gfx_backend Vulkan"};
+					launchArguments = appendArgument(launchArguments, "gfx_backend Vulkan");
 				} else if(gfxBackend.equals("GLES")) {
-					launchArguments = new String[] {"gfx_backend GLES"};
+					launchArguments = appendArgument(launchArguments, "gfx_backend GLES");
 				}
 			}
 		}
 
 		super.onCreate(savedInstanceState);
+	}
+
+	private static String[] appendArgument(String[] arguments, String argument) {
+		String[] newArguments = new String[arguments.length + 1];
+		System.arraycopy(arguments, 0, newArguments, 0, arguments.length);
+		newArguments[arguments.length] = argument;
+		return newArguments;
 	}
 
 	@Override

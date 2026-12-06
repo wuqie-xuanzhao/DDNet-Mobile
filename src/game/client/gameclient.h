@@ -325,6 +325,7 @@ public:
 	bool m_SuppressEvents;
 	bool m_NewTick;
 	bool m_NewPredictedTick;
+	bool m_SpectateOnJoinAttempted = false;
 	int m_aFlagDropTick[2];
 
 	enum

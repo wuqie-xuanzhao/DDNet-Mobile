@@ -55,22 +55,29 @@
 		android:appCategory="game"
 		android:icon="@mipmap/ic_launcher"
 		android:roundIcon="@mipmap/ic_launcher_round"
-		android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+		android:theme="@style/AppTheme"
 		android:hardwareAccelerated="true">
+		<activity
+			android:name="org.ddnet.client.LobbyActivity"
+			android:exported="true"
+			android:screenOrientation="portrait"
+			android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+			android:theme="@style/AppTheme">
+			<intent-filter>
+				<action android:name="android.intent.action.MAIN" />
+				<category android:name="android.intent.category.LAUNCHER" />
+			</intent-filter>
+		</activity>
 		<activity
 			android:name="org.ddnet.client.ClientActivity"
 			android:alwaysRetainTaskState="true"
-			android:exported="true"
+			android:exported="false"
 			android:process=":client_process"
 			android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
 			android:preferMinimalPostProcessing="true"
 			android:screenOrientation="landscape"
 			android:launchMode="singleInstance"
 			android:enableOnBackInvokedCallback="false">
-			<intent-filter>
-				<action android:name="android.intent.action.MAIN" />
-				<category android:name="android.intent.category.LAUNCHER" />
-			</intent-filter>
 			<!-- Let Android know that we can handle some USB devices and should receive this event -->
 			<intent-filter>
 				<action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />

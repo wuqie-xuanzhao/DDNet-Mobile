@@ -576,6 +576,7 @@ int CGameClient::OnSnapInput(int *pData, bool Dummy, bool Force)
 
 void CGameClient::OnConnected()
 {
+	m_SpectateOnJoinAttempted = false;
 	const char *pConnectCaption = DemoPlayer()->IsPlaying() ? Localize("Preparing demo playback") : Localize("Connected");
 	const char *pLoadMapContent = Localize("Initializing map logic");
 	// render loading before skip is calculated
@@ -763,6 +764,16 @@ void CGameClient::UpdatePositions()
 
 	if(!m_MultiViewActivated && m_MultiView.m_IsInit)
 		ResetMultiView();
+
+	if(g_Config.m_ClSpectateOnJoin && !m_SpectateOnJoinAttempted &&
+		Client()->State() == IClient::STATE_ONLINE &&
+		m_Snap.m_pGameInfoObj != nullptr &&
+		m_Snap.m_LocalClientId >= 0 &&
+		!m_Snap.m_SpecInfo.m_Active)
+	{
+		m_Spectator.Spectate(SPEC_FREEVIEW);
+		m_SpectateOnJoinAttempted = true;
+	}
 
 	UpdateRenderedCharacters();
 }
