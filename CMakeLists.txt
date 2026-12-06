@@ -3080,16 +3080,7 @@ if(CLIENT)
     set_target_properties(game-client PROPERTIES OUTPUT_NAME main)
     target_sources(game-client PRIVATE src/harmonyos/session.cpp)
     target_link_libraries(game-client ace_napi.z hilog_ndk.z)
-    set(HARMONY_FONT_DIR "${PROJECT_SOURCE_DIR}/mobile/harmonyos/lobby/entry/src/main/resources/rawfile/engine/data/fonts")
-    add_custom_target(harmony-spectator-font
-      COMMAND ${CMAKE_COMMAND} -E make_directory "${HARMONY_FONT_DIR}"
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${PROJECT_SOURCE_DIR}/data/fonts/Phosphor-Bold.ttf"
-        "${PROJECT_SOURCE_DIR}/data/fonts/Phosphor-LICENSE.txt"
-        "${HARMONY_FONT_DIR}"
-      VERBATIM
-    )
-    add_dependencies(game-client harmony-spectator-font)
+    include(mobile/harmonyos/StageClient.cmake)
   endif()
   target_link_libraries(game-client ${LIBS_CLIENT})
 
