@@ -138,6 +138,9 @@ class CClient : public IClient, public CDemoPlayer::IListener
 	char m_aCmdConnect[256] = "";
 	char m_aCmdPlayDemo[IO_MAX_PATH_LENGTH] = "";
 	char m_aCmdEditMap[IO_MAX_PATH_LENGTH] = "";
+#if defined(CONF_PLATFORM_IOS)
+	bool m_IosCommandLineMode = false;
+#endif
 
 	// map download
 	char m_aMapDownloadUrl[256] = "";
@@ -420,6 +423,9 @@ public:
 	void InitInterfaces();
 
 	void Run();
+#if defined(CONF_PLATFORM_IOS)
+	void SetIosCommandLineMode(bool Enabled) { m_IosCommandLineMode = Enabled; }
+#endif
 
 	bool InitNetworkClient(char *pError, size_t ErrorSize);
 	bool InitNetworkClientImpl(NETADDR BindAddr, int Conn, char *pError, size_t ErrorSize);

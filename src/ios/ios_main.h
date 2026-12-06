@@ -2,6 +2,7 @@
 #define IOS_IOS_MAIN_H
 
 #include <base/detect.h>
+#include <string>
 #if !defined(CONF_PLATFORM_IOS)
 #error "This header should only be included when compiling for iOS"
 #endif
@@ -42,5 +43,17 @@ void IosDisplayCutoutInsets(SDL_Window *pWindow, int *pLeft, int *pRight);
  * @return `nullptr` on success, error message on failure.
  */
 const char *InitIos();
+
+struct CIosSession
+{
+	std::string m_Server;
+	std::string m_FollowName;
+	std::string m_Demo;
+};
+
+bool InitIosLobby(bool ShowLobby);
+bool TakeIosSession(CIosSession &Session);
+void EndIosSession(const char *pError);
+bool IosLobbyVisible();
 
 #endif // IOS_IOS_MAIN_H

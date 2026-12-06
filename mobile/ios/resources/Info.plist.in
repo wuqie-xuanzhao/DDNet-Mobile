@@ -32,10 +32,10 @@
 		</array>
 		<key>UISupportedInterfaceOrientations</key>
 		<array>
+			<string>UIInterfaceOrientationPortrait</string>
 			<string>UIInterfaceOrientationLandscapeLeft</string>
 			<string>UIInterfaceOrientationLandscapeRight</string>
 		</array>
-		<!-- Landscape-only apps must opt out of iPad multitasking -->
 		<key>UIRequiresFullScreen</key>
 		<true/>
 		<!-- SDL references CoreBluetooth for wireless game controllers -->

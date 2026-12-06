@@ -42,7 +42,7 @@
 
 using namespace std::chrono_literals;
 
-#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 void CMenus::RenderMobileSpectatorMenu(CUIRect MainView)
 {
 	CUIRect Panel, Button;

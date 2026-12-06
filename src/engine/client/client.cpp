@@ -458,6 +458,9 @@ void CClient::SetState(EClientState State)
 #elif defined(CONF_PLATFORM_HARMONYOS)
 	if(State == IClient::STATE_OFFLINE && OldState >= IClient::STATE_CONNECTING && OldState < IClient::STATE_QUITTING)
 		RequestHarmonySessionEnd();
+#elif defined(CONF_PLATFORM_IOS)
+	if(State == IClient::STATE_OFFLINE && OldState >= IClient::STATE_CONNECTING && OldState < IClient::STATE_QUITTING)
+		EndIosSession(ErrorString());
 #endif
 
 	if(State == IClient::STATE_OFFLINE && m_ReconnectTime == 0)
@@ -3298,6 +3301,9 @@ void CClient::Run()
 	Graphics()->AddWindowResizeListener([this] { OnWindowResize(); });
 
 	GameClient()->OnInit();
+#if defined(CONF_PLATFORM_IOS)
+	InitIosLobby(!m_IosCommandLineMode);
+#endif
 
 	m_Fifo.Init(m_pConsole, g_Config.m_ClInputFifo, CFGFLAG_CLIENT);
 
@@ -3345,6 +3351,33 @@ void CClient::Run()
 	{
 		set_new_tick();
 
+#if defined(CONF_PLATFORM_IOS)
+		if(IosLobbyVisible())
+		{
+			if(Input()->Update())
+			{
+				SetState(IClient::STATE_QUITTING);
+				break;
+			}
+			CIosSession Session;
+			if(!TakeIosSession(Session))
+			{
+				SDL_Delay(8);
+				continue;
+			}
+			m_ReconnectTime = 0;
+			g_Config.m_ClSpectateOnJoin = !Session.m_Server.empty();
+			str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
+			if(!Session.m_Demo.empty())
+				HandleDemoPath(Session.m_Demo.c_str());
+			else
+				HandleConnectLink(Session.m_Server.c_str());
+			m_GlobalStartTime = m_LastRenderTime = time_get();
+			m_GlobalTime = 0.0f;
+			NextUpdateTime = NextRenderTime = m_LastRenderTime;
+		}
+#endif
+
 		// handle pending connects
 		if(m_aCmdConnect[0])
 		{
@@ -3364,6 +3397,8 @@ void CClient::Run()
 				FinishAndroidApp(pError);
 #elif defined(CONF_PLATFORM_HARMONYOS)
 				RequestHarmonySessionEnd();
+#elif defined(CONF_PLATFORM_IOS)
+				EndIosSession(pError);
 #endif
 			}
 			m_aCmdPlayDemo[0] = 0;
@@ -5213,6 +5248,10 @@ int main(int argc, const char **argv)
 	g_Config.m_ClConfigVersion = 1;
 
 	// parse the command line arguments
+#if defined(CONF_PLATFORM_IOS)
+	pClient->SetIosCommandLineMode(argc > 1);
+	g_Config.m_ClShowWelcome = 0;
+#endif
 	pConsole->SetUnknownCommandCallback(UnknownArgumentCallback, pClient);
 	pConsole->ParseArguments(argc - 1, &argv[1]);
 	pConsole->SetUnknownCommandCallback(IConsole::EmptyUnknownCommandCallback, nullptr);

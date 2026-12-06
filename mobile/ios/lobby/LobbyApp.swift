@@ -1,15 +1,78 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
-@main
-struct LobbyApp: App {
-    @AppStorage("appearance") private var appearance = 0
+typealias EngineLaunch = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Bool
 
-    var body: some Scene {
-        WindowGroup {
-            LobbyTabs()
-                .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
+@MainActor
+private final class LobbySession: ObservableObject {
+    @Published var error: String?
+    @Published private(set) var demoRevision = 0
+    private var pending = false
+    private let launch: EngineLaunch
+
+    init(launch: @escaping EngineLaunch) {
+        self.launch = launch
+    }
+
+    func start(server: String = "", followName: String = "", demo: URL? = nil) {
+        guard !pending else { return }
+        let accepted = server.withCString { server in
+            followName.withCString { followName in
+                (demo?.path ?? "").withCString { launch(server, followName, $0) }
+            }
         }
+        pending = accepted
+        if !accepted { error = "无法启动观战或回放。" }
+    }
+
+    func didReturn(error: String?) {
+        pending = false
+        demoRevision += 1
+        self.error = error
+    }
+}
+
+private struct LobbyRoot: View {
+    @AppStorage("appearance") private var appearance = 0
+    @ObservedObject var session: LobbySession
+
+    var body: some View {
+        LobbyTabs()
+            .environmentObject(session)
+            .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
+            .alert("观战", isPresented: Binding(get: { session.error != nil }, set: { if !$0 { session.error = nil } })) {
+                Button("好", role: .cancel) {}
+            } message: { Text(session.error ?? "") }
+    }
+}
+
+private final class LobbyController: UIHostingController<LobbyRoot> {
+    let session: LobbySession
+
+    init(launch: @escaping EngineLaunch) {
+        session = LobbySession(launch: launch)
+        super.init(rootView: LobbyRoot(session: session))
+    }
+
+    @MainActor required dynamic init?(coder: NSCoder) { fatalError("LobbyController is created by the engine") }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
+    override var prefersStatusBarHidden: Bool { false }
+}
+
+@_cdecl("DDNetCreateLobby")
+func createLobby(_ launch: EngineLaunch) -> UnsafeMutableRawPointer {
+    MainActor.assumeIsolated {
+        Unmanaged.passRetained(LobbyController(launch: launch)).toOpaque()
+    }
+}
+
+@_cdecl("DDNetLobbyDidReturn")
+func lobbyDidReturn(_ controller: UnsafeMutableRawPointer, _ error: UnsafePointer<CChar>) {
+    let message = String(validatingUTF8: error).flatMap { $0.isEmpty ? nil : $0 }
+    MainActor.assumeIsolated {
+        Unmanaged<LobbyController>.fromOpaque(controller).takeUnretainedValue().session.didReturn(error: message)
     }
 }
 
@@ -77,6 +140,7 @@ private struct Server: Identifiable, Hashable {
 }
 
 private struct ServerBrowser: View {
+    @EnvironmentObject private var session: LobbySession
     @Binding var servers: [Server]
     @State private var search = ""
     @State private var error = false
@@ -144,9 +208,8 @@ private struct ServerBrowser: View {
                     LabeledContent("在线", value: "\(server.players)")
                 }
                 Section {
+                    Button("进入服务器", systemImage: "play.fill") { session.start(server: server.id) }
                     ShareLink(item: server.id) { Label("分享服务器地址", systemImage: "square.and.arrow.up") }
-                } footer: {
-                    Text("此版本的 iOS 观战引擎尚未接入。")
                 }
             }
             .navigationTitle(server.name)
@@ -185,6 +248,7 @@ private struct ServerBrowser: View {
 }
 
 private struct FriendList: View {
+    @EnvironmentObject private var session: LobbySession
     let servers: [Server]
     let directoryLoaded: Bool
     @AppStorage("friends") private var saved = ""
@@ -288,9 +352,8 @@ private struct FriendList: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Label(friend, systemImage: matches.isEmpty ? "person.crop.circle" : "person.crop.circle.badge.checkmark")
                         ForEach(matches) { server in
-                            Text(server.name)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            Button(server.name, systemImage: "eye") { session.start(server: server.id, followName: friend) }
+                                .buttonStyle(.borderless)
                         }
                     }
                 }
@@ -304,6 +367,7 @@ private struct FriendList: View {
 }
 
 private struct DemoLibrary: View {
+    @EnvironmentObject private var session: LobbySession
     @State private var files: [URL] = []
     @State private var importing = false
     @State private var error: String?
@@ -311,7 +375,12 @@ private struct DemoLibrary: View {
 
     var body: some View {
         List(files, id: \.self) { file in
-            ShareLink(item: file) { Label(file.deletingPathExtension().lastPathComponent, systemImage: "film") }
+            Button(file.deletingPathExtension().lastPathComponent, systemImage: "play.circle") {
+                session.start(demo: file)
+            }
+            .contextMenu {
+                ShareLink(item: file) { Label("分享回放", systemImage: "square.and.arrow.up") }
+            }
         }
         .overlay {
             if files.isEmpty { ContentUnavailableView("暂无回放", systemImage: "film") }
@@ -321,7 +390,7 @@ private struct DemoLibrary: View {
             Button("导入回放", systemImage: "square.and.arrow.down") { importing = true }
                 .labelStyle(.iconOnly)
         }
-        .task { refresh() }
+        .task(id: session.demoRevision) { refresh() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [demoType]) { result in
             do {
                 let source = try result.get()
@@ -352,16 +421,29 @@ private struct DemoLibrary: View {
     }
 
     private func directory() throws -> URL {
-        let folder = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
-                                                 appropriateFor: nil, create: true).appendingPathComponent("Demos", isDirectory: true)
+        let folder = try documents().appendingPathComponent("demos", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
     }
 
     private func refresh() {
-        files = (try? FileManager.default.contentsOfDirectory(at: directory(), includingPropertiesForKeys: nil))?
-            .filter { $0.pathExtension.lowercased() == "demo" }
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending } ?? []
+        guard let folder = try? directory(), let documents = try? documents() else {
+            files = []
+            return
+        }
+        let folders = [folder, folder.appendingPathComponent("auto", isDirectory: true),
+                       documents.appendingPathComponent("Demos", isDirectory: true)]
+        var paths = Set<String>()
+        files = folders.flatMap {
+            (try? FileManager.default.contentsOfDirectory(at: $0.resolvingSymlinksInPath(),
+                                                         includingPropertiesForKeys: nil)) ?? []
+        }
+        .filter { $0.pathExtension.lowercased() == "demo" && paths.insert($0.path.lowercased()).inserted }
+        .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    private func documents() throws -> URL {
+        try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
     }
 }
 

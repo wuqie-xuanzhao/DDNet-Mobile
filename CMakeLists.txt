@@ -3094,6 +3094,11 @@ if(CLIENT)
   target_link_libraries(game-client ${LIBS_CLIENT})
 
   if(TARGET_OS STREQUAL "ios")
+    enable_language(Swift)
+    add_library(ios-lobby STATIC mobile/ios/lobby/LobbyApp.swift)
+    set_target_properties(ios-lobby PROPERTIES Swift_LANGUAGE_VERSION 5)
+    set_source_files_properties(src/ios/ios_main.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(game-client ios-lobby)
     set(IOS_INFO_PLIST "${PROJECT_BINARY_DIR}/ios-Info.plist")
     configure_file("${PROJECT_SOURCE_DIR}/mobile/ios/resources/Info.plist.in" "${IOS_INFO_PLIST}")
     target_sources(game-client PRIVATE "${PROJECT_SOURCE_DIR}/mobile/ios/resources/Assets.xcassets")
@@ -3104,6 +3109,8 @@ if(CLIENT)
       XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${IOS_BUNDLE_IDENTIFIER}"
       XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
       XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME "AppIcon"
+      XCODE_ATTRIBUTE_ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES YES
+      XCODE_ATTRIBUTE_LIBRARY_SEARCH_PATHS "$(inherited) $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME) /usr/lib/swift"
     )
     # SDL2 adds categories to the GameController classes, which are only loaded
     # from the static library with -ObjC.

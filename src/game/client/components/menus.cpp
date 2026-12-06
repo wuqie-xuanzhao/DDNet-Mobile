@@ -1037,7 +1037,7 @@ void CMenus::Render()
 		Screen.Margin(10.0f, &Screen);
 	}
 
-#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 	if(ClientState == IClient::STATE_ONLINE && m_Popup == POPUP_NONE)
 	{
 		RenderMobileSpectatorMenu(Screen);

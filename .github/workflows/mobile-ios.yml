@@ -1,10 +1,14 @@
-name: Build iOS lobby
+name: Build iOS mobile app
 
 on:
   workflow_dispatch:
   push:
     paths:
       - 'mobile/ios/**'
+      - 'src/**'
+      - 'data/**'
+      - 'scripts/ios/**'
+      - 'CMakeLists.txt'
       - '.github/workflows/mobile-ios.yml'
 
 permissions:
@@ -15,17 +19,27 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
-      - run: brew install xcodegen
-      - name: Build SwiftUI lobby
-        working-directory: mobile/ios/lobby
+        with:
+          submodules: recursive
+      - name: Build iOS simulator app
         run: |
           xcodebuild -version
-          xcodegen generate
-          xcodebuild -project DDNetLobby.xcodeproj -scheme DDNetLobby \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          rustup target add aarch64-apple-ios-sim
+          bash scripts/ios/cmake_ios.sh sim-arm64 DDNet org.ddnet.client Debug build-ios-sim
+      - name: Launch mobile app
+        timeout-minutes: 15
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if "iPhone" in d["name"]))')
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build-ios-sim/Debug-iphonesimulator/DDNet.app
+          xcrun simctl launch "$UDID" org.ddnet.client
+          sleep 12
+          xcrun simctl io "$UDID" screenshot ios-lobby.png
+          xcrun simctl terminate "$UDID" org.ddnet.client
       - uses: actions/upload-artifact@v6
         with:
-          name: DDNetLobby-iOS-Simulator
-          path: mobile/ios/lobby/build/Build/Products/Debug-iphonesimulator/DDNetLobby.app
+          name: DDNet-iOS-Simulator
+          path: |
+            build-ios-sim/Debug-iphonesimulator/DDNet.app
+            ios-lobby.png
           if-no-files-found: error

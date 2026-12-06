@@ -3,6 +3,8 @@
 #include <base/dbg.h>
 #include <base/fs.h>
 #include <base/log.h>
+#include <base/io.h>
+#include <engine/shared/protocol.h>
 
 // Keep our own main, SDL_main.h would rename it to SDL_main otherwise.
 #define SDL_MAIN_HANDLED
@@ -11,11 +13,85 @@
 #import <UIKit/UIKit.h>
 
 #include <cmath>
+#include <cstring>
+#include <utility>
 
 extern "C" int SDL_main(int argc, char **argv);
+using FIosLaunchSession = bool (*)(const char *, const char *, const char *);
+extern "C" void *DDNetCreateLobby(FIosLaunchSession pLaunch);
+extern "C" void DDNetLobbyDidReturn(void *pLobby, const char *pError);
+
+static CIosSession gs_PendingSession;
+static SDL_Window *gs_pGameWindow;
+static UIWindow *gs_pLobbyWindow;
+
+static bool QueueIosSession(const char *pServer, const char *pFollowName, const char *pDemo)
+{
+	if(!IosLobbyVisible() || !gs_PendingSession.m_Server.empty() || !gs_PendingSession.m_Demo.empty())
+		return false;
+	if((*pServer == '\0') == (*pDemo == '\0') || (!*pServer && *pFollowName) ||
+		std::strlen(pServer) >= 256 || std::strlen(pFollowName) >= MAX_NAME_LENGTH || std::strlen(pDemo) >= IO_MAX_PATH_LENGTH)
+		return false;
+	gs_PendingSession = {pServer, pFollowName, pDemo};
+	return true;
+}
+
+bool InitIosLobby(bool ShowLobby)
+{
+	if(!ShowLobby)
+		return false;
+	int Count = 0;
+	SDL_Window **ppWindows = SDL_GetWindows(&Count);
+	gs_pGameWindow = Count > 0 ? ppWindows[0] : nullptr;
+	SDL_free(ppWindows);
+	if(!gs_pGameWindow)
+		return false;
+	UIWindow *pGameWindow = (__bridge UIWindow *)SDL_GetPointerProperty(SDL_GetWindowProperties(gs_pGameWindow), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, nullptr);
+	if(!pGameWindow)
+		return false;
+	if(pGameWindow.windowScene)
+		gs_pLobbyWindow = [[UIWindow alloc] initWithWindowScene:pGameWindow.windowScene];
+	else
+		gs_pLobbyWindow = [[UIWindow alloc] initWithFrame:pGameWindow.frame];
+	gs_pLobbyWindow.rootViewController = (__bridge_transfer UIViewController *)DDNetCreateLobby(QueueIosSession);
+	gs_pLobbyWindow.hidden = YES;
+	EndIosSession("");
+	return true;
+}
+
+bool TakeIosSession(CIosSession &Session)
+{
+	if(gs_PendingSession.m_Server.empty() && gs_PendingSession.m_Demo.empty())
+		return false;
+	Session = std::exchange(gs_PendingSession, CIosSession{});
+	SDL_ShowWindow(gs_pGameWindow);
+	gs_pLobbyWindow.hidden = YES;
+	if(@available(iOS 16.0, *))
+		[gs_pLobbyWindow.windowScene requestGeometryUpdateWithPreferences:
+			[[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscape] errorHandler:nil];
+	return true;
+}
+
+void EndIosSession(const char *pError)
+{
+	if(!gs_pLobbyWindow || IosLobbyVisible())
+		return;
+	[gs_pLobbyWindow makeKeyAndVisible];
+	SDL_HideWindow(gs_pGameWindow);
+	if(@available(iOS 16.0, *))
+		[gs_pLobbyWindow.windowScene requestGeometryUpdateWithPreferences:
+			[[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskPortrait] errorHandler:nil];
+	DDNetLobbyDidReturn((__bridge void *)gs_pLobbyWindow.rootViewController, pError);
+}
+
+bool IosLobbyVisible()
+{
+	return gs_pLobbyWindow && !gs_pLobbyWindow.hidden;
+}
 
 int main(int argc, char **argv)
 {
+	SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
 	return SDL_RunApp(argc, argv, SDL_main, nullptr);
 }
 
@@ -24,7 +100,7 @@ void IosDisplayCutoutInsets(SDL_Window *pWindow, int *pLeft, int *pRight)
 	*pLeft = 0;
 	*pRight = 0;
 
-	UIWindow *pUiWindow = (UIWindow *)SDL_GetPointerProperty(SDL_GetWindowProperties(pWindow), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, nullptr);
+	UIWindow *pUiWindow = (__bridge UIWindow *)SDL_GetPointerProperty(SDL_GetWindowProperties(pWindow), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, nullptr);
 	dbg_assert(pUiWindow != nil, "Failed to determine window information: %s", SDL_GetError());
 
 	// SDL uses the root view controller's view to render to, so its scale factor
