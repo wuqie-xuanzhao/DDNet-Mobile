@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
+import { util } from '@kit.ArkTS';
 import { LobbyServer, loadServers } from '../LobbyData';
 
 @Entry
@@ -242,6 +243,65 @@ struct Index {
     return this.friends.filter((friend: string) => friend.toLowerCase().includes(query));
   }
 
+  private async importFriends(): Promise<void> {
+    if (this.importing) {
+      return;
+    }
+    this.importing = true;
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const options = new picker.DocumentSelectOptions();
+      options.maxSelectNumber = 1;
+      const selection = await new picker.DocumentViewPicker(context).select(options);
+      if (selection.length === 0) {
+        return;
+      }
+      const file = await fileIo.open(selection[0], fileIo.OpenMode.READ_ONLY);
+      try {
+        const size = (await fileIo.stat(file.fd)).size;
+        if (size > 4 * 1024 * 1024) {
+          throw new Error('CFG exceeds size limit');
+        }
+        const data = new Uint8Array(size);
+        let offset = 0;
+        while (offset < size) {
+          const chunk = new ArrayBuffer(Math.min(8192, size - offset));
+          const count = await fileIo.read(file.fd, chunk, { offset, length: chunk.byteLength });
+          if (count <= 0) {
+            throw new Error('Incomplete CFG');
+          }
+          data.set(new Uint8Array(chunk, 0, count), offset);
+          offset += count;
+        }
+        const text = util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(data);
+        const friends = this.friends.slice();
+        const seen = new Set<string>(friends.map((name: string) => name.toLowerCase()));
+        for (const line of text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/)) {
+          const match = /^[ \t]*add_friend[ \t]+("(?:\\.|[^"\\])*"|[^\s"#;]+)(?=[ \t#]|$)/.exec(line);
+          if (!match) {
+            continue;
+          }
+          const token = match[1];
+          const name = token.startsWith('"') ? token.slice(1, -1).replace(/\\(["\\])/g, '$1') : token;
+          const key = name.toLowerCase();
+          if (name.length > 0 && !seen.has(key)) {
+            seen.add(key);
+            friends.push(name);
+          }
+        }
+        const added = friends.length - this.friends.length;
+        await this.saveFriends(friends);
+        this.notify(`已导入 ${added} 位好友`);
+      } finally {
+        await fileIo.close(file);
+      }
+    } catch {
+      this.notify('无法读取好友配置，请选择 4 MiB 以内的 UTF-8 CFG 文件');
+    } finally {
+      this.importing = false;
+    }
+  }
+
   private friendServers(friend: string): LobbyServer[] {
     return this.servers.filter((server: LobbyServer) => server.clientNames.includes(friend));
   }
@@ -251,6 +311,7 @@ struct Index {
     Column({ space: 12 }) {
       Search({ value: this.friendQuery, placeholder: '搜索好友' })
         .onChange((value: string) => { this.friendQuery = value; })
+      Button('导入好友').enabled(!this.importing).onClick(() => { this.importFriends(); })
       Row({ space: 8 }) {
         TextInput({ text: this.name, placeholder: '玩家名' }).layoutWeight(1)
           .onChange((value: string) => { this.name = value; }).onSubmit(() => { this.addFriend(); })

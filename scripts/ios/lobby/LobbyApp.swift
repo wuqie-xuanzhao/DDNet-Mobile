@@ -191,6 +191,8 @@ private struct FriendList: View {
     @State private var search = ""
     @State private var name = ""
     @State private var adding = false
+    @State private var importing = false
+    @State private var importMessage: String?
 
     private var friends: [String] { saved.split(separator: "\n").map(String.init) }
     private var visible: [String] {
@@ -230,11 +232,54 @@ private struct FriendList: View {
         .navigationTitle("好友")
         .searchable(text: $search, prompt: "玩家名")
         .toolbar {
+            Button("导入好友", systemImage: "square.and.arrow.down") {
+                importing = true
+            }
+            .labelStyle(.iconOnly)
             Button("添加好友", systemImage: "plus") {
                 name = ""
                 adding = true
             }
             .labelStyle(.iconOnly)
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
+            do {
+                let url = try result.get()
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                guard url.pathExtension.lowercased() == "cfg" else { throw CocoaError(.fileReadUnsupportedScheme) }
+                let file = try FileHandle(forReadingFrom: url)
+                defer { try? file.close() }
+                let limit = 4 * 1024 * 1024
+                let data = try file.read(upToCount: limit + 1) ?? Data()
+                guard data.count <= limit, let text = String(data: data, encoding: .utf8) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                let pattern = #/^[ \t]*add_friend[ \t]+("(?:\\.|[^"\\])*"|[^\s"#;]+)(?=[ \t#]|$)/#
+                var seen = Set(friends.map { $0.lowercased() })
+                let added = text.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+                    guard let match = line.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}"))
+                        .firstMatch(of: pattern) else { return nil }
+                    let token = match.1
+                    let player = token.hasPrefix("\"")
+                        ? token.dropFirst().dropLast().replacingOccurrences(of: #"\\(["\\])"#, with: "$1", options: .regularExpression)
+                        : String(token)
+                    guard !player.isEmpty, seen.insert(player.lowercased()).inserted else { return nil }
+                    return player
+                }
+                saved = (friends + added).joined(separator: "\n")
+                importMessage = "已导入 \(added.count) 位好友"
+            } catch {
+                importMessage = "无法读取好友配置。请选择 4 MiB 以内的 UTF-8 CFG 文件。"
+            }
+        }
+        .alert("导入好友", isPresented: Binding(
+            get: { importMessage != nil },
+            set: { if !$0 { importMessage = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(importMessage ?? "")
         }
         .alert("添加好友", isPresented: $adding) {
             TextField("玩家名", text: $name)
