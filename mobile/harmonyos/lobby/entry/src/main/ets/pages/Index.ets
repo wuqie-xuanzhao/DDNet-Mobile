@@ -10,6 +10,8 @@ struct Index {
   @State private servers: LobbyServer[] = [];
   @State private query: string = '';
   @State private friends: string[] = [];
+  @State private pinnedFriends: string[] = [];
+  @State private friendPresence: number = 0;
   @State private recordings: string[] = [];
   @State private automaticDemos: string[] = [];
   @State private replayDemos: string[] = [];
@@ -32,6 +34,8 @@ struct Index {
       this.occupied = this.store.getSync('occupied', true) as boolean;
       const saved = this.store.getSync('friends', '') as string;
       this.friends = saved.length > 0 ? saved.split('\n') : [];
+      const pins = this.store.getSync('pinnedFriends', '') as string;
+      this.pinnedFriends = pins.length > 0 ? pins.split('\n') : [];
     } catch {
       this.notify('无法读取本地数据');
     }
@@ -75,11 +79,25 @@ struct Index {
 
   private async saveFriends(friends: string[]): Promise<void> {
     this.friends = friends;
+    this.pinnedFriends = this.pinnedFriends.filter((name: string) => friends.includes(name));
     try {
       this.store?.putSync('friends', friends.join('\n'));
+      this.store?.putSync('pinnedFriends', this.pinnedFriends.join('\n'));
       await this.store?.flush();
     } catch {
       this.notify('无法保存好友');
+    }
+  }
+
+  private async toggleFriendPin(friend: string): Promise<void> {
+    this.pinnedFriends = this.pinnedFriends.includes(friend)
+      ? this.pinnedFriends.filter((name: string) => name !== friend)
+      : [...this.pinnedFriends, friend];
+    try {
+      this.store?.putSync('pinnedFriends', this.pinnedFriends.join('\n'));
+      await this.store?.flush();
+    } catch {
+      this.notify('无法保存置顶状态');
     }
   }
 
@@ -325,7 +343,9 @@ struct Index {
 
   private visibleFriends(): string[] {
     const query = this.friendQuery.trim().toLowerCase();
-    return this.friends.filter((friend: string) => friend.toLowerCase().includes(query));
+    return this.friends.filter((friend: string) => friend.toLowerCase().includes(query) &&
+      (!this.loaded || this.friendPresence === 0 ||
+        (this.friendServers(friend).length > 0) === (this.friendPresence === 1)));
   }
 
   private async importFriends(): Promise<void> {
@@ -392,7 +412,8 @@ struct Index {
   }
 
   private friendsWithPresence(online: boolean): string[] {
-    return this.visibleFriends().filter((friend: string) => (this.friendServers(friend).length > 0) === online);
+    return this.visibleFriends().filter((friend: string) => !this.pinnedFriends.includes(friend) &&
+      (this.friendServers(friend).length > 0) === online);
   }
 
   @Builder
@@ -412,6 +433,9 @@ struct Index {
                   .onClick(() => { this.joinServer(server.address, friend); })
               }, (server: LobbyServer) => server.address)
             }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+            Button(this.pinnedFriends.includes(friend) ? '取消置顶' : '置顶',
+              { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+              .onClick(() => { void this.toggleFriendPin(friend); })
             Button('移除', { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .onClick(() => { this.saveFriends(this.friends.filter((name: string) => name !== friend)); })
           }.width('100%').padding({ left: 16, right: 8, top: 4, bottom: 4 })
@@ -431,12 +455,22 @@ struct Index {
           .onChange((value: string) => { this.name = value; }).onSubmit(() => { this.addFriend(); })
         Button('添加').enabled(this.name.trim().length > 0).onClick(() => { this.addFriend(); })
       }
+      if (this.loaded && this.friends.length > 0) {
+        Row({ space: 8 }) {
+          ForEach(['全部', '在线', '离线'], (label: string, index: number) => {
+            Button(label, { buttonStyle: this.friendPresence === index
+              ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.NORMAL })
+              .layoutWeight(1).onClick(() => { this.friendPresence = index; })
+          }, (label: string) => label)
+        }.width('100%')
+      }
       if (this.friends.length === 0) {
         this.empty('暂无好友')
       } else if (this.visibleFriends().length === 0) {
         this.empty('没有匹配的好友')
       } else {
         List({ space: 8 }) {
+          this.friendSection('置顶', this.visibleFriends().filter((friend: string) => this.pinnedFriends.includes(friend)))
           this.friendSection('在线', this.friendsWithPresence(true))
           this.friendSection(this.loaded ? '离线' : '状态未知', this.friendsWithPresence(false))
         }.width('100%').layoutWeight(1)

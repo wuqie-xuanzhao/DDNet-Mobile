@@ -248,10 +248,18 @@ private struct ServerBrowser: View {
 }
 
 private struct FriendList: View {
+    private enum Presence: String, CaseIterable {
+        case all = "全部"
+        case online = "在线"
+        case offline = "离线"
+    }
+
     @EnvironmentObject private var session: LobbySession
     let servers: [Server]
     let directoryLoaded: Bool
     @AppStorage("friends") private var saved = ""
+    @AppStorage("pinnedFriends") private var savedPins = ""
+    @State private var presence = Presence.all
     @State private var search = ""
     @State private var name = ""
     @State private var adding = false
@@ -259,23 +267,39 @@ private struct FriendList: View {
     @State private var importMessage: String?
 
     private var friends: [String] { saved.split(separator: "\n").map(String.init) }
+    private var pins: Set<String> { Set(savedPins.split(separator: "\n").map(String.init)) }
+    private var onlineNames: Set<String> { Set(servers.flatMap(\.clientNames)) }
     private var visible: [String] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return friends.filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
+        let online = onlineNames
+        return friends.filter {
+            (query.isEmpty || $0.localizedCaseInsensitiveContains(query)) &&
+                (!directoryLoaded || presence == .all || online.contains($0) == (presence == .online))
+        }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     var body: some View {
-        let matches = Dictionary(grouping: visible) { friend in
-            servers.contains { $0.clientNames.contains(friend) }
-        }
+        let pinned = pins
+        let online = onlineNames
+        let groups = Dictionary(grouping: visible.filter { !pinned.contains($0) }, by: online.contains)
         List {
-            friendSection("在线", names: matches[true] ?? [])
-            friendSection(directoryLoaded ? "离线" : "状态未知", names: matches[false] ?? [])
+            if directoryLoaded && !friends.isEmpty {
+                Picker("好友状态", selection: $presence) {
+                    ForEach(Presence.allCases, id: \.self) { option in
+                        Text(option.rawValue).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+            friendSection("置顶", names: visible.filter(pinned.contains))
+            friendSection("在线", names: groups[true] ?? [])
+            friendSection(directoryLoaded ? "离线" : "状态未知", names: groups[false] ?? [])
         }
         .overlay {
             if visible.isEmpty {
-                ContentUnavailableView(search.isEmpty ? "暂无好友" : "没有匹配的好友", systemImage: "person.2")
+                ContentUnavailableView(friends.isEmpty ? "暂无好友" : "没有匹配的好友", systemImage: "person.2")
+                    .allowsHitTesting(false)
             }
         }
         .navigationTitle("好友")
@@ -356,10 +380,19 @@ private struct FriendList: View {
                                 .buttonStyle(.borderless)
                         }
                     }
+                    .contextMenu {
+                        Button(pins.contains(friend) ? "取消置顶" : "置顶",
+                               systemImage: pins.contains(friend) ? "pin.slash" : "pin") {
+                            var updated = pins
+                            if !updated.insert(friend).inserted { updated.remove(friend) }
+                            savedPins = updated.sorted().joined(separator: "\n")
+                        }
+                    }
                 }
                 .onDelete { offsets in
                     let removed = Set(offsets.map { names[$0] })
                     saved = friends.filter { !removed.contains($0) }.joined(separator: "\n")
+                    savedPins = pins.subtracting(removed).sorted().joined(separator: "\n")
                 }
             }
         }
