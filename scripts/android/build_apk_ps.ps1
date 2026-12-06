@@ -38,7 +38,7 @@ if(-not $javaHome -or -not (Test-Path (Join-Path $javaHome 'bin/java.exe'))) {
 	throw "JDK 21 not found. Set JAVA_HOME or install a JDK under C:/Android/Java."
 }
 
-if(-not (Test-Path 'ddnet-libs/sdl/android') -or -not (Test-Path 'ddnet-libs/sdl/java')) {
+if(-not (Test-Path 'ddnet-libs/curl/android')) {
 	throw "ddnet-libs is missing. Fetch the submodule at commit 1a649aa6 or run the Android library setup first."
 }
 
@@ -160,7 +160,18 @@ Copy-Item 'scripts/android/files/build.gradle', 'scripts/android/files/build.sh'
 Copy-Item 'scripts/android/files/gradle/wrapper/*' "$apkDir/gradle/wrapper" -Force
 Copy-Item 'scripts/android/files/AndroidManifest.xml' "$apkDir/src/main/AndroidManifest.xml" -Force
 Copy-Item 'scripts/android/files/java/org' "$apkDir/src/main/java" -Recurse -Force
-Copy-Item 'ddnet-libs/sdl/java/org/*' "$apkDir/src/main/java/org" -Recurse -Force
+$sdlBuildDir = $targets[$selected[0]].BuildDir
+$sdlJava = Get-Content -Raw (Join-Path $sdlBuildDir 'sdl3-android-java.txt')
+$sdlJavaTarget = Join-Path $apkDir 'src/main/java/org/libsdl'
+if([IO.Directory]::Exists($sdlJavaTarget)) {
+	$validatedTarget = (Resolve-Path -LiteralPath $sdlJavaTarget).Path
+	$projectRoot = (Resolve-Path -LiteralPath $apkDir).Path + [IO.Path]::DirectorySeparatorChar
+	if(-not $validatedTarget.StartsWith($projectRoot, [StringComparison]::OrdinalIgnoreCase)) {
+		throw "Refusing to replace SDL Java sources outside $projectRoot"
+	}
+	Remove-Item -LiteralPath $validatedTarget -Recurse -Force
+}
+Copy-Item (Join-Path $sdlJava 'libsdl') $sdlJavaTarget -Recurse
 Copy-Item 'scripts/android/files/res/*' "$apkDir/src/main/res" -Recurse -Force
 Copy-Item 'other/icons/DDNet_256x256x32.png' "$apkDir/src/main/res/mipmap/ic_launcher.png" -Force
 Copy-Item 'other/icons/DDNet_256x256x32.png' "$apkDir/src/main/res/mipmap/ic_launcher_round.png" -Force

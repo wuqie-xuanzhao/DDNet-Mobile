@@ -1,0 +1,10 @@
+{
+  "app": {
+    "bundleName": "org.ddnet.lobby",
+    "vendor": "DDNet",
+    "versionCode": 1,
+    "versionName": "0.1.0",
+    "label": "DDNet",
+    "icon": "$media:app_icon"
+  }
+}

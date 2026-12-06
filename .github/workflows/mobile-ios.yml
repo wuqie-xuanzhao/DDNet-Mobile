@@ -1,0 +1,31 @@
+name: Build iOS lobby
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/ios/**'
+      - '.github/workflows/mobile-ios.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+      - run: brew install xcodegen
+      - name: Build SwiftUI lobby
+        working-directory: scripts/ios/lobby
+        run: |
+          xcodebuild -version
+          xcodegen generate
+          xcodebuild -project DDNetLobby.xcodeproj -scheme DDNetLobby \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - uses: actions/upload-artifact@v6
+        with:
+          name: DDNetLobby-iOS-Simulator
+          path: scripts/ios/lobby/build/Build/Products/Debug-iphonesimulator/DDNetLobby.app
+          if-no-files-found: error

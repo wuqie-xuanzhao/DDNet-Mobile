@@ -274,7 +274,8 @@ log_info "Preparing gradle build..."
 rm -rf src/main/java/org
 mkdir -p src/main/java
 cp -R ../scripts/android/files/java/org src/main/java/
-cp -R ../ddnet-libs/sdl/java/org src/main/java/
+sdl_java_dir=$(cat "$ANDROID_SUB_BUILD_DIR/$ANDROID_BUILD_DUMMY/sdl3-android-java.txt")
+cp -R "$sdl_java_dir" src/main/java/
 # shellcheck source=scripts/android/files/build.sh
 source ./build.sh "$GAME_NAME" "$PACKAGE_NAME" "$BUILD_TYPE"
 cd ..
