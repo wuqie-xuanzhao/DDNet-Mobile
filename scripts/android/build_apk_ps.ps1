@@ -47,6 +47,27 @@ $env:ANDROID_SDK_ROOT = $androidHome
 $env:ANDROID_NDK_HOME = $ndk.FullName
 $env:JAVA_HOME = $javaHome
 $env:PATH = "$($javaHome)\bin;$($ndk.FullName)\toolchains\llvm\prebuilt\windows-x86_64\bin;$($env:USERPROFILE)\.cargo\bin;$env:PATH"
+$gradleHome = if($env:GRADLE_HOME) { $env:GRADLE_HOME } else { Join-Path $root 'build-android/tools/gradle-8.14.3' }
+$gradleBat = Join-Path $gradleHome 'bin/gradle.bat'
+if(-not (Test-Path $gradleBat)) {
+	$toolsDir = Join-Path $root 'build-android/tools'
+	$gradleZip = Join-Path $toolsDir 'gradle-8.14.3-bin.zip'
+	New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
+	if(-not (Test-Path $gradleZip)) {
+		$aria2 = Get-Command aria2c -ErrorAction SilentlyContinue
+		$proxyArgs = @()
+		if($env:HTTPS_PROXY) {
+			$proxyArgs = @("--all-proxy=$($env:HTTPS_PROXY)")
+		}
+		if($aria2) {
+			Invoke-Checked 'aria2c' (@('-x', '16', '-s', '16', '-k', '1M') + $proxyArgs + @('-d', $toolsDir, '-o', 'gradle-8.14.3-bin.zip', 'https://services.gradle.org/distributions/gradle-8.14.3-bin.zip'))
+		} else {
+			Invoke-Checked 'curl.exe' @('-L', '--retry', '3', '-o', $gradleZip, 'https://services.gradle.org/distributions/gradle-8.14.3-bin.zip')
+		}
+	}
+	New-Item -ItemType Directory -Force -Path $gradleHome | Out-Null
+	Invoke-Checked 'tar.exe' @('-xf', $gradleZip, '-C', $gradleHome, '--strip-components=1')
+}
 
 $targets = @{
 	'x86_64' = @{
@@ -105,6 +126,16 @@ foreach($name in $selected) {
 
 $apkKey = if($Abi -eq 'all') { 'universal' } else { $Abi }
 $apkDir = "build-android/project-$apkKey"
+$clientJavaDir = Join-Path $apkDir 'src/main/java/org/ddnet/client'
+if([IO.Directory]::Exists($clientJavaDir)) {
+	[IO.Directory]::Delete($clientJavaDir, $true)
+}
+foreach($resDir in 'layout', 'drawable', 'color') {
+	$resPath = Join-Path $apkDir "src/main/res/$resDir"
+	if([IO.Directory]::Exists($resPath)) {
+		[IO.Directory]::Delete($resPath, $true)
+	}
+}
 $directories = @(
 	"$apkDir/src/main/java",
 	"$apkDir/src/main/res",
@@ -131,7 +162,7 @@ Copy-Item 'other/icons/DDNet_256x256x32.png' "$apkDir/src/main/res/mipmap/ic_lau
 $versionCode = Get-Date -Format 'yyyyMMdd'
 $buildGradle = Get-Content -Raw "$apkDir/build.gradle"
 $buildGradle = $buildGradle.Replace('TW_VERSION_CODE', $versionCode)
-$buildGradle = $buildGradle.Replace('"TW_VERSION_NAME"', '"0.1.0-mvp"')
+$buildGradle = $buildGradle.Replace('"TW_VERSION_NAME"', '"0.2.0-mvp"')
 $buildGradle = $buildGradle.Replace('TW_KEY_NAME', 'debug.keystore')
 $buildGradle = $buildGradle.Replace('TW_KEY_PW', 'android')
 $buildGradle = $buildGradle.Replace('TW_KEY_ALIAS', 'androiddebugkey')
@@ -155,7 +186,7 @@ foreach($name in $selected) {
 Push-Location $apkDir
 try {
 	Invoke-Checked 'python' @('../../scripts/android/generate_asset_integrity_index.py')
-	Invoke-Checked '.\gradlew.bat' @('--no-daemon', 'assembleDebug')
+	Invoke-Checked $gradleBat @('--no-daemon', 'assembleDebug')
 } finally {
 	Pop-Location
 }

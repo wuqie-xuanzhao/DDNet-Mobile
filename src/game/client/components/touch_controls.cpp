@@ -800,6 +800,11 @@ bool CTouchControls::OnTouchState(std::vector<IInput::CTouchFingerState> &vTouch
 		return false;
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return false;
+	if(g_Config.m_ClSpectateHideTouchControls && GameClient()->m_Snap.m_SpecInfo.m_Active)
+	{
+		ResetButtons();
+		return false;
+	}
 	if(GameClient()->m_Chat.IsActive() ||
 		GameClient()->m_GameConsole.IsActive() ||
 		GameClient()->m_Menus.IsActive() ||
@@ -824,6 +829,8 @@ void CTouchControls::OnRender()
 	if(!g_Config.m_ClTouchControls)
 		return;
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
+		return;
+	if(g_Config.m_ClSpectateHideTouchControls && GameClient()->m_Snap.m_SpecInfo.m_Active)
 		return;
 	if(GameClient()->m_Chat.IsActive() ||
 		GameClient()->m_Emoticon.IsActive() ||
