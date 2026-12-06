@@ -10,7 +10,9 @@ struct Index {
   @State private servers: LobbyServer[] = [];
   @State private query: string = '';
   @State private friends: string[] = [];
-  @State private demos: string[] = [];
+  @State private recordings: string[] = [];
+  @State private automaticDemos: string[] = [];
+  @State private replayDemos: string[] = [];
   @State private name: string = '';
   @State private friendQuery: string = '';
   @State private busy: boolean = false;
@@ -115,8 +117,52 @@ struct Index {
   private refreshDemos(): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const directory = this.demoDirectory();
-    this.demos = [...this.demosIn(directory), ...this.demosIn(`${directory}/auto`),
-      ...this.demosIn(`${context.filesDir}/demos`)].sort();
+    this.recordings = this.sortDemos([...this.demosIn(directory), ...this.demosIn(`${context.filesDir}/demos`)]);
+    this.automaticDemos = this.sortDemos(this.demosIn(`${directory}/auto`));
+    this.replayDemos = this.sortDemos(this.demosIn(`${directory}/replays`));
+  }
+
+  private sortDemos(paths: string[]): string[] {
+    const dates = new Map<string, number>();
+    for (const path of paths) {
+      try {
+        const stat = fileIo.statSync(path);
+        if (stat.isFile()) {
+          dates.set(path, stat.mtime);
+        }
+      } catch {
+        // The engine may remove an automatic recording during enumeration.
+      }
+    }
+    return Array.from(dates.keys()).sort((first: string, second: string): number =>
+      (dates.get(second) ?? 0) - (dates.get(first) ?? 0) || first.localeCompare(second));
+  }
+
+  private async exportDemo(path: string): Promise<void> {
+    if (this.importing) {
+      return;
+    }
+    this.importing = true;
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const options = new picker.DocumentSaveOptions();
+      options.newFileNames = [path.substring(path.lastIndexOf('/') + 1)];
+      const selection = await new picker.DocumentViewPicker(context).save(options);
+      if (selection.length === 0) {
+        return;
+      }
+      const output = await fileIo.open(selection[0], fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+      try {
+        await fileIo.copyFile(path, output.fd);
+      } finally {
+        await fileIo.close(output);
+      }
+      this.notify('已导出回放');
+    } catch {
+      this.notify('无法导出回放');
+    } finally {
+      this.importing = false;
+    }
   }
 
   private async importDemo(): Promise<void> {
@@ -151,10 +197,12 @@ struct Index {
         if (!fileIo.accessSync(directory)) {
           fileIo.mkdirSync(directory, true);
         }
-        const target = `${directory}/${name}`;
-        if (fileIo.accessSync(target)) {
-          this.notify('回放库已有同名文件');
-          return;
+        const stem = name.slice(0, -5);
+        let target = `${directory}/${name}`;
+        let suffix = 2;
+        while (fileIo.accessSync(target)) {
+          target = `${directory}/${stem} (${suffix}).demo`;
+          suffix++;
         }
         try {
           await fileIo.copyFile(input.fd, target);
@@ -397,21 +445,40 @@ struct Index {
   }
 
   @Builder
+  private demoSection(title: string, demos: string[]) {
+    if (demos.length > 0) {
+      ListItem() {
+        Text(title).fontSize(14).fontColor($r('sys.color.ohos_id_color_text_secondary'))
+          .width('100%').padding({ left: 16, top: 8 })
+      }
+      ForEach(demos, (demo: string) => {
+        ListItem() {
+          Row({ space: 8 }) {
+            Text(demo.substring(demo.lastIndexOf('/') + 1)).fontSize(16).layoutWeight(1)
+              .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+            Button('导出', { buttonStyle: ButtonStyleMode.TEXTUAL })
+              .enabled(!this.importing).onClick(() => { void this.exportDemo(demo); })
+            Button('播放', { buttonStyle: ButtonStyleMode.TEXTUAL })
+              .enabled(!this.importing)
+              .onClick(() => { void this.launchGame({ parameters: { demo: demo } }); })
+          }.width('100%').padding({ left: 16, right: 8 })
+        }.backgroundColor($r('sys.color.ohos_id_color_foreground_contrary')).borderRadius(12)
+      }, (demo: string) => demo)
+    }
+  }
+
+  @Builder
   private demoPage() {
     Column({ space: 12 }) {
-      Button(this.importing ? '正在导入' : '导入回放')
+      Button('导入回放')
         .enabled(!this.importing).onClick(() => { this.importDemo(); })
-      if (this.demos.length === 0) {
+      if (this.recordings.length + this.automaticDemos.length + this.replayDemos.length === 0) {
         this.empty('暂无回放')
       } else {
         List({ space: 8 }) {
-          ForEach(this.demos, (demo: string) => {
-            ListItem() {
-              Button(demo.substring(demo.lastIndexOf('/') + 1), { buttonStyle: ButtonStyleMode.TEXTUAL })
-                .width('100%')
-                .onClick(() => { void this.launchGame({ parameters: { demo: demo } }); })
-            }.backgroundColor($r('sys.color.ohos_id_color_foreground_contrary')).borderRadius(12)
-          }, (demo: string) => demo)
+          this.demoSection('手动录制与导入', this.recordings)
+          this.demoSection('自动录制', this.automaticDemos)
+          this.demoSection('精彩回放', this.replayDemos)
         }.width('100%').layoutWeight(1)
       }
     }.width('100%').height('100%').padding(16)

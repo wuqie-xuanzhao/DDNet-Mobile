@@ -367,23 +367,37 @@ private struct FriendList: View {
 }
 
 private struct DemoLibrary: View {
+    private enum Folder: String, CaseIterable {
+        case recordings = "手动录制与导入"
+        case automatic = "自动录制"
+        case replays = "精彩回放"
+    }
+
     @EnvironmentObject private var session: LobbySession
-    @State private var files: [URL] = []
+    @State private var files: [Folder: [URL]] = [:]
     @State private var importing = false
     @State private var error: String?
     private let demoType = UTType(filenameExtension: "demo") ?? .data
 
     var body: some View {
-        List(files, id: \.self) { file in
-            Button(file.deletingPathExtension().lastPathComponent, systemImage: "play.circle") {
-                session.start(demo: file)
-            }
-            .contextMenu {
-                ShareLink(item: file) { Label("分享回放", systemImage: "square.and.arrow.up") }
+        List {
+            ForEach(Folder.allCases, id: \.self) { folder in
+                if let recordings = files[folder], !recordings.isEmpty {
+                    Section(folder.rawValue) {
+                        ForEach(recordings, id: \.self) { file in
+                            Button(file.deletingPathExtension().lastPathComponent, systemImage: "play.circle") {
+                                session.start(demo: file)
+                            }
+                            .contextMenu {
+                                ShareLink(item: file) { Label("导出回放", systemImage: "square.and.arrow.up") }
+                            }
+                        }
+                    }
+                }
             }
         }
         .overlay {
-            if files.isEmpty { ContentUnavailableView("暂无回放", systemImage: "film") }
+            if files.values.allSatisfy(\.isEmpty) { ContentUnavailableView("暂无回放", systemImage: "film") }
         }
         .navigationTitle("回放")
         .toolbar {
@@ -404,10 +418,12 @@ private struct DemoLibrary: View {
                     return
                 }
                 let folder = try directory()
-                let target = folder.appendingPathComponent(source.lastPathComponent)
-                guard !FileManager.default.fileExists(atPath: target.path) else {
-                    error = "回放库已有同名文件。"
-                    return
+                let stem = source.deletingPathExtension().lastPathComponent
+                var target = folder.appendingPathComponent(source.lastPathComponent)
+                var suffix = 2
+                while FileManager.default.fileExists(atPath: target.path) {
+                    target = folder.appendingPathComponent("\(stem) (\(suffix)).demo")
+                    suffix += 1
                 }
                 try FileManager.default.copyItem(at: source, to: target)
                 refresh()
@@ -428,18 +444,34 @@ private struct DemoLibrary: View {
 
     private func refresh() {
         guard let folder = try? directory(), let documents = try? documents() else {
-            files = []
+            files = [:]
             return
         }
-        let folders = [folder, folder.appendingPathComponent("auto", isDirectory: true),
-                       documents.appendingPathComponent("Demos", isDirectory: true)]
         var paths = Set<String>()
-        files = folders.flatMap {
-            (try? FileManager.default.contentsOfDirectory(at: $0.resolvingSymlinksInPath(),
-                                                         includingPropertiesForKeys: nil)) ?? []
+        func recordings(in directories: [URL]) -> [URL] {
+            directories.flatMap { directory in
+                (try? FileManager.default.contentsOfDirectory(
+                    at: directory.resolvingSymlinksInPath(),
+                    includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
+                    options: .skipsHiddenFiles
+                )) ?? []
+            }
+            .filter {
+                $0.pathExtension.lowercased() == "demo" &&
+                    (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true &&
+                    paths.insert($0.path).inserted
+            }
+            .sorted {
+                let first = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let second = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return first == second ? $0.path < $1.path : first > second
+            }
         }
-        .filter { $0.pathExtension.lowercased() == "demo" && paths.insert($0.path.lowercased()).inserted }
-        .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        files = [
+            .recordings: recordings(in: [folder, documents.appendingPathComponent("Demos", isDirectory: true)]),
+            .automatic: recordings(in: [folder.appendingPathComponent("auto", isDirectory: true)]),
+            .replays: recordings(in: [folder.appendingPathComponent("replays", isDirectory: true)]),
+        ]
     }
 
     private func documents() throws -> URL {
