@@ -3096,7 +3096,7 @@ if(CLIENT)
   if(TARGET_OS STREQUAL "ios")
     enable_language(Swift)
     add_library(ios-lobby STATIC mobile/ios/lobby/LobbyApp.swift)
-    set_target_properties(ios-lobby PROPERTIES Swift_LANGUAGE_VERSION 5)
+    set_target_properties(ios-lobby PROPERTIES XCODE_ATTRIBUTE_SWIFT_VERSION 5.0)
     set_source_files_properties(src/ios/ios_main.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(game-client ios-lobby)
     set(IOS_INFO_PLIST "${PROJECT_BINARY_DIR}/ios-Info.plist")
@@ -3104,6 +3104,7 @@ if(CLIENT)
     target_sources(game-client PRIVATE "${PROJECT_SOURCE_DIR}/mobile/ios/resources/Assets.xcassets")
     set_source_files_properties("${PROJECT_SOURCE_DIR}/mobile/ios/resources/Assets.xcassets" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     set_target_properties(game-client PROPERTIES
+      LINKER_LANGUAGE CXX
       MACOSX_BUNDLE_INFO_PLIST "${IOS_INFO_PLIST}"
       MACOSX_BUNDLE_GUI_IDENTIFIER "${IOS_BUNDLE_IDENTIFIER}"
       XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${IOS_BUNDLE_IDENTIFIER}"
