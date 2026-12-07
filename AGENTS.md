@@ -1,0 +1,303 @@
+# DDNet-Mobile — Agent 工作说明
+
+## 项目定位
+
+- DDNet 手机观战端：竖屏大厅 + 横屏观战；1.0 发布目标为 Android 与 HarmonyOS NEXT，iOS 留到 C ABI 冻结后的 1.1。
+- 只改客户端，不改服务端协议；不打包、不启动服务端与编辑器，不引入 FFmpeg。
+- 官方 DDNet 服务器必须可直接连接；不要求服务端安装任何适配。
+- 大厅负责服务器、好友、社区、精简设置与竖屏 RCON 管理台；观战态只保留「继续 / 控制台 / RCON / 设置 / 断开」浮层。
+
+## 当前架构（以代码为准）
+
+- 引擎层：`src/engine/client/client.cpp` 读取平台会话参数并连接/回放；移动端禁止唤起 `CMenus` 与 `CEditor`，断线或退出直接回大厅。
+- 移动观战层：`src/mobile/spectator/`。`CQmMobileSpectator` 负责触控、返回栈、计分板、投票条；`mobile_menu.h` 定义原生菜单动作队列；`rcon_session.*` 是 RCON 客户端；HUD `MENU` 只投递原生动作。
+- 桥接层：`src/mobile/spectator/spectator_api.h` 是纯 C ABI v1（opaque `QmSpectator`、状态码、五组接口 `ServerBrowser` / `Friends` / `SpectateSession` / `Settings` / `RconSession`）。当前已实现 `Settings`、异步 Ping、`RconSession`；`ServerBrowser`、`Friends` 仍返回 `UNSUPPORTED`。
+- Android 壳：`LobbyActivity`（竖屏 Compose，主进程）+ `ClientActivity`（横屏 SDL，`:client_process`）+ `SpectatorMenuActivity`（原生浮层，`:client_process`）。`SpectatorNative` JNI 只做 handle、参数与数组转换。
+- HarmonyOS 壳：`EntryAbility` 大厅 + `GameAbility`（`:game`，`landscape`）。NAPI 仍是 `src/harmonyos/session.*`（`prepareSession` + `pingServer`），尚未迁到统一 C ABI。
+- iOS 壳：单进程 SwiftUI 覆盖 SDL，`src/ios/ios_main.h` 回调；1.1 再纳入发布与验收。
+
+## 分层边界
+
+- 原生壳只做渲染、导航、输入转发和平台生命周期；不新增拉服、筛选、Ping 排序、好友匹配、配置解析或 RCON 业务。
+- 新增跨端业务逻辑放到 C++，通过 `spectator_api.h` 暴露；JNI / NAPI / Swift 只做薄胶水。
+- 三端共用同一套接口语义，禁止为单个平台私开业务后门。
+- 平台判断留在入口 / 桥接层，不写进渲染循环或游戏逻辑。
+- 现有 Kotlin / ArkTS / Swift 中的大厅业务是历史实现；迁移时同步改完所有调用方，不留兼容层。
+- 皮肤设置只涉及「他人皮肤来源」（官方 / 社区 / 不下载 / 自定义 URL）与自己的玩家名、战队；不提供「给自己换肤」页面。
+
+## 工作树与分支
+
+- 工作树：`E:\Coding\DDNet\DDNet-Mobile`
+- 分支：`mobile-mvp`
+- `origin` 是当前开发 fork；`upstream` 指向官方 DDNet，只读，不直接 push。
+- 不新建工作树；改动、构建、提交都留在本工作树。
+- 未明确要求不要 `commit` / `push`；提交前先 `git status` + `git diff`，只按精确路径暂存。
+- `build-android/`、`mobile/harmonyos/lobby/entry/build/` 和平台生成物不提交。
+
+## 构建
+
+### Android
+
+环境：
+
+- JDK 21：`C:\Android\Java\jdk-21.0.12.1+1`
+- Android SDK：`C:\Android\Sdk`（NDK 取最新版本）
+- Gradle：`build-android/tools/gradle-9.3.1`（脚本自动下载）；AGP 9.1.1 要求 Gradle ≥ 9.3.1，`C:\Android\gradle-8.14.3` 会直接失败。
+
+工程版本以 `mobile/android/build.gradle` 为准：AGP `9.1.1`、compileSdk `37`、targetSdk `36`、minSdk `24`、Compose BOM `2026.12.00`。
+
+```powershell
+.\scripts\android\build_apk_ps.ps1 -Abi arm64-v8a
+```
+
+- 产物：`build-android\DDNet-mobile-arm64-v8a-debug.apk`
+- 不要设置 `GRADLE_HOME` 指向 8.x；脚本默认使用自带的 9.3.1。
+- 脚本固定参数：`-DSERVER=OFF -DTOOLS=OFF -DVIDEORECORDER=OFF`，只构建 `game-client`。
+- APK 内会删除 `libDDNet-Server.so`、`maps/`、`maps7/`、`editor/`、`autoexec_server.cfg`，默认 `RelWithDebInfo` + `llvm-strip`。
+- 只改 Kotlin 时 Gradle 增量构建；改 C++ 会重编 `game-client`。
+- 脚本优先使用 `build-android/tools/cmake-py/cmake/data/bin/cmake.exe`（3.31.x）。系统 CMake 4.5.1 在全新 arm64 配置阶段会失败（`check_pie_supported` / SDL `try_compile`），不要靠改源码绕过；需要时可显式传 `-CMakePath`。
+- 构建异常时先删 `build-android\arm64` 和 `build-android\project-arm64-v8a` 再重跑；不要手改 `build-android/` 下的生成文件。
+- 模拟器回归用 `-Abi x86_64`；换 ABI 后必须重装对应 APK，旧包不能当作当前源码的验收证据。
+
+### HarmonyOS
+
+```powershell
+$env:DEVECO_SDK_HOME='D:\DevEco Studio\sdk'
+$env:JAVA_HOME='D:\DevEco Studio\jbr'
+$env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
+Set-Location 'E:\Coding\DDNet\DDNet-Mobile\mobile\harmonyos\lobby'
+& 'D:\DevEco Studio\tools\hvigor\bin\hvigorw.bat' --mode module -p product=default -p module=entry@default assembleHap
+```
+
+- HAP：`mobile/harmonyos/lobby/entry/build/default/outputs/default/entry-default-signed.hap`
+- 引擎产物由 CMake 目标 `harmony-stage-client` 复制到 `entry/libs/<arch>`；`data/` 同步到 `entry/src/main/resources/rawfile/engine/data` 并裁剪 `editor`、`maps`、`maps7`、`autoexec_server.cfg`。
+- 签名配置只放本地：`mobile/harmonyos/lobby/build-profile.json5` 当前工作区含明文证书路径与口令，禁止提交；提交前改成未跟踪的本地配置或环境注入。
+
+### iOS
+
+- 只在 macOS 上构建：`scripts/ios/cmake_ios.sh <device|sim-arm64|sim-x86_64> <App> <bundle-id> <Debug|Release> <build-dir>`。
+- 当前 Windows 工作树不能构建或验收 iOS；不要把 Android / 鸿蒙结果当成 iOS 验证。
+
+## 验证环境
+
+- Android：模拟器 `emulator-5554`（x86_64），用 `-Abi x86_64` 构建与安装；模拟器结果不能等同于真实设备的手感与性能结论。
+- HarmonyOS：MatePad 平板 `39HUN24612G02832`，无锁屏密码；hdc 在 `D:\DevEco Studio\sdk\default\openharmony\toolchains\hdc.exe`。
+- 构建与自动化测试由 Agent 完成；视觉、触控手感、真机生命周期最终由用户确认。
+- 验证完必须 `force-stop`，不要让游戏在后台长时间亮屏耗电。
+- 截图与录屏只作证据，不作为「已修复」结论；结论必须落在代码路径或实测交互上。
+
+## 代码地图
+
+引擎与桥接：
+
+- `src/mobile/spectator/spectator_api.h` / `.cpp`：C ABI v1、状态码、五组接口。
+- `src/mobile/spectator/mobile_spectator.cpp` / `.h`、`mobile_spectator_controls.h`：观战 HUD、触控、返回栈、镜头。
+- `src/mobile/spectator/mobile_menu.h`：原生菜单动作枚举与线程安全队列。
+- `src/mobile/spectator/rcon_session.h` / `.cpp`：RCON 连接、鉴权、命令、`status` 解析、日志缓冲。
+- `src/mobile/client_stubs/menus_stub.cpp`、`editor_stub.cpp`：移动端菜单 / 编辑器最小空桩。
+- `src/android/android_main.cpp` / `.h`：Android JNI、存储初始化、Surface、`finishWithMessage`、`SpectatorNative`。
+- `src/harmonyos/session.cpp` / `.h`：HarmonyOS NAPI、会话参数、Ping、退出请求；RCON 的 connect / auth / execute / status / log / players 全部转发到同一套 C ABI。
+- `src/ios/ios_main.h` / `.mm`：iOS 大厅回调、窗口切换、会话队列、Ping。
+- `src/engine/client/client.cpp`：平台会话接入、断线回大厅、移动端强制关闭编辑器。
+
+Android：
+
+- `mobile/android/java/org/ddnet/client/LobbyActivity.kt`：Compose 入口、主题、导航。
+- `LobbyScreens.kt`：服务器 / 好友 / 社区 / 设置 / 回放页面；`TeeAvatar` 按 0.6 图集绘制。
+- `LobbyModels.kt`：主服务器列表、DDStats、Ping、`SkinRepository`、`SpectatorNative`。
+- `LobbyStores.kt`：SharedPreferences 持久化（好友、玩家名 / 战队、皮肤来源、帧率等）。
+- `ClientActivity.java` / `ClientSession.java`：SDL 游戏 Activity 与 JNI 会话参数。
+- `SpectatorMenuActivity.kt`：横屏原生浮层（继续、F1 控制台、RCON、设置、断开）。
+- `AdminWorkspace.kt`：竖屏 RCON 管理台（连接、鉴权、玩家列表、命令、日志）。
+
+HarmonyOS：
+
+- `EntryAbility.ets`：大厅入口，启动时安装引擎资源。
+- `EngineAssets.ets`：按 `versionCode + ASSET_SCHEMA` 与哨兵文件同步 `rawfile/engine` 到 `filesDir/engine`。
+- `GameAbility.ets`：横屏游戏 Ability、会话准备。
+- `LobbyData.ets`：主服务器、DDStats、`LobbyClient` 皮肤字段。
+- `pages/Index.ets`：大厅 UI、响应式布局、好友、社区、设置、Ping。
+- `components/TeeAvatar.ets`：0.6 图集头像（沙箱 → rawfile → 官方远程 → `default`），按 body / feet 分区做颜色调制。
+- `components/RconAdmin.ets`：竖屏 RCON 页面（地址归一化、密码登录、玩家操作、命令、服务器输出）。
+- `pages/Game.ets`：`XComponent` 渲染面。
+- `module.json5`：Ability、方向、进程声明。
+
+iOS：
+
+- `mobile/ios/lobby/LobbyApp.swift`：SwiftUI 大厅、服务器 / 好友 / 回放 / 设置、原生 Ping。
+- `mobile/ios/resources/Info.plist.in`：方向、状态栏、文件共享等配置。
+
+构建与清单：
+
+- `scripts/android/build_apk_ps.ps1`
+- `mobile/android/build.gradle`
+- `mobile/android/AndroidManifest.xml`
+- `mobile/harmonyos/StageClient.cmake`
+- `mobile/harmonyos/lobby/build-profile.json5`
+- `scripts/ios/cmake_ios.sh`
+- `CMakeLists.txt`
+
+## 关键不变量
+
+- 观战端不打包服务端：保持 `SERVER=OFF`，不恢复 `ServerService`。
+- 帧率只使用设备支持值，不提供「无限制」；Android 使用 `Surface.setFrameRate(FIXED_SOURCE, ALWAYS)`。
+- Android 保持 `LobbyActivity` + `ClientActivity` 两个 Activity、两个进程，不合并。
+- HarmonyOS 1.0 保持 `EntryAbility` + `GameAbility` 两个 Ability：SDL3 OHOS 后端在 `SDL_main` 返回后直接 `exit(rc)`，单 Ability 会导致退出游戏即杀大厅。
+- 断线或主动退出必须回到大厅；HUD `MENU`、返回键、游戏内菜单按钮只能走原生浮层，禁止 `CMenus` / `CEditor`。
+- RCON 鉴权只输密码，不要求用户名：官方服务端在用户名为空时校验默认 admin / mod / helper key。
+- RCON 地址使用 `LobbyServer.pingAddress`（优先 0.6 地址）并去掉 `tw-0.x+udp://` 前缀；Android / HarmonyOS 共用同一套 C ABI。
+- 好友同名多服逐条显示；置顶 / 在线 / 离线分组；头像按好友当前所在服务器的 0.6 皮肤解析，离线回退 `default`。
+- 自定义颜色：灰度化 + `BlendMode.Modulate` 着色，必须保留 alpha；`Color.hsl` 的 saturation/lightness 是 `0..1`。
+- Android 好友头像按 6.x 皮肤图集 + `RenderTee6` 几何绘制：body 96×96 画进 64×64 四边形；左右眼各 25.6，右侧镜像；双脚中心 `(-7,10)` / `(7,10)`，先描边后填充；不加背景、不加边框。
+- HarmonyOS 引擎资源必须从 `rawfile/engine` 落到沙箱真实目录后再交给引擎；不能依赖 `assets://` 直接 `fopen`。
+- 资源精简：`maps/maps7/editor`、server 配置、`libDDNet-Server.so` 不打包。
+
+## 已知坑
+
+- 移动端 `CMenus` 已物理锁死：`menus.cpp` 移动分支初始 `m_MenuActive=false`，`SetActive(true)` no-op；`client.cpp` 每帧强制 `cl_editor=0`。不要重新打开这些入口。
+- `CMakeLists.txt` 在 Android / HarmonyOS / iOS 下已排除全部 `menus*.cpp` 与 `src/game/editor`，改用 `src/mobile/client_stubs/` 空桩；桌面端仍用原始 `CLIENT_SRC`。
+- HarmonyOS 单 Ability 受 SDL3 `SDL_sysmain_runapp.c` 的 `exit(rc)` 与一次性 `booted` 标记阻断；改成单 Ability 会「退出即杀大厅」，不要假装完成。
+- ArkUI V1 的 `@Builder` 按值参数不参与状态依赖：不要把 `this.friends`、`this.recordings` 这类数组按值传进 builder 再 `ForEach`，否则数据已落盘但列表不刷新。`ForEach` 的数据表达式必须在页面 builder 内直接读 `this.*`。
+- 设备 API 16 没有 `TabBarSymbol`；底部 Tab 用自定义 `@Builder` + `SymbolGlyph`。
+- 平板在「电脑模式」下系统会忽略应用旋转策略；横竖屏结论必须在普通手机 / 平板模式下验证。
+- `EngineAssets.ets` 的热更新需要递增 `ASSET_SCHEMA`，只改 `versionCode` 也可触发；哨兵已包含 `data/game.png`、`data/mapres`、`data/skins/default.png`、`data/skins7`。
+- `CPacker` 构造函数不会调用 `Reset()`；栈上新建后必须显式 `Reset()`。RCON 曾在鸿蒙因未初始化 `m_pCurrent` 直接 SIGTRAP。
+- RCON 不发送 `NETMSG_CLIENTVER`：它是 UUID 消息，依赖大厅进程从未初始化的 `g_UuidManager`，会触发 `PackUuid` 断言；该消息只影响服务端版本统计，不参与握手。
+- 7.x 皮肤资源已打包，但原生大厅头像只支持 0.6 `data/skins/*.png`，0.7 部件皮肤不支持；0.6 自定义颜色已按 body / feet 分区调制。
+- 鸿蒙大厅头像固定走官方 `skins.ddnet.org`；设置里的「他人皮肤来源」只影响引擎内下载。官方库没有的皮肤（如 `洛天依` 返回 404）会回退 `default`，Android 同样如此。
+- Android `SkinRepository` 的远程皮肤名需要先清洗再编码，空格要转 `%20` 而不是 `+`。
+- Compose `LazyColumn` 预取 + 复杂 item 曾触发 reuse 崩溃；修掉 HSL 崩溃后未复现。若再现，优先给该列表禁用 prefetch。
+- `mobile/harmonyos/lobby/build-profile.json5` 当前工作区含明文签名口令；绝对不要 `git add` 该文件的签名段。
+- `docs/DDNet-手机端-UI-框架选型.md` 是外部对话导出，属于参考资料，不是规范；与代码或本文件冲突时以代码和本文件为准。
+
+## 协作约定
+
+- 先看代码再下结论；涉及视觉问题直接改渲染逻辑，不要用截图反复「核对」代替修复。
+- 修改接口或重构时同步迁移所有调用方，不留兼容层。
+- 不修与本任务无关的 Bug；发现时在汇报里说明。
+- 汇报按全局 `AGENTS.md` 的双轨制：状态 / 变更 / 验证，再补解释与遗留。
+- 调用 `spawn_agent` 时默认显式传 `fork_turns: "none"`，任务范围与输入写在 `message` 里。
+- 验证结论必须区分：编译通过、单元/集成测试通过、真机交互通过；三者不能互相代替。
+
+## 移动端 1.0 路线图（Android 优先，TODO）
+
+> 产品：DDNet Mobile 1.0（对外不写 MVP），作者 DYL。原生规范：Android Material 3、HarmonyOS Design、iOS（1.1）Apple HIG。
+> 参考客户端：`E:\Coding\DDNet\QmClient`（公开仓库 `https://github.com/wxj881027/QmClient`）。更新参考 Kazumi。资源商店 ddrace.cn（有公开 API）。
+
+### 0. 参考与外部接口
+
+- [x] 参考客户端固定为 `E:\Coding\DDNet\QmClient`（`https://github.com/wxj881027/QmClient`）；皮肤/工坊重点看 `src/game/client/components/menus_settings_assets.cpp`、`settings_resource_jobs.*`、`assets_resource_registry.*`。
+- [ ] 对齐 QmClient：全局 ID 搜索、无外框 Tee Hero、ddstats.tw 皮肤源、0.6/0.7 回退、Workshop 贴图/音效重载。
+- Kazumi 参考（自带 GitHub / 镜像双源 + SHA-256 校验 + 临时文件落盘）：
+  - `https://github.com/predidit/kazumi`
+  - `https://github.com/predidit/kazumi/blob/main/lib/services/update/auto_updater.dart`
+  - `https://github.com/predidit/kazumi/blob/main/lib/services/update/update_download_source.dart`
+  - `https://github.com/predidit/kazumi/blob/main/lib/services/update/update_downloader.dart`
+  - `https://github.com/predidit/kazumi/blob/main/lib/services/update/startup_update_check.dart`
+  - `https://github.com/predidit/kazumi/blob/main/lib/pages/settings/update_settings.dart`
+  - `https://github.com/predidit/kazumi/blob/main/lib/bean/settings/network_mirror_settings.dart`
+  - `https://github.com/predidit/kazumi/blob/main/.github/workflows/release.yaml`
+- ddrace.cn 资源 API（只读、免鉴权）：
+  - 文档：`https://ddrace.cn/developers`、`https://ddrace.cn/llm.txt`、`https://ddrace.cn/assets/llms.txt`
+  - Base：`https://ddrace.cn/api/community`
+  - `GET /v1/meta`（版本/数量/URL 前缀，先轮询它）、`GET /v1/textures`（客户端贴图 feed）、`GET /v1/assets`、`GET /v1/assets/{id}`、`GET /v1/binds`
+  - 静态 JSON：`https://ddrace.cn/data/assets.json`、`assets-all.json`、`assets-community.json`、`full-packages.json`
+  - 返回包封：`{ "code": 0, "message": "ok", "data": {...} }`；`category` 过滤用中文分类名。
+  - URL 规则：`file = base + h + "." + (x or "png")`；`image = file + "!/format/webp"`；有 `w` 时预览图用 `w + ".png" + suffix`；有 `u`/`i` 时直接用完整 URL。
+  - `h` 是 SHA-256 前 12 位十六进制，下载后必须校验；列表只缓存 WebP，应用时才下载 PNG/音效包。
+
+### A. 信息架构
+
+- [ ] 删除独立「社区」Tab；社区筛选并入服务器页顶部 chip。
+- [ ] 服务器卡片点击直接进服观战；取消进服前的二次选择弹窗；删除行内「管理」。
+- [ ] 底部 Tab 定为：服务器 / 好友 / 回放 / 管理 / 设置。
+- [ ] 观战内统一入口：HUD 设置按钮、返回键 → 原生 ESC 菜单；管理台只在 ESC 菜单出现。
+
+### B. 服务器
+
+- [ ] 搜索服名/地图；社区、仅看有人、按 Ping 排序整合进本页。
+- [ ] 顶部 `+` 手动直连 `IP:Port`；收藏与最近观战快捷入口。
+- [ ] 连接闭环：12–15 秒硬超时，明确状态 +「重试 / 返回大厅」；断网不白屏死等。
+- [ ] 连接/下载/加载状态与 SafeArea 适配。
+
+### C. 好友
+
+- [ ] 顶部按名字/ID 全局搜索（参考 QmClient）；结果显示是否已添加，并给一键添加按钮。
+- [ ] 卡片左侧无外框 Tee Hero；打开即先用内置 `default` 占位，禁止空白。
+- [ ] 离线走 ddstats.tw；在线过一次后缓存其最新皮肤。
+- [ ] 一键跟随进服（锁定该好友视角）、置顶、点 ID 复制。
+- [ ] 清除好友入口迁移到本页。
+
+### D. 回放
+
+- [ ] 列表展示自动录制与手动导入的 demo；导入入口放右下/右上 `+`。
+- [ ] 系统文件关联：Android intent-filter、鸿蒙 skills 注册 `.demo`，可从群文件直接打开导入。
+- [ ] 仅回放，不做视频渲染导出；回放态隐藏投票与管理台入口。
+- [ ] 控制条（适配 SafeArea）：方向键显隐开关、倍速、前进/后退（按秒）、暂停/继续、进度条、返回大厅、切换视角（底部玩家列表 → 游戏内旁观 HUD）。
+- [ ] 设置项：自动录制开关 + 保留上限（`cl_auto_demo_record`、`cl_auto_demo_max`，默认保留最近 20 个循环覆盖）。
+
+### E. 管理台
+
+- [ ] 独立竖屏 RCON 页：`IP:Port` + 控制台密码（不输用户名），沿用 C ABI `RconSession`。
+- [ ] 保存常用管理服务器：别名、地址、本地加密密码，点选一键登录。
+- [ ] 纯管理态：玩家列表（ID/名字/队伍）、踢出/封禁/禁言/移入观战、原始命令、服务器输出、断线重连。
+- [ ] 纯管理也要玩家皮肤：RCON `status` 给 ID/名字，皮肤按名字走 ddstats/皮肤缓存渲染 Hero。
+- [ ] 顶部「查看实时画面」：复用当前已鉴权连接切横屏观战，再叠加管理浮层（1.0 不做双引擎/画中画）。
+- [ ] 聊天记录复用竖屏聊天台。技术约束：RCON 不提供聊天历史，聊天必须来自游戏连接；纯管理态要看聊天，需后台静默观战连接（待定，1.0 不默认开启）。
+- [ ] 密码只驻留内存，鉴权后清除；不落盘、不进日志（保存服务器场景除外，需加密存储）。
+
+### F. 设置
+
+- [ ] 个人：玩家名 / 战队。
+- [ ] 外观与语言：M3 动态取色 + 手动选色（鸿蒙用原生语义色）；全量游戏语言，默认跟随系统（`cl_languagefile`）。
+- [ ] 显示：帧率、垂直同步、图形后端（Vulkan / Metal / GLES，标注重启生效；Android 仅 Vulkan/GLES）、显示 FPS（`cl_showfps`）。
+- [ ] 皮肤显示：仅官方 / 社区 / 自定义 / ddstats.tw；按需下载 + 本地磁盘 LRU；0.6 优先，仅 0.7 服才用 0.7。
+- [ ] 资源与声音：贴图导入 + Workshop（WebP 预览 / PNG 下载）、音效包导入 + Workshop、主/环境/音效/UI 音量。
+- [ ] 观战画面：昵称、战队、他人辅助线、非同队玩家（显示/不显示/透明）、聊天框、击杀提示、地图高细节。
+- [ ] 控制与录制：隐藏触控 HUD（删除轮盘，统一单指拖动 + 双指缩放）、自动录制 + 保留上限。
+- [ ] 存储与缓存：地图、皮肤、Workshop、自动录制占用分项展示，一键清理。
+- [ ] 关于（独立页）：DDNet Mobile 1.0、作者 DYL、应用说明、自动更新（GitHub Releases + 镜像 + 系统代理）。
+- [ ] 删除「进服自动自由视角」：观战端默认自由视角。
+
+### G. 横屏观战与系统增强
+
+- [ ] 全横屏 SafeArea：避开挖孔与底部手势条。
+- [ ] 删除视角轮盘：单指滑动自由视角、双指捏合缩放。
+- [ ] 聊天框触控滚动：仅命中聊天框区域时拦截垂直手势，避免与拖视角冲突。
+- [ ] 悬浮快捷按钮 → 原生**横屏**浮层：显示 FPS、一键静音、聊天显隐、禅模式（隐藏全部 HUD，仅保留低透明度触控按钮防锁死）。
+- [ ] 原生 ESC 菜单：继续观战 / 退出回大厅 / 聊天台 / 快捷设置 / 进入管理台 / 关于。
+- [ ] 聊天台：全屏对话式页面，完整历史 + 竖屏输入发送（横屏也允许）；历史由 C++ 环形缓冲 + 桥接暴露。
+- [ ] 快捷设置：横屏浮层，不断线即时生效（仅图形后端需重启）。
+- [ ] WakeLock：横屏观战/回放自动常亮，退回大厅释放。
+- [ ] 管理台仅从 ESC 菜单进入，不常驻 HUD。
+
+### H. 1.0 红线
+
+- [ ] 移除独立社区 Tab、进服二次选择、视角轮盘、Demo 视频导出、桌面 CMenus/编辑器入口（物理封死并从 CMake 剔除）。
+- [ ] 不做自己的皮肤/配色、本地控制台快捷键、菜单背景地图、全套键位/鼠标灵敏度/Dummy/`cl_predict`/`cl_antiping`。
+- [ ] 引擎写死：`snd_nonactive_mute = 1`（切后台静音）、进服默认自由视角。
+
+### I. 更新策略
+
+- [ ] 程序本体（外壳 + C++ 引擎）整包更新：GitHub Releases + 镜像源 + 系统代理；不做 `.so`/Framework 分离热更。
+- [ ] 参考 Kazumi：`UpdateDownloadSource` 双源、`mirror_download_url` 字段、SHA-256 校验、临时目录下载后原子替换、缓存命中复用。
+- [ ] 贴图/音效/皮肤走在线按需缓存更新，单独校验与清理。
+- [ ] iOS 1.1 走 App Store。
+
+### J. 配置映射（实现时核对）
+
+- 显示：`gfx_refresh_rate`、`gfx_vsync`、`gfx_backend`、`cl_showfps`。
+- 观战画面：`cl_nameplates`、`cl_nameplates_clan`、`cl_show_guide`、`cl_show_others`（0/1/2）、`cl_show_chat`、`cl_show_killfeed`、`gfx_high_detail`。
+- 回放：`cl_auto_demo_record`、`cl_auto_demo_max`。
+- 声音：`snd_volume_global`、`snd_volume_ambient`、`snd_volume_effect`、`snd_volume_ui`；`snd_nonactive_mute` 写死 1。
+- 语言：`cl_languagefile`。
+
+### K. 里程碑
+
+- [ ] M1 信息架构：删社区、统一进服、管理 Tab、设置重组。
+- [ ] M2 服务器：直连、收藏、超时/重试。
+- [ ] M3 回放：自动录制、导入、文件关联、控制条。
+- [ ] M4 好友：全局搜索、Hero 卡、默认皮肤、复制 ID。
+- [ ] M5 设置 + 资源/音效工坊 + 存储清理。
+- [ ] M6 ESC/HUD：聊天台、横屏快捷设置、禅模式、WakeLock。
+- [ ] M7 更新与发布：镜像、签名、真机门禁。
