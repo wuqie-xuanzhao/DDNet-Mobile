@@ -132,7 +132,9 @@ jobs:
         shell: pwsh
         run: |
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME.StartsWith('v')) {
-            "DDNET_VERSION_NAME=$($env:GITHUB_REF_NAME.Substring(1))" | Out-File -FilePath $env:GITHUB_ENV -Append
+            $versionName = $env:GITHUB_REF_NAME.Substring(1)
+            $env:DDNET_VERSION_NAME = $versionName
+            "DDNET_VERSION_NAME=$versionName" | Out-File -FilePath $env:GITHUB_ENV -Append
           }
           .\scripts\android\build_apk_ps.ps1 -Abi arm64-v8a -BuildType RelWithDebInfo
 
