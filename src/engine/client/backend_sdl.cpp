@@ -17,6 +17,10 @@
 #include <ios/ios_main.h>
 #endif
 
+#if defined(CONF_PLATFORM_HARMONYOS)
+#include <ace/xcomponent/native_interface_xcomponent.h>
+#endif
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_messagebox.h>
 #include <SDL3/SDL_vulkan.h>
@@ -1206,6 +1210,25 @@ int CGraphicsBackend_SDL_GL::Init(const char *pName, int *pScreen, int *pWidth, 
 		else
 			return EGraphicsBackendErrorCodes::GRAPHICS_BACKEND_ERROR_CODE_SDL_WINDOW_CREATE_FAILED;
 	}
+
+#if defined(CONF_PLATFORM_HARMONYOS)
+	OH_NativeXComponent *pXComponent = static_cast<OH_NativeXComponent *>(SDL_GetPointerProperty(
+		SDL_GetWindowProperties(m_pWindow), SDL_PROP_WINDOW_OPENHARMONY_XCOMPONENT_POINTER, nullptr));
+	if(pXComponent != nullptr)
+	{
+		const int DesiredRate = std::clamp(g_Config.m_GfxRefreshRate > 0 ? g_Config.m_GfxRefreshRate : *pRefreshRate, 1, 240);
+		OH_NativeXComponent_ExpectedRateRange Range{DesiredRate, DesiredRate, DesiredRate};
+		const int32_t Result = OH_NativeXComponent_SetExpectedFrameRateRange(pXComponent, &Range);
+		if(Result == 0)
+			log_info("gfx", "Requested OHOS XComponent frame rate %d Hz", DesiredRate);
+		else
+			log_warn("gfx", "Could not request OHOS XComponent frame rate %d Hz: %d", DesiredRate, Result);
+	}
+	else
+	{
+		log_warn("gfx", "OHOS XComponent pointer unavailable; frame rate remains at the system default");
+	}
+#endif
 
 	int GlewMajor = 0;
 	int GlewMinor = 0;

@@ -55,6 +55,7 @@
 		<activity
 			android:name="org.ddnet.client.LobbyActivity"
 			android:exported="true"
+			android:launchMode="singleTop"
 			android:screenOrientation="portrait"
 			android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
 			android:theme="@style/AppTheme">
@@ -63,6 +64,14 @@
 				<category android:name="android.intent.category.LAUNCHER" />
 			</intent-filter>
 		</activity>
+		<activity
+			android:name="org.ddnet.client.SpectatorMenuActivity"
+			android:exported="false"
+			android:excludeFromRecents="true"
+			android:process=":client_process"
+			android:screenOrientation="landscape"
+			android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
+			android:theme="@style/SpectatorMenuTheme" />
 		<activity
 			android:name="org.ddnet.client.ClientActivity"
 			android:alwaysRetainTaskState="true"

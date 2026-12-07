@@ -1,313 +1,1267 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package org.ddnet.client
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
-private enum class AdminPage(val title: String) {
-	Overview("管理台"), Suspects("可疑队列"), Reports("举报"), Case("案件详情"),
-	Watchlist("关注名单"), Audit("审计日志"), Connection("管理服务")
-}
+private const val RCON_OK = 0
+private const val MAX_LOG_LINES = 500
 
-private enum class AdminSignal(val title: String) {
-	RepeatChat("重复文案"), HighPing("高 Ping"), Report("玩家举报"), Inactive("无活动")
-}
-
-private data class AdminCase(
-	val id: Int,
-	val clientId: Int,
-	val name: String,
-	val signal: AdminSignal,
-	val summary: String,
-	val time: String,
-	val ping: Int,
-	val humanScore: Int,
-	val sameIp: Int,
-	val reports: Int = 0,
-	val closed: Boolean = false,
+private val ADMIN_COMMAND_HINTS = listOf(
+	"status", "say ", "kick ", "ban ", "muteid ", "unmuteid ", "set_team ", "reload", "map ",
 )
 
-private val sampleCases = listOf(
-	AdminCase(1024, 12, "SampleRunner", AdminSignal.RepeatChat, "两名玩家发送了相似的公屏消息", "18:04", 48, 2, 1, reports = 1),
-	AdminCase(1023, 27, "SampleTee", AdminSignal.HighPing, "连接采样连续触发高延迟提醒", "17:58", 178, 4, 3),
-	AdminCase(1022, 8, "SampleHook", AdminSignal.Report, "举报内容为公屏广告", "17:42", 62, 3, 1, reports = 2, closed = true),
-	AdminCase(1021, 35, "SampleJump", AdminSignal.Inactive, "进服后无活动记录", "17:16", 35, 0, 1),
-)
+private val RCON_SESSION_LOCK = Mutex()
 
-private enum class AdminAction(val title: String) {
-	Shadow("影子禁言 10 分钟"), Mute("IP 禁言 5 分钟"), Kick("踢出玩家"),
-	Watch("加入关注名单"), FalsePositive("标记误报"), Undo("撤销上次处置")
+private enum class AdminPhase(val label: String) {
+	Setup("未连接"),
+	Connecting("连接中"),
+	Joining("加入中"),
+	Authenticating("等待鉴权"),
+	Connected("已连接"),
+	AuthFailed("鉴权失败"),
+	Failed("连接失败"),
+	Timeout("超时"),
+	Disconnected("已断开"),
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+private val AdminPhase.inProgress: Boolean
+	get() = this == AdminPhase.Connecting || this == AdminPhase.Joining || this == AdminPhase.Authenticating
+
+private data class AdminLogLine(
+	val id: Long,
+	val text: String,
+	val error: Boolean,
+)
+
+private fun isAddressUsable(value: String): Boolean =
+	value.isNotEmpty() && value.length < 256 && value.none { it.isWhitespace() }
+
+private fun sanitizeReason(raw: String): String =
+	raw.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ')
+		.filterNot { it.isISOControl() }
+		.trim()
+		.replace(Regex("\\s+"), " ")
+		.take(120)
+
+private fun sanitizeRconError(raw: String, secret: String): String {
+	var value = raw.replace('\r', ' ').replace('\n', ' ').trim()
+	if(value.isEmpty()) return ""
+	if(secret.isNotEmpty()) value = value.replace(secret, "***")
+	value = Regex("(?i)(password|passwd|pwd)\\s*[:=]\\s*\\S+").replace(value) { match ->
+		match.groupValues[1] + "=***"
+	}
+	return value.take(300)
+}
+
+private suspend fun readRconError(secret: String): String = withContext(Dispatchers.IO) {
+	sanitizeRconError(
+		runCatching { SpectatorNative.rconLastError() }.getOrDefault(""),
+		secret,
+	)
+}
+
+private fun rconResultLabel(status: Int): String = when(status) {
+	RCON_OK -> "成功"
+	1 -> "参数无效"
+	2 -> "当前版本不支持"
+	3 -> "未找到目标"
+	4 -> "命令队列繁忙，请稍后重试"
+	5 -> "超时"
+	6 -> "已取消"
+	7 -> "网络错误"
+	8 -> "内部错误"
+	-1 -> "本地调用异常"
+	else -> "未知错误（$status）"
+}
+
+private fun isStatusOutputLine(line: String): Boolean =
+	line.startsWith("id=") && line.contains(" addr=<{")
+
+private fun isErrorLogLine(line: String): Boolean {
+	val lower = line.lowercase()
+	return lower.startsWith("wrong password") ||
+		lower.startsWith("error") ||
+		lower.startsWith("failed") ||
+		lower.startsWith("ban error") ||
+		lower.startsWith("unknown command") ||
+		lower.startsWith("permission denied") ||
+		lower.contains("authentication failed") ||
+		lower.contains("not authorized") ||
+		lower.contains("invalid client id") ||
+		lower.contains("client id not found")
+}
+
+private fun phaseDescription(phase: AdminPhase): String = when(phase) {
+	AdminPhase.Setup -> "尚未连接服务器。"
+	AdminPhase.Connecting -> "正在建立 UDP 连接…"
+	AdminPhase.Joining -> "已建立连接，正在加入服务器…"
+	AdminPhase.Authenticating -> "正在等待服务器确认管理员身份…"
+	AdminPhase.Connected -> "已获得 RCON 管理权限。"
+	AdminPhase.AuthFailed -> "服务器拒绝了管理员密码。"
+	AdminPhase.Failed -> "无法建立 RCON 会话。"
+	AdminPhase.Timeout -> "服务器没有在预期时间内响应。"
+	AdminPhase.Disconnected -> "RCON 会话已结束。"
+}
+
 @Composable
-internal fun AdminWorkspace(onExit: () -> Unit) {
-	var page by rememberSaveable { mutableStateOf(AdminPage.Overview) }
-	var caseParent by rememberSaveable { mutableStateOf(AdminPage.Overview) }
-	var caseId by rememberSaveable { mutableIntStateOf(0) }
-	val stateHolder = rememberSaveableStateHolder()
-	val goBack = {
-		when(page) {
-			AdminPage.Overview -> onExit()
-			AdminPage.Case -> page = caseParent
-			else -> page = AdminPage.Overview
+internal fun AdminWorkspace(onExit: () -> Unit, initialAddress: String? = null) {
+	var address by rememberSaveable(initialAddress) { mutableStateOf(initialAddress.orEmpty().trim()) }
+	var password by remember { mutableStateOf("") }
+
+	var phase by remember { mutableStateOf(AdminPhase.Setup) }
+	var statusDetail by remember { mutableStateOf("") }
+	var errorText by remember { mutableStateOf("") }
+	var authorized by remember { mutableStateOf(false) }
+	var sessionRunning by remember { mutableStateOf(false) }
+	var cancelRequested by remember { mutableStateOf(false) }
+	var sessionId by remember { mutableIntStateOf(0) }
+	var connectedAddress by remember { mutableStateOf("") }
+	var lastStatusRequestAt by remember { mutableLongStateOf(0L) }
+
+	var players by remember { mutableStateOf<List<SpectatorNative.RconPlayer>>(emptyList()) }
+	var playersComplete by remember { mutableStateOf(false) }
+	var logLines by remember { mutableStateOf<List<AdminLogLine>>(emptyList()) }
+	var logSequence by remember { mutableLongStateOf(0L) }
+	var showStatusLog by rememberSaveable { mutableStateOf(false) }
+
+	var command by rememberSaveable { mutableStateOf("") }
+	var selectedPlayer by remember { mutableStateOf<SpectatorNative.RconPlayer?>(null) }
+	var actionBusy by remember { mutableStateOf(false) }
+	var actionError by remember { mutableStateOf("") }
+	var exiting by remember { mutableStateOf(false) }
+
+	val snackbarHostState = remember { SnackbarHostState() }
+	val scope = rememberCoroutineScope()
+	val commandFocus = remember { FocusRequester() }
+	val focusManager = LocalFocusManager.current
+
+	fun appendLog(chunk: String) {
+		if(chunk.isEmpty()) return
+		val additions = ArrayList<AdminLogLine>()
+		for(rawLine in chunk.split('\n')) {
+			val line = rawLine.trimEnd('\r')
+			if(line.isEmpty()) continue
+			if(!showStatusLog && isStatusOutputLine(line)) continue
+			additions += AdminLogLine(logSequence++, line, isErrorLogLine(line))
+		}
+		if(additions.isEmpty()) return
+		logLines = (logLines + additions).takeLast(MAX_LOG_LINES)
+	}
+
+	fun startSession() {
+		val target = address.trim()
+		if(sessionRunning || !isAddressUsable(target)) return
+		address = target
+		errorText = ""
+		statusDetail = ""
+		cancelRequested = false
+		authorized = false
+		connectedAddress = target
+		players = emptyList()
+		playersComplete = false
+		logLines = emptyList()
+		command = ""
+		selectedPlayer = null
+		actionBusy = false
+		actionError = ""
+		lastStatusRequestAt = 0
+		phase = AdminPhase.Connecting
+		sessionRunning = true
+		sessionId++
+	}
+
+	fun cancelSession() {
+		if(!sessionRunning) return
+		cancelRequested = true
+		scope.launch {
+			withContext(Dispatchers.IO) {
+				runCatching { SpectatorNative.rconDisconnect() }
+			}
 		}
 	}
-	fun openCase(id: Int) {
-		caseParent = page
-		caseId = id
-		page = AdminPage.Case
+
+	fun requestStatusNow() {
+		if(phase != AdminPhase.Connected) return
+		lastStatusRequestAt = SystemClock.elapsedRealtime()
+		scope.launch {
+			withContext(Dispatchers.IO) {
+				runCatching { SpectatorNative.rconStatus() }
+			}
+		}
 	}
-	BackHandler(onBack = goBack)
+
+	fun sendCommand() {
+		val text = command.trim()
+		if(text.isEmpty() || phase != AdminPhase.Connected || !sessionRunning) return
+		scope.launch {
+			val result = withContext(Dispatchers.IO) {
+				runCatching { SpectatorNative.rconExecute(text) }.getOrDefault(-1)
+			}
+			if(result == RCON_OK) {
+				command = ""
+				focusManager.clearFocus()
+			} else {
+				snackbarHostState.showSnackbar("发送失败：${rconResultLabel(result)}")
+			}
+		}
+	}
+
+	fun fillCommand(text: String) {
+		command = text
+		commandFocus.requestFocus()
+	}
+
+	fun runPlayerAction(commandText: String, successMessage: String) {
+		if(actionBusy) return
+		actionBusy = true
+		actionError = ""
+		scope.launch {
+			val result = withContext(Dispatchers.IO) {
+				runCatching { SpectatorNative.rconExecute(commandText) }.getOrDefault(-1)
+			}
+			if(result == RCON_OK) {
+				lastStatusRequestAt = SystemClock.elapsedRealtime()
+				withContext(Dispatchers.IO) {
+					runCatching { SpectatorNative.rconStatus() }
+				}
+				actionBusy = false
+				selectedPlayer = null
+				snackbarHostState.showSnackbar(successMessage)
+			} else {
+				actionBusy = false
+				actionError = "发送失败：${rconResultLabel(result)}"
+			}
+		}
+	}
+
+	fun kickSelected(reason: String) {
+		val player = selectedPlayer ?: return
+		val cleanReason = sanitizeReason(reason).ifBlank { "管理员移出" }
+		runPlayerAction("kick ${player.id} $cleanReason", "已发送踢出命令：${player.name}")
+	}
+
+	fun banSelected(minutesText: String, reason: String) {
+		val player = selectedPlayer ?: return
+		val minutes = minutesText.toIntOrNull()
+		if(minutes == null || minutes !in 0..525600) {
+			actionError = "封禁时长需为 0–525600 分钟（0 表示永久）。"
+			return
+		}
+		val cleanReason = sanitizeReason(reason).ifBlank { "违反服务器规则" }
+		runPlayerAction("ban ${player.id} $minutes $cleanReason", "已发送封禁命令：${player.name}")
+	}
+
+	fun muteSelected(secondsText: String, reason: String) {
+		val player = selectedPlayer ?: return
+		val seconds = secondsText.toIntOrNull()
+		if(seconds == null || seconds !in 1..86400) {
+			actionError = "禁言时长需为 1–86400 秒。"
+			return
+		}
+		val cleanReason = sanitizeReason(reason).ifBlank { "违反服务器规则" }
+		runPlayerAction("muteid ${player.id} $seconds $cleanReason", "已发送禁言命令：${player.name}")
+	}
+
+	fun moveSelectedToSpectate() {
+		val player = selectedPlayer ?: return
+		runPlayerAction("set_team ${player.id} -1", "已发送移入观战命令：${player.name}")
+	}
+
+	fun unmuteSelected() {
+		val player = selectedPlayer ?: return
+		runPlayerAction("unmuteid ${player.id}", "已发送解除禁言命令：${player.name}")
+	}
+
+	fun exitWorkspace() {
+		if(exiting) return
+		exiting = true
+		cancelRequested = true
+		scope.launch {
+			withContext(Dispatchers.IO + NonCancellable) {
+				runCatching { SpectatorNative.rconDisconnect() }
+			}
+			onExit()
+		}
+	}
+
+	BackHandler { exitWorkspace() }
+
+	DisposableEffect(Unit) {
+		onDispose {
+			runCatching { SpectatorNative.rconDisconnect() }
+		}
+	}
+
+	LaunchedEffect(phase) {
+		if(phase != AdminPhase.Connected && selectedPlayer != null) {
+			selectedPlayer = null
+			actionBusy = false
+			actionError = ""
+		}
+	}
+
+	LaunchedEffect(sessionId) {
+		if(sessionId == 0) return@LaunchedEffect
+		val target = address.trim()
+		var secret = password
+
+		suspend fun failSession(next: AdminPhase, fallback: String) {
+			val detail = readRconError(secret)
+			errorText = if(detail.isBlank()) fallback else "$fallback\n服务器返回：$detail"
+			phase = next
+			statusDetail = ""
+		}
+
+		RCON_SESSION_LOCK.withLock {
+			try {
+				withContext(Dispatchers.IO) {
+					runCatching { SpectatorNative.rconDisconnect() }
+				}
+				phase = AdminPhase.Connecting
+				statusDetail = "正在连接 $target…"
+
+				val connectResult = withContext(Dispatchers.IO) {
+					runCatching { SpectatorNative.rconConnect(target, 5_000) }.getOrDefault(-1)
+				}
+				if(connectResult != RCON_OK) {
+					phase = AdminPhase.Failed
+					errorText = "无法发起连接：${rconResultLabel(connectResult)}"
+					statusDetail = ""
+					return@withLock
+				}
+
+				val joinDeadline = SystemClock.elapsedRealtime() + 15_000
+				var ready = false
+				var snapshotFailures = 0
+				while(isActive && !cancelRequested) {
+					val snapshot = withContext(Dispatchers.IO) {
+						runCatching { SpectatorNative.rconSnapshot() }.getOrNull()
+					}
+					if(snapshot == null) {
+						snapshotFailures++
+						if(snapshotFailures >= 20) {
+							phase = AdminPhase.Failed
+							errorText = "无法读取 RCON 会话状态。"
+							statusDetail = ""
+							return@withLock
+						}
+						delay(100)
+						continue
+					}
+					snapshotFailures = 0
+					when(snapshot.state) {
+						SpectatorNative.RCON_STATE_CONNECTING -> {
+							phase = AdminPhase.Connecting
+							statusDetail = "正在向 $target 发起 UDP 连接…"
+						}
+						SpectatorNative.RCON_STATE_JOINING -> {
+							phase = AdminPhase.Joining
+							statusDetail = "连接已建立，正在加入服务器…"
+						}
+						SpectatorNative.RCON_STATE_READY,
+						SpectatorNative.RCON_STATE_AUTHENTICATED -> {
+							ready = true
+						}
+						SpectatorNative.RCON_STATE_AUTH_FAILED -> {
+							failSession(AdminPhase.AuthFailed, "服务器拒绝了管理员凭据。")
+							return@withLock
+						}
+						SpectatorNative.RCON_STATE_FAILED -> {
+							failSession(AdminPhase.Failed, "无法连接服务器。")
+							return@withLock
+						}
+						SpectatorNative.RCON_STATE_TIMEOUT -> {
+							failSession(AdminPhase.Timeout, "服务器连接超时。")
+							return@withLock
+						}
+						SpectatorNative.RCON_STATE_DISCONNECTED,
+						SpectatorNative.RCON_STATE_IDLE -> {
+							if(!cancelRequested) {
+								failSession(AdminPhase.Disconnected, "连接已被服务器关闭。")
+							} else {
+								phase = AdminPhase.Disconnected
+								statusDetail = "已取消连接。"
+							}
+							return@withLock
+						}
+					}
+					if(ready) break
+					if(SystemClock.elapsedRealtime() >= joinDeadline) {
+						failSession(AdminPhase.Timeout, "等待服务器加入超时（15 秒）。")
+						return@withLock
+					}
+					delay(100)
+				}
+				if(!ready) {
+					if(cancelRequested) {
+						phase = AdminPhase.Disconnected
+						statusDetail = "已取消连接。"
+					} else {
+						failSession(AdminPhase.Timeout, "等待服务器加入超时。")
+					}
+					return@withLock
+				}
+				if(cancelRequested) return@withLock
+
+				phase = AdminPhase.Authenticating
+				statusDetail = "正在提交管理员凭据…"
+				val authResult = withContext(Dispatchers.IO) {
+					runCatching { SpectatorNative.rconAuth("", secret) }.getOrDefault(-1)
+				}
+				if(authResult != RCON_OK) {
+					phase = AdminPhase.Failed
+					errorText = "无法提交鉴权：${rconResultLabel(authResult)}"
+					statusDetail = ""
+					return@withLock
+				}
+
+				val authDeadline = SystemClock.elapsedRealtime() + 15_000
+				var authenticated = false
+				snapshotFailures = 0
+				while(isActive && !cancelRequested) {
+					val snapshot = withContext(Dispatchers.IO) {
+						runCatching { SpectatorNative.rconSnapshot() }.getOrNull()
+					}
+					if(snapshot == null) {
+						snapshotFailures++
+						if(snapshotFailures >= 20) {
+							phase = AdminPhase.Failed
+							errorText = "无法读取 RCON 鉴权状态。"
+							statusDetail = ""
+							return@withLock
+						}
+						delay(100)
+						continue
+					}
+					snapshotFailures = 0
+					when(snapshot.state) {
+						SpectatorNative.RCON_STATE_AUTHENTICATED -> {
+							authenticated = true
+						}
+						SpectatorNative.RCON_STATE_AUTH_FAILED -> {
+							failSession(AdminPhase.AuthFailed, "管理员鉴权被服务器拒绝。")
+							return@withLock
+						}
+						SpectatorNative.RCON_STATE_FAILED -> {
+							failSession(AdminPhase.Failed, "鉴权过程中连接失败。")
+							return@withLock
+						}
+						SpectatorNative.RCON_STATE_TIMEOUT -> {
+							failSession(AdminPhase.Timeout, "等待鉴权结果超时。")
+							return@withLock
+						}
+						SpectatorNative.RCON_STATE_DISCONNECTED,
+						SpectatorNative.RCON_STATE_IDLE -> {
+							if(!cancelRequested) {
+								failSession(AdminPhase.Disconnected, "鉴权前连接已断开。")
+							} else {
+								phase = AdminPhase.Disconnected
+								statusDetail = "已取消鉴权。"
+							}
+							return@withLock
+						}
+						SpectatorNative.RCON_STATE_READY,
+						SpectatorNative.RCON_STATE_AUTHENTICATING -> {
+							phase = AdminPhase.Authenticating
+							statusDetail = "等待服务器返回鉴权结果…"
+						}
+						SpectatorNative.RCON_STATE_CONNECTING,
+						SpectatorNative.RCON_STATE_JOINING -> {
+							phase = AdminPhase.Joining
+							statusDetail = "连接正在重新建立…"
+						}
+					}
+					if(authenticated) break
+					if(SystemClock.elapsedRealtime() >= authDeadline) {
+						failSession(AdminPhase.Timeout, "等待鉴权结果超时（15 秒）。")
+						return@withLock
+					}
+					delay(100)
+				}
+				if(!authenticated) {
+					if(cancelRequested) {
+						phase = AdminPhase.Disconnected
+						statusDetail = "已取消鉴权。"
+					} else {
+						failSession(AdminPhase.Timeout, "等待鉴权结果超时。")
+					}
+					return@withLock
+				}
+				if(cancelRequested) return@withLock
+
+				secret = ""
+				password = ""
+				authorized = true
+				phase = AdminPhase.Connected
+				statusDetail = ""
+				connectedAddress = withContext(Dispatchers.IO) {
+					runCatching { SpectatorNative.rconServerAddress() }.getOrDefault("")
+				}.ifBlank { target }
+
+				snapshotFailures = 0
+				while(isActive && !cancelRequested) {
+					val snapshot = withContext(Dispatchers.IO) {
+						runCatching { SpectatorNative.rconSnapshot() }.getOrNull()
+					}
+					if(snapshot == null) {
+						snapshotFailures++
+						if(snapshotFailures >= 20) {
+							phase = AdminPhase.Failed
+							errorText = "无法读取 RCON 会话状态。"
+							statusDetail = ""
+							return@withLock
+						}
+						delay(250)
+						continue
+					}
+					snapshotFailures = 0
+					when(snapshot.state) {
+						SpectatorNative.RCON_STATE_AUTHENTICATED -> {
+							if(phase != AdminPhase.Connected) {
+								phase = AdminPhase.Connected
+								statusDetail = ""
+							}
+							val now = SystemClock.elapsedRealtime()
+							if(now - lastStatusRequestAt >= 1_000) {
+								lastStatusRequestAt = now
+								withContext(Dispatchers.IO) {
+									runCatching { SpectatorNative.rconStatus() }
+								}
+							}
+							val latestPlayers = withContext(Dispatchers.IO) {
+								runCatching { SpectatorNative.rconPlayers() }.getOrDefault(emptyList())
+							}
+							val complete = withContext(Dispatchers.IO) {
+								runCatching { SpectatorNative.rconPlayersComplete() }.getOrDefault(false)
+							}
+							val visiblePlayers = latestPlayers
+								.filterNot { it.client.equals("connecting", ignoreCase = true) }
+								.sortedBy { it.id }
+							if(visiblePlayers != players) players = visiblePlayers
+							if(complete != playersComplete) playersComplete = complete
+							val chunk = withContext(Dispatchers.IO) {
+								runCatching { SpectatorNative.rconPollLog(8_192) }.getOrDefault("")
+							}
+							appendLog(chunk)
+						}
+						SpectatorNative.RCON_STATE_READY,
+						SpectatorNative.RCON_STATE_AUTHENTICATING -> {
+							phase = AdminPhase.Authenticating
+							statusDetail = "服务器正在重新鉴权，命令暂不可用…"
+						}
+						SpectatorNative.RCON_STATE_CONNECTING,
+						SpectatorNative.RCON_STATE_JOINING -> {
+							phase = AdminPhase.Joining
+							statusDetail = "连接状态恢复中…"
+						}
+						SpectatorNative.RCON_STATE_AUTH_FAILED -> {
+							failSession(AdminPhase.AuthFailed, "服务器重新鉴权失败。")
+							return@withLock
+						}
+						SpectatorNative.RCON_STATE_FAILED -> {
+							failSession(AdminPhase.Failed, "RCON 连接失败。")
+							return@withLock
+						}
+						SpectatorNative.RCON_STATE_TIMEOUT -> {
+							failSession(AdminPhase.Timeout, "服务器响应超时。")
+							return@withLock
+						}
+						SpectatorNative.RCON_STATE_DISCONNECTED,
+						SpectatorNative.RCON_STATE_IDLE -> {
+							if(!cancelRequested) {
+								failSession(AdminPhase.Disconnected, "与服务器的连接已断开。")
+							}
+							return@withLock
+						}
+					}
+					delay(250)
+				}
+				if(cancelRequested) {
+					phase = AdminPhase.Disconnected
+					statusDetail = "已断开连接。"
+					errorText = ""
+				}
+			} catch(exception: CancellationException) {
+				throw exception
+			} catch(exception: Throwable) {
+				phase = AdminPhase.Failed
+				errorText = sanitizeRconError(
+					"本地异常：${exception.message ?: exception.javaClass.simpleName}",
+					secret,
+				)
+				statusDetail = ""
+			} finally {
+				withContext(Dispatchers.IO + NonCancellable) {
+					runCatching { SpectatorNative.rconDisconnect() }
+				}
+				secret = ""
+				if(phase.inProgress || phase == AdminPhase.Connected) {
+					phase = AdminPhase.Disconnected
+					if(errorText.isBlank()) {
+						statusDetail = if(cancelRequested) "已断开连接。" else "连接已结束。"
+					}
+				}
+				if(phase == AdminPhase.Disconnected && errorText.isBlank() && statusDetail.isBlank()) {
+					statusDetail = "已断开连接。"
+				}
+				authorized = false
+				sessionRunning = false
+			}
+		}
+	}
+
+	val consoleVisible = authorized && (phase == AdminPhase.Connected || phase == AdminPhase.Authenticating ||
+		phase == AdminPhase.Joining || phase == AdminPhase.Connecting)
+	val canConnect = !sessionRunning && isAddressUsable(address.trim())
+
 	Scaffold(
 		topBar = {
 			TopAppBar(
-				title = { Text(page.title) },
+				title = { Text(if(consoleVisible) "RCON 控制台" else "RCON 管理") },
 				navigationIcon = {
-					IconButton(onClick = goBack) {
-						Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+					IconButton(onClick = { exitWorkspace() }) {
+						Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回大厅")
+					}
+				},
+				actions = {
+					if(sessionRunning && consoleVisible) {
+						TextButton(onClick = { cancelSession() }) { Text("断开") }
 					}
 				},
 			)
 		},
+		snackbarHost = { SnackbarHost(snackbarHostState) },
 	) { padding ->
-		Column(Modifier.fillMaxSize().padding(padding)) {
-			Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-				Text(
-					"演示数据 · 管理服务未连接",
-					Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-					style = MaterialTheme.typography.labelLarge,
+		Box(Modifier.fillMaxSize().padding(padding)) {
+			if(consoleVisible) {
+				AdminConsoleScreen(
+					address = connectedAddress.ifBlank { address.trim() },
+					phase = phase,
+					players = players,
+					playersComplete = playersComplete,
+					logLines = logLines,
+					showStatusLog = showStatusLog,
+					command = command,
+					commandFocus = commandFocus,
+					onCommandChange = { command = it },
+					onSend = { sendCommand() },
+					onFillCommand = { fillCommand(it) },
+					onRefresh = { requestStatusNow() },
+					onClearLog = { logLines = emptyList() },
+					onToggleStatusLog = { showStatusLog = !showStatusLog },
+					onPlayerClick = {
+						if(phase == AdminPhase.Connected) {
+							selectedPlayer = it
+							actionError = ""
+						}
+					},
+				)
+			} else {
+				AdminConnectScreen(
+					phase = phase,
+					address = address,
+					password = password,
+					statusDetail = statusDetail,
+					errorText = errorText,
+					sessionRunning = sessionRunning,
+					canConnect = canConnect,
+					onAddressChange = { address = it },
+					onPasswordChange = { password = it },
+					onConnect = { startSession() },
+					onCancel = { cancelSession() },
 				)
 			}
-			val motion = MaterialTheme.motionScheme
-			AnimatedContent(
-				targetState = page,
-				transitionSpec = { fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
-				label = "Admin page",
-				modifier = Modifier.weight(1f),
-			) { displayed ->
-				stateHolder.SaveableStateProvider(if(displayed == AdminPage.Case) "case:$caseId" else displayed.name) {
-					when(displayed) {
-						AdminPage.Overview -> AdminOverview(onNavigate = { page = it }, onOpenCase = ::openCase)
-						AdminPage.Suspects, AdminPage.Reports ->
-							AdminQueue(reports = displayed == AdminPage.Reports, onOpenCase = ::openCase)
-						AdminPage.Case -> sampleCases.firstOrNull { it.id == caseId }?.let { AdminCaseDetail(it) }
-						AdminPage.Watchlist -> AdminWatchlist(::openCase)
-						AdminPage.Audit -> AdminAudit(::openCase)
-						AdminPage.Connection -> EmptyState("尚未配置管理服务", "连接 qm-admin 后可登录管理员账号。")
-					}
-				}
-			}
 		}
 	}
-}
 
-@Composable
-private fun AdminOverview(onNavigate: (AdminPage) -> Unit, onOpenCase: (Int) -> Unit) {
-	val active = sampleCases.filterNot { it.closed }
-	val pendingReports = active.sumOf { it.reports }
-	LazyColumn(
-		modifier = Modifier.fillMaxSize(),
-		contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-		verticalArrangement = Arrangement.spacedBy(8.dp),
-	) {
-		item {
-			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-				AdminMetric("在线玩家", "84", Modifier.weight(1f))
-				AdminMetric("今日处置", "1", Modifier.weight(1f))
-			}
-		}
-		item { AdminRow("可疑队列", "${active.size} 条待核查") { onNavigate(AdminPage.Suspects) } }
-		item { AdminRow("举报", "$pendingReports 条待处理举报") { onNavigate(AdminPage.Reports) } }
-		item { Text("最近待处理", Modifier.padding(top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.titleMedium) }
-		items(active.take(2), key = { it.id }) { AdminCaseRow(it) { onOpenCase(it.id) } }
-		item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
-		item { AdminRow("关注名单", "1 位关注玩家") { onNavigate(AdminPage.Watchlist) } }
-		item { AdminRow("审计日志", "查看处置和撤销记录") { onNavigate(AdminPage.Audit) } }
-		item { AdminRow("管理服务", "未连接") { onNavigate(AdminPage.Connection) } }
-	}
-}
-
-@Composable
-private fun AdminMetric(label: String, value: String, modifier: Modifier) {
-	Surface(modifier, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-		Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-			Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-			Text(value, style = MaterialTheme.typography.headlineMedium)
-		}
-	}
-}
-
-@Composable
-private fun AdminRow(title: String, subtitle: String, onClick: () -> Unit) {
-	Surface(
-		onClick = onClick,
-		shape = MaterialTheme.shapes.medium,
-		color = MaterialTheme.colorScheme.surfaceContainerLow,
-		modifier = Modifier.fillMaxWidth(),
-	) {
-		Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-			Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-				Text(title, style = MaterialTheme.typography.titleMedium)
-				Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-			}
-			Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-		}
-	}
-}
-
-@Composable
-private fun AdminCaseRow(case: AdminCase, onClick: () -> Unit) {
-	AdminRow(
-		"${case.name} · #${case.id}",
-		listOfNotNull(
-			"CID ${case.clientId}",
-			case.signal.title,
-			case.time,
-			if(case.reports > 0) "${case.reports} 条举报" else null,
-			if(case.closed) "已处理" else "待处理",
-		).joinToString(" · "),
-		onClick,
-	)
-}
-
-@Composable
-private fun AdminQueue(reports: Boolean, onOpenCase: (Int) -> Unit) {
-	var search by rememberSaveable { mutableStateOf("") }
-	var openOnly by rememberSaveable { mutableStateOf(reports) }
-	var sharedIp by rememberSaveable { mutableStateOf(false) }
-	var signal by rememberSaveable { mutableStateOf<AdminSignal?>(null) }
-	var choosingSignal by remember { mutableStateOf(false) }
-	val query = search.trim().removePrefix("#")
-	val visible = sampleCases.filter { case ->
-		(!reports || case.reports > 0) &&
-			(!openOnly || !case.closed) &&
-			(!sharedIp || case.sameIp > 1) &&
-			(signal == null || case.signal == signal) &&
-			(case.name.contains(query, ignoreCase = true) || query == case.clientId.toString() || query == case.id.toString())
-	}
-	Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-		OutlinedTextField(
-			value = search,
-			onValueChange = { search = it },
-			label = { Text("搜索玩家、CID 或案件号") },
-			singleLine = true,
-			leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-			trailingIcon = {
-				if(search.isNotEmpty()) IconButton(onClick = { search = "" }) {
-					Icon(Icons.Filled.Close, contentDescription = "清空搜索")
+	val player = selectedPlayer
+	if(player != null) {
+		ModalBottomSheet(
+			onDismissRequest = {
+				if(!actionBusy) {
+					selectedPlayer = null
+					actionError = ""
 				}
 			},
-			modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-		)
-		Row(
-			horizontalArrangement = Arrangement.spacedBy(8.dp),
-			modifier = Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
+			sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
 		) {
-			FilterChip(selected = openOnly, onClick = { openOnly = !openOnly }, label = { Text("待处理") })
-			if(!reports) {
-				FilterChip(selected = sharedIp, onClick = { sharedIp = !sharedIp }, label = { Text("同 IP") })
-				Box {
-					FilterChip(selected = signal != null, onClick = { choosingSignal = true },
-						label = { Text(signal?.title ?: "全部原因") })
-					DropdownMenu(expanded = choosingSignal, onDismissRequest = { choosingSignal = false }) {
-						for(option in listOf(null) + AdminSignal.entries) {
-							DropdownMenuItem(text = { Text(option?.title ?: "全部原因") }, onClick = {
-								signal = option
-								choosingSignal = false
-							})
+			AdminPlayerSheet(
+				player = player,
+				busy = actionBusy,
+				error = actionError,
+				onKick = { reason -> kickSelected(reason) },
+				onBan = { minutes, reason -> banSelected(minutes, reason) },
+				onMute = { seconds, reason -> muteSelected(seconds, reason) },
+				onSetTeam = { moveSelectedToSpectate() },
+				onUnmute = { unmuteSelected() },
+			)
+		}
+	}
+}
+
+@Composable
+private fun AdminConnectScreen(
+	phase: AdminPhase,
+	address: String,
+	password: String,
+	statusDetail: String,
+	errorText: String,
+	sessionRunning: Boolean,
+	canConnect: Boolean,
+	onAddressChange: (String) -> Unit,
+	onPasswordChange: (String) -> Unit,
+	onConnect: () -> Unit,
+	onCancel: () -> Unit,
+) {
+	Column(
+		Modifier
+			.fillMaxSize()
+			.verticalScroll(rememberScrollState())
+			.imePadding()
+			.padding(horizontal = 16.dp, vertical = 14.dp),
+		verticalArrangement = Arrangement.spacedBy(12.dp),
+	) {
+		Surface(
+			modifier = Modifier.fillMaxWidth(),
+			shape = MaterialTheme.shapes.large,
+			color = MaterialTheme.colorScheme.surfaceContainerLow,
+		) {
+			Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+				Text("RCON 管理后台", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+				Text(
+					"通过服务器普通游戏 UDP 端口登录官方 DDNet RCON，查看在线玩家并执行管理命令。",
+					style = MaterialTheme.typography.bodyMedium,
+					color = MaterialTheme.colorScheme.onSurfaceVariant,
+				)
+				Text(
+					"密码只保存在本次页面内存中，不写入磁盘，也不会进入日志或错误提示。",
+					style = MaterialTheme.typography.bodySmall,
+					color = MaterialTheme.colorScheme.onSurfaceVariant,
+				)
+			}
+		}
+
+		OutlinedTextField(
+			value = address,
+			onValueChange = onAddressChange,
+			modifier = Modifier.fillMaxWidth(),
+			label = { Text("服务器地址") },
+			placeholder = { Text("127.0.0.1:8303") },
+			singleLine = true,
+			enabled = !sessionRunning,
+			keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+			supportingText = { Text("格式为 IP:端口；省略端口时使用 8303") },
+		)
+		OutlinedTextField(
+			value = password,
+			onValueChange = onPasswordChange,
+			modifier = Modifier.fillMaxWidth(),
+			label = { Text("管理员密码") },
+			singleLine = true,
+			enabled = !sessionRunning,
+			visualTransformation = PasswordVisualTransformation(),
+			keyboardOptions = KeyboardOptions(
+				keyboardType = KeyboardType.Password,
+				imeAction = ImeAction.Done,
+			),
+			keyboardActions = KeyboardActions(onDone = { if(canConnect) onConnect() }),
+			supportingText = {
+				Text(
+					if(password.isEmpty() && (phase == AdminPhase.Disconnected || phase == AdminPhase.Failed || phase == AdminPhase.Timeout)) {
+						"鉴权成功后密码已从内存清除，重连时需重新输入"
+					} else {
+						"不会保存，也不会写入日志"
+					},
+				)
+			},
+		)
+
+		if(phase != AdminPhase.Setup) {
+			AdminConnectionStatusCard(phase = phase, detail = statusDetail, error = errorText)
+		}
+
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+			Button(
+				onClick = onConnect,
+				enabled = canConnect,
+				modifier = Modifier.weight(1f),
+			) {
+				Text(
+					when {
+						sessionRunning -> "连接中…"
+						phase == AdminPhase.Failed || phase == AdminPhase.Timeout ||
+							phase == AdminPhase.AuthFailed || phase == AdminPhase.Disconnected -> "重试"
+						else -> "连接"
+					},
+				)
+			}
+			if(sessionRunning) {
+				OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+					Text("取消")
+				}
+			}
+		}
+
+		HorizontalDivider(Modifier.padding(vertical = 2.dp))
+		Text("连接流程", style = MaterialTheme.typography.titleMedium)
+		Text(
+			"1. 连接服务器并等待加入完成。\n" +
+				"2. 自动提交管理员密码（官方服务器不需要用户名）。\n" +
+				"3. 鉴权通过后进入玩家与命令控制台。",
+			style = MaterialTheme.typography.bodySmall,
+			color = MaterialTheme.colorScheme.onSurfaceVariant,
+		)
+	}
+}
+
+@Composable
+private fun AdminConnectionStatusCard(phase: AdminPhase, detail: String, error: String) {
+	val container = when(phase) {
+		AdminPhase.Connected -> MaterialTheme.colorScheme.primaryContainer
+		AdminPhase.AuthFailed, AdminPhase.Failed, AdminPhase.Timeout -> MaterialTheme.colorScheme.errorContainer
+		else -> MaterialTheme.colorScheme.secondaryContainer
+	}
+	val errorColor = when(phase) {
+		AdminPhase.AuthFailed, AdminPhase.Failed, AdminPhase.Timeout -> MaterialTheme.colorScheme.onErrorContainer
+		else -> MaterialTheme.colorScheme.error
+	}
+	Surface(
+		modifier = Modifier.fillMaxWidth(),
+		shape = MaterialTheme.shapes.medium,
+		color = container,
+	) {
+		Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+			Row(
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(10.dp),
+			) {
+				AdminStatusPill(phase)
+				Text(phaseDescription(phase), style = MaterialTheme.typography.bodyMedium)
+			}
+			if(phase.inProgress) {
+				LinearProgressIndicator(Modifier.fillMaxWidth())
+			}
+			if(detail.isNotBlank()) {
+				Text(detail, style = MaterialTheme.typography.bodySmall)
+			}
+			if(error.isNotBlank()) {
+				Text(
+					error,
+					style = MaterialTheme.typography.bodySmall,
+					color = errorColor,
+				)
+			}
+		}
+	}
+}
+
+@Composable
+private fun AdminStatusPill(phase: AdminPhase) {
+	val container = when(phase) {
+		AdminPhase.Connected -> MaterialTheme.colorScheme.primary
+		AdminPhase.AuthFailed, AdminPhase.Failed, AdminPhase.Timeout -> MaterialTheme.colorScheme.error
+		AdminPhase.Connecting, AdminPhase.Joining, AdminPhase.Authenticating -> MaterialTheme.colorScheme.secondary
+		else -> MaterialTheme.colorScheme.surfaceContainerHighest
+	}
+	val content = when(phase) {
+		AdminPhase.Connected -> MaterialTheme.colorScheme.onPrimary
+		AdminPhase.AuthFailed, AdminPhase.Failed, AdminPhase.Timeout -> MaterialTheme.colorScheme.onError
+		AdminPhase.Connecting, AdminPhase.Joining, AdminPhase.Authenticating -> MaterialTheme.colorScheme.onSecondary
+		else -> MaterialTheme.colorScheme.onSurfaceVariant
+	}
+	Surface(shape = CircleShape, color = container, contentColor = content) {
+		Text(
+			phase.label,
+			modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+			style = MaterialTheme.typography.labelMedium,
+		)
+	}
+}
+
+@Composable
+private fun AdminConsoleScreen(
+	address: String,
+	phase: AdminPhase,
+	players: List<SpectatorNative.RconPlayer>,
+	playersComplete: Boolean,
+	logLines: List<AdminLogLine>,
+	showStatusLog: Boolean,
+	command: String,
+	commandFocus: FocusRequester,
+	onCommandChange: (String) -> Unit,
+	onSend: () -> Unit,
+	onFillCommand: (String) -> Unit,
+	onRefresh: () -> Unit,
+	onClearLog: () -> Unit,
+	onToggleStatusLog: () -> Unit,
+	onPlayerClick: (SpectatorNative.RconPlayer) -> Unit,
+) {
+	val connected = phase == AdminPhase.Connected
+	val logListState = rememberLazyListState()
+	LaunchedEffect(logLines.lastOrNull()?.id) {
+		if(logLines.isNotEmpty()) logListState.animateScrollToItem(logLines.lastIndex)
+	}
+
+	Column(
+		Modifier
+			.fillMaxSize()
+			.imePadding()
+			.padding(horizontal = 16.dp, vertical = 12.dp),
+		verticalArrangement = Arrangement.spacedBy(8.dp),
+	) {
+		Surface(
+			modifier = Modifier.fillMaxWidth(),
+			shape = MaterialTheme.shapes.large,
+			color = MaterialTheme.colorScheme.primaryContainer,
+		) {
+			Row(
+				Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(10.dp),
+			) {
+				Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+					Text(
+						address,
+						style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
+						maxLines = 1,
+						overflow = TextOverflow.Ellipsis,
+					)
+					Text(
+						"${players.size} 名在线玩家 · RCON 会话保持中",
+						style = MaterialTheme.typography.bodySmall,
+						color = MaterialTheme.colorScheme.onPrimaryContainer,
+					)
+				}
+				AdminStatusPill(phase)
+			}
+		}
+
+		if(!connected) {
+			Surface(
+				modifier = Modifier.fillMaxWidth(),
+				shape = MaterialTheme.shapes.small,
+				color = MaterialTheme.colorScheme.secondaryContainer,
+			) {
+				Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+					LinearProgressIndicator(Modifier.fillMaxWidth())
+					Text(
+						"服务器正在重新鉴权，玩家列表与命令暂不可用。",
+						style = MaterialTheme.typography.bodySmall,
+					)
+				}
+			}
+		}
+
+		Row(verticalAlignment = Alignment.CenterVertically) {
+			Text("在线玩家", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+			TextButton(onClick = onRefresh, enabled = connected) { Text("刷新") }
+		}
+		Surface(
+			modifier = Modifier.fillMaxWidth().weight(1.1f),
+			shape = MaterialTheme.shapes.large,
+			color = MaterialTheme.colorScheme.surfaceContainerLow,
+		) {
+			when {
+				players.isEmpty() && !playersComplete -> {
+					Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+						Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+							CircularProgressIndicator()
+							Text("正在读取在线玩家…", style = MaterialTheme.typography.bodySmall)
+						}
+					}
+				}
+				players.isEmpty() -> {
+					Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+						Text(
+							"服务器当前没有在线玩家。",
+							style = MaterialTheme.typography.bodyMedium,
+							color = MaterialTheme.colorScheme.onSurfaceVariant,
+						)
+					}
+				}
+				else -> {
+					LazyColumn(
+						modifier = Modifier.fillMaxSize(),
+						contentPadding = PaddingValues(8.dp),
+						verticalArrangement = Arrangement.spacedBy(6.dp),
+					) {
+						items(players, key = { it.id }) { player ->
+							AdminPlayerRow(player, onClick = { onPlayerClick(player) })
 						}
 					}
 				}
 			}
 		}
-		if(visible.isEmpty()) {
-			EmptyState("没有匹配的案件", "可以更换搜索词或筛选条件。")
-		} else {
-			LazyColumn(
-				contentPadding = PaddingValues(bottom = 20.dp),
-				verticalArrangement = Arrangement.spacedBy(6.dp),
+
+		LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			items(ADMIN_COMMAND_HINTS) { hint ->
+				AssistChip(
+					onClick = { onFillCommand(hint) },
+					label = { Text(hint.trimEnd()) },
+					enabled = connected,
+				)
+			}
+		}
+
+		Row(
+			modifier = Modifier.fillMaxWidth(),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(8.dp),
+		) {
+			OutlinedTextField(
+				value = command,
+				onValueChange = onCommandChange,
+				modifier = Modifier.weight(1f).focusRequester(commandFocus),
+				placeholder = { Text("输入 RCON 命令") },
+				singleLine = true,
+				enabled = connected,
+				textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+				keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+				keyboardActions = KeyboardActions(onSend = { onSend() }),
+			)
+			Button(
+				onClick = onSend,
+				enabled = connected && command.isNotBlank(),
 			) {
-				items(visible, key = { it.id }) { AdminCaseRow(it) { onOpenCase(it.id) } }
+				Text("发送")
+			}
+		}
+
+		Row(verticalAlignment = Alignment.CenterVertically) {
+			Text("服务器日志", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+			TextButton(onClick = onToggleStatusLog) {
+				Text(if(showStatusLog) "隐藏 status 行" else "显示 status 行")
+			}
+			TextButton(onClick = onClearLog) { Text("清空") }
+		}
+		Surface(
+			modifier = Modifier.fillMaxWidth().weight(0.9f),
+			shape = MaterialTheme.shapes.large,
+			color = MaterialTheme.colorScheme.surfaceContainerLow,
+		) {
+			if(logLines.isEmpty()) {
+				Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+					Text(
+						"暂无 RCON 输出。发送命令或点击刷新后会显示服务器返回。",
+						modifier = Modifier.padding(16.dp),
+						style = MaterialTheme.typography.bodySmall,
+						color = MaterialTheme.colorScheme.onSurfaceVariant,
+						textAlign = TextAlign.Center,
+					)
+				}
+			} else {
+				LazyColumn(
+					state = logListState,
+					modifier = Modifier.fillMaxSize(),
+					contentPadding = PaddingValues(10.dp),
+					verticalArrangement = Arrangement.spacedBy(2.dp),
+				) {
+					items(logLines, key = { it.id }) { line ->
+						Text(
+							line.text,
+							style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+							color = if(line.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+						)
+					}
+				}
 			}
 		}
 	}
 }
 
 @Composable
-private fun AdminCaseDetail(case: AdminCase) {
-	var action by rememberSaveable { mutableStateOf<AdminAction?>(null) }
-	Column(
-		Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-		verticalArrangement = Arrangement.spacedBy(12.dp),
+private fun AdminPlayerRow(player: SpectatorNative.RconPlayer, onClick: () -> Unit) {
+	Surface(
+		onClick = onClick,
+		modifier = Modifier.fillMaxWidth(),
+		shape = MaterialTheme.shapes.medium,
+		color = MaterialTheme.colorScheme.surfaceContainerLowest,
 	) {
-		Text("#${case.id} · ${if(case.closed) "已处理" else "待处理"}", style = MaterialTheme.typography.labelLarge,
-			color = MaterialTheme.colorScheme.primary)
-		Text(case.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-		Text("CID ${case.clientId} · ${case.signal.title} · ${case.time}", style = MaterialTheme.typography.bodyMedium)
-		HorizontalDivider()
-		Text("玩家状态", style = MaterialTheme.typography.titleMedium)
-		Text("${case.ping} ms · 真人分 ${case.humanScore}/6 · 同 IP ${case.sameIp} 人 · ${case.reports} 条举报",
-			style = MaterialTheme.typography.bodyMedium)
-		Text("证据摘要", style = MaterialTheme.typography.titleMedium)
-		Text(case.summary, style = MaterialTheme.typography.bodyMedium)
-		HorizontalDivider()
-		Text("处置", style = MaterialTheme.typography.titleMedium)
-		val actions = if(case.closed) listOf(AdminAction.Undo, AdminAction.FalsePositive, AdminAction.Watch)
-			else listOf(AdminAction.Shadow, AdminAction.Mute, AdminAction.Kick, AdminAction.Watch, AdminAction.FalsePositive)
-		actions.forEach { option ->
-			OutlinedButton(onClick = { action = option }, modifier = Modifier.fillMaxWidth()) { Text(option.title) }
+		Row(
+			Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(12.dp),
+		) {
+			Surface(
+				shape = CircleShape,
+				color = MaterialTheme.colorScheme.primaryContainer,
+				contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+			) {
+				Text(
+					player.id.toString(),
+					modifier = Modifier.widthIn(min = 34.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+					style = MaterialTheme.typography.labelLarge,
+					textAlign = TextAlign.Center,
+				)
+			}
+			Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+				Text(
+					player.name.ifBlank { "(未命名玩家)" },
+					style = MaterialTheme.typography.titleSmall,
+					maxLines = 1,
+					overflow = TextOverflow.Ellipsis,
+				)
+				Text(
+					"${player.address.ifBlank { "未知地址" }} · ${player.client}",
+					style = MaterialTheme.typography.bodySmall,
+					color = MaterialTheme.colorScheme.onSurfaceVariant,
+					maxLines = 1,
+					overflow = TextOverflow.Ellipsis,
+				)
+			}
+			Text("处置", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
 		}
 	}
-	action?.let { selected ->
-		var reason by rememberSaveable(selected) { mutableStateOf("") }
-		AlertDialog(
-			onDismissRequest = { action = null },
-			title = { Text(selected.title) },
-			text = {
-				Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-					Text("${case.name} · 案件 #${case.id}")
-					OutlinedTextField(reason, { reason = it }, label = { Text("处置原因") }, minLines = 2, maxLines = 4)
-					Text("连接管理服务并完成管理员验证后可提交。", style = MaterialTheme.typography.bodySmall)
-				}
-			},
-			confirmButton = { TextButton(onClick = {}, enabled = false) { Text("提交") } },
-			dismissButton = { TextButton(onClick = { action = null }) { Text("取消") } },
+}
+
+@Composable
+private fun AdminPlayerSheet(
+	player: SpectatorNative.RconPlayer,
+	busy: Boolean,
+	error: String,
+	onKick: (String) -> Unit,
+	onBan: (String, String) -> Unit,
+	onMute: (String, String) -> Unit,
+	onSetTeam: () -> Unit,
+	onUnmute: () -> Unit,
+) {
+	var reason by rememberSaveable(player.id) { mutableStateOf("违反服务器规则") }
+	var minutes by rememberSaveable(player.id) { mutableStateOf("60") }
+	var seconds by rememberSaveable(player.id) { mutableStateOf("300") }
+
+	Column(
+		Modifier
+			.fillMaxWidth()
+			.imePadding()
+			.verticalScroll(rememberScrollState())
+			.padding(horizontal = 20.dp)
+			.padding(bottom = 28.dp),
+		verticalArrangement = Arrangement.spacedBy(10.dp),
+	) {
+		Text("处置玩家", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+		Text(
+			"#${player.id} · ${player.name.ifBlank { "(未命名玩家)" }} · ${player.address.ifBlank { "未知地址" }}",
+			style = MaterialTheme.typography.bodyMedium,
+			color = MaterialTheme.colorScheme.onSurfaceVariant,
 		)
-	}
-}
-
-@Composable
-private fun AdminWatchlist(onOpenCase: (Int) -> Unit) {
-	Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-		AdminRow("SampleRunner", "重复文案复查 · 值班管理员 · 12 月 13 日到期") { onOpenCase(1024) }
-	}
-}
-
-@Composable
-private fun AdminAudit(onOpenCase: (Int) -> Unit) {
-	Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-		AdminRow("影子禁言 10 分钟 · #1022", "17:44 · 值班管理员 · SampleHook · 玩家举报 · 已执行") { onOpenCase(1022) }
+		OutlinedTextField(
+			value = reason,
+			onValueChange = { reason = it },
+			modifier = Modifier.fillMaxWidth(),
+			label = { Text("原因（踢出 / 封禁 / 禁言）") },
+			singleLine = true,
+			enabled = !busy,
+			supportingText = { Text("会作为标准 RCON 命令的 reason 参数发送") },
+		)
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+			OutlinedTextField(
+				value = minutes,
+				onValueChange = { value -> if(value.all { it.isDigit() }) minutes = value },
+				modifier = Modifier.weight(1f),
+				label = { Text("封禁分钟") },
+				singleLine = true,
+				enabled = !busy,
+				keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+				supportingText = { Text("0 = 永久") },
+			)
+			OutlinedTextField(
+				value = seconds,
+				onValueChange = { value -> if(value.all { it.isDigit() }) seconds = value },
+				modifier = Modifier.weight(1f),
+				label = { Text("禁言秒数") },
+				singleLine = true,
+				enabled = !busy,
+				keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+			)
+		}
+		if(error.isNotBlank()) {
+			Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+		}
+		Button(
+			onClick = { onKick(reason) },
+			enabled = !busy,
+			modifier = Modifier.fillMaxWidth(),
+		) {
+			Text("踢出玩家")
+		}
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+			Button(
+				onClick = { onBan(minutes, reason) },
+				enabled = !busy,
+				modifier = Modifier.weight(1f),
+			) {
+				Text("封禁")
+			}
+			Button(
+				onClick = { onMute(seconds, reason) },
+				enabled = !busy,
+				modifier = Modifier.weight(1f),
+			) {
+				Text("禁言")
+			}
+		}
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+			OutlinedButton(
+				onClick = onSetTeam,
+				enabled = !busy,
+				modifier = Modifier.weight(1f),
+			) {
+				Text("移入观战")
+			}
+			OutlinedButton(
+				onClick = onUnmute,
+				enabled = !busy,
+				modifier = Modifier.weight(1f),
+			) {
+				Text("解除禁言")
+			}
+		}
+		if(busy) {
+			LinearProgressIndicator(Modifier.fillMaxWidth())
+		}
+		Text(
+			"命令会以当前管理员身份发送；服务器返回结果会追加到日志区。",
+			style = MaterialTheme.typography.bodySmall,
+			color = MaterialTheme.colorScheme.onSurfaceVariant,
+		)
 	}
 }

@@ -1,52 +1,44 @@
 import { abilityAccessCtrl, UIAbility, Want } from '@kit.AbilityKit';
-import { fileIo } from '@kit.CoreFileKit';
 import { i18n } from '@kit.LocalizationKit';
 import { inputMethod } from '@kit.IMEKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import pointer from '@ohos.multimodalInput.pointer';
 import session from 'libmain.so';
 import sdl from 'libSDL3.so';
+import { ensureEngineAssets } from './EngineAssets';
 
 export default class GameAbility extends UIAbility {
   onCreate(want: Want): void {
     const server = want.parameters?.['server'];
     const followName = want.parameters?.['followName'];
     const demo = want.parameters?.['demo'];
+    const frameRate = want.parameters?.['frameRate'];
+    const autoSpectate = want.parameters?.['autoSpectate'];
+    const hideHud = want.parameters?.['hideHud'];
+    const vsync = want.parameters?.['vsync'];
+    const playerName = want.parameters?.['playerName'];
+    const playerClan = want.parameters?.['playerClan'];
+    const skinSource = want.parameters?.['skinSource'];
+    const skinUrl = want.parameters?.['skinUrl'];
+    const languageFile = want.parameters?.['languageFile'];
+    const requestedFrameRate = typeof frameRate === 'number' ? frameRate : 60;
 
     try {
-      const directory = `${this.context.filesDir}/engine`;
-      this.installAssets(directory, 'engine');
+      const directory = ensureEngineAssets(this.context);
+      hilog.info(0, 'DDNet', 'Game session frameRate=%{public}d', requestedFrameRate);
       session.prepareSession(directory, typeof server === 'string' ? server : '',
-        typeof followName === 'string' ? followName : '', typeof demo === 'string' ? demo : '');
+        typeof followName === 'string' ? followName : '', typeof demo === 'string' ? demo : '',
+        typeof playerName === 'string' ? playerName : '', typeof playerClan === 'string' ? playerClan : '',
+        typeof skinUrl === 'string' ? skinUrl : 'https://skins.ddnet.org/skin/',
+        typeof languageFile === 'string' ? languageFile : '',
+        requestedFrameRate,
+        typeof skinSource === 'number' ? skinSource : 0,
+        autoSpectate !== false, hideHud === true, vsync === true);
       sdl.provideArkTSObjects(this, abilityAccessCtrl.createAtManager(), i18n.System,
         pointer.setPointerVisibleSync, inputMethod.getController());
     } catch (error) {
       hilog.error(0, 'DDNet', 'Could not start game: %{public}s', String(error));
       void this.context.terminateSelf();
-    }
-  }
-
-  private installAssets(directory: string, resourcePath: string): void {
-    if (!fileIo.accessSync(directory)) {
-      fileIo.mkdirSync(directory, true);
-    }
-    const resources = this.context.resourceManager;
-    for (const name of resources.getRawFileListSync(resourcePath)) {
-      const source = `${resourcePath}/${name}`;
-      const destination = `${directory}/${name}`;
-      if (resources.isRawDir(source)) {
-        this.installAssets(destination, source);
-        continue;
-      }
-
-      const content = resources.getRawFileContentSync(source);
-      const file = fileIo.openSync(destination, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY |
-        fileIo.OpenMode.TRUNC);
-      try {
-        fileIo.writeSync(file.fd, content.buffer, { length: content.byteLength });
-      } finally {
-        fileIo.closeSync(file);
-      }
     }
   }
 }

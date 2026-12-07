@@ -1,6 +1,7 @@
 package org.ddnet.client
 
 import android.app.ActivityManager
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
@@ -12,6 +13,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -130,24 +132,43 @@ private enum class LobbyTab(val label: String, val icon: ImageVector) {
 	Settings("设置", Icons.Filled.Settings),
 }
 
+private data class LobbyAdminRequest(val id: Long, val address: String?)
+
 class LobbyActivity : ComponentActivity() {
 	private lateinit var settingsStore: LobbySettingsStore
 	private lateinit var friendsStore: FriendsStore
 	private lateinit var profileStore: FriendProfileStore
+	private var adminRequest by mutableStateOf<LobbyAdminRequest?>(null)
+	private var adminRequestId = 0L
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
+		handleAdminIntent(intent)
 		settingsStore = LobbySettingsStore(this)
 		friendsStore = FriendsStore(this)
 		profileStore = FriendProfileStore(this)
 		WindowCompat.setDecorFitsSystemWindows(window, false)
 		setContent {
-			LobbyApp(settingsStore, friendsStore, profileStore, ::launchSpectate, ::launchDemo)
+			LobbyApp(settingsStore, friendsStore, profileStore, adminRequest, ::launchSpectate, ::launchDemo)
 		}
 	}
 
+	override fun onNewIntent(intent: Intent) {
+		super.onNewIntent(intent)
+		setIntent(intent)
+		handleAdminIntent(intent)
+	}
+
+	private fun handleAdminIntent(intent: Intent?) {
+		if(intent == null || !intent.getBooleanExtra(EXTRA_OPEN_ADMIN, false)) {
+			return
+		}
+		adminRequest = LobbyAdminRequest(++adminRequestId, intent.getStringExtra(EXTRA_ADMIN_ADDRESS))
+		intent.removeExtra(EXTRA_OPEN_ADMIN)
+	}
+
 	private fun launchSpectate(server: ServerInfo, target: ServerClient?, settings: LobbySettings) {
-		launchSession(server.address, target, null, settings)
+		launchSession(server.connectAddress, target, null, settings)
 	}
 
 	private fun launchDemo(demo: java.io.File, settings: LobbySettings) {
@@ -156,9 +177,16 @@ class LobbyActivity : ComponentActivity() {
 
 	private fun launchSession(server: String?, target: ServerClient?, demo: String?, settings: LobbySettings) {
 		stopStaleClientProcess()
-		val frameRate = settings.frameRate.takeIf { it > 0 } ?: supportedRefreshRates(this).first()
+		val spectator = SpectatorNative.settingsSnapshot()
+		val frameRate = spectator.frameRate.takeIf { it > 0 } ?: supportedRefreshRates(this).first()
+		val skinUrl = settings.skinUrl.takeIf {
+			settings.skinSource != SkinSourceMode.CUSTOM ||
+				it.startsWith("https://") || it.startsWith("http://")
+		} ?: "https://skins.ddnet.org/skin/"
+		val languageFile = settings.language.languageFile()
 		startActivity(ClientSession.intent(this, server, target?.name, target?.clan, demo, frameRate,
-			settings.autoSpectate, settings.hideHud))
+			spectator.autoSpectate, spectator.hideHud, settings.playerName, settings.playerClan,
+			settings.skinSource.ordinal, skinUrl, spectator.vsync, languageFile))
 	}
 
 	private fun stopStaleClientProcess() {
@@ -169,6 +197,11 @@ class LobbyActivity : ComponentActivity() {
 				Process.killProcess(process.pid)
 			}
 		}
+	}
+
+	companion object {
+		const val EXTRA_OPEN_ADMIN = "lobby.openAdmin"
+		const val EXTRA_ADMIN_ADDRESS = "lobby.adminAddress"
 	}
 }
 
@@ -200,6 +233,7 @@ private fun LobbyApp(
 	settingsStore: LobbySettingsStore,
 	friendsStore: FriendsStore,
 	profileStore: FriendProfileStore,
+	adminRequest: LobbyAdminRequest?,
 	onSpectate: (ServerInfo, ServerClient?, LobbySettings) -> Unit,
 	onPlayDemo: (java.io.File, LobbySettings) -> Unit,
 ) {
@@ -208,6 +242,7 @@ private fun LobbyApp(
 	var profiles by remember { mutableStateOf(profileStore.load()) }
 	var tabName by rememberSaveable { mutableStateOf(LobbyTab.Servers.name) }
 	var adminOpen by rememberSaveable { mutableStateOf(false) }
+	var adminAddress by rememberSaveable { mutableStateOf<String?>(null) }
 	var query by rememberSaveable { mutableStateOf("") }
 	var selectedCommunity by rememberSaveable { mutableStateOf("all") }
 	var reloadToken by remember { mutableIntStateOf(0) }
@@ -221,6 +256,11 @@ private fun LobbyApp(
 	val pageState = rememberSaveableStateHolder()
 	var importResult by rememberSaveable { mutableStateOf("") }
 	var importing by remember { mutableStateOf(false) }
+	LaunchedEffect(adminRequest) {
+		val request = adminRequest ?: return@LaunchedEffect
+		adminAddress = request.address
+		adminOpen = true
+	}
 	val importFriends = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
 		if(uri != null) scope.launch {
 			importing = true
@@ -250,7 +290,7 @@ private fun LobbyApp(
 
 	LaunchedEffect(frameRate) {
 		if(settings.frameRate != frameRate) {
-			val updated = settings.copy(frameRate = frameRate)
+			val updated = commitSpectatorSettings(settings.copy(frameRate = frameRate))
 			settings = updated
 			settingsStore.save(updated)
 		}
@@ -370,7 +410,13 @@ private fun LobbyApp(
 
 	DdnetLobbyTheme(settings.themeMode, settings.dynamicColor) {
 		if(adminOpen) {
-			AdminWorkspace(onExit = { adminOpen = false })
+			AdminWorkspace(
+				onExit = {
+					adminOpen = false
+					adminAddress = null
+				},
+				initialAddress = adminAddress,
+			)
 			return@DdnetLobbyTheme
 		}
 		Scaffold(
@@ -394,8 +440,9 @@ private fun LobbyApp(
 			transitionSpec = {
 				val direction = if(targetState.ordinal > initialState.ordinal) 1 else -1
 				(fadeIn(motion.defaultEffectsSpec()) +
-					slideInHorizontally(motion.fastSpatialSpec()) { direction * (it / 24) }) togetherWith
-					fadeOut(motion.fastEffectsSpec())
+					slideInHorizontally(motion.fastSpatialSpec()) { direction * (it / 10) }) togetherWith
+					(fadeOut(motion.fastEffectsSpec()) +
+						slideOutHorizontally(motion.fastSpatialSpec()) { -direction * (it / 14) })
 			},
 			label = "Lobby tab",
 			modifier = Modifier
@@ -423,6 +470,10 @@ private fun LobbyApp(
 					pings = pings,
 					onRefresh = { reloadToken++ },
 					onSpectate = { onSpectate(it, null, settings) },
+					onManage = { server ->
+						adminAddress = server.address
+						adminOpen = true
+					},
 				)
 
 				LobbyTab.Friends -> FriendsScreen(
@@ -469,13 +520,17 @@ private fun LobbyApp(
 
 				LobbyTab.Settings -> SettingsScreen(
 					settings = settings,
-					onOpenAdmin = { adminOpen = true },
+					onOpenAdmin = {
+						adminAddress = null
+						adminOpen = true
+					},
 					friendCount = friends.size,
 					refreshRates = refreshRates,
 					frameRate = frameRate,
 					onSettingsChange = {
-						settings = it
-						settingsStore.save(it)
+						val updated = commitSpectatorSettings(it)
+						settings = updated
+						settingsStore.save(updated)
 					},
 					onClearPings = {
 						pings.clear()
@@ -495,6 +550,21 @@ private fun LobbyApp(
 
 private const val PROFILE_TTL_MS = 24L * 60L * 60L * 1000L
 private const val PROFILE_RETRY_MS = 30L * 60L * 1000L
+
+private fun commitSpectatorSettings(settings: LobbySettings): LobbySettings {
+	val spectator = SpectatorNative.commitSettings(
+		settings.frameRate,
+		settings.autoSpectate,
+		settings.hideHud,
+		settings.vsync,
+	)
+	return settings.copy(
+		frameRate = spectator.frameRate,
+		autoSpectate = spectator.autoSpectate,
+		hideHud = spectator.hideHud,
+		vsync = spectator.vsync,
+	)
+}
 
 private fun buildPresenceMap(servers: List<ServerInfo>, friends: List<FriendEntry>): Map<String, List<FriendPresence>> {
 	val byName = friends.filter { it.name.isNotEmpty() }.groupBy { it.name.lowercase(Locale.ROOT) }

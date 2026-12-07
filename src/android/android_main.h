@@ -14,9 +14,15 @@ struct CAndroidSession
 	std::string m_FollowName;
 	std::string m_FollowClan;
 	std::string m_Demo;
+	std::string m_PlayerName;
+	std::string m_PlayerClan;
+	std::string m_SkinUrl;
+	std::string m_LanguageFile;
 	int m_FrameRate = 120;
+	int m_SkinSource = 0;
 	bool m_AutoSpectate = true;
 	bool m_HideHud = false;
+	bool m_Vsync = false;
 };
 
 const CAndroidSession &AndroidSession();
@@ -66,5 +72,15 @@ void RestartAndroidApp();
  * @param pReason Short message shown to the user before the activity closes.
  */
 void FinishAndroidApp(const char *pReason);
+
+/**
+ * Shows the native in-game spectator menu overlay.
+ *
+ * @ingroup Android
+ *
+ * Must be called from the main native thread. The overlay is started on the
+ * Android UI thread by ClientActivity.showSpectatorMenu().
+ */
+void QmAndroidShowSpectatorMenu();
 
 #endif // ANDROID_ANDROID_MAIN_H

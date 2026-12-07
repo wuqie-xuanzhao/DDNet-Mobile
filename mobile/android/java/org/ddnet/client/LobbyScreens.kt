@@ -2,6 +2,7 @@ package org.ddnet.client
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +62,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -89,6 +91,7 @@ fun ServersScreen(
 	pings: Map<String, Int?>,
 	onRefresh: () -> Unit,
 	onSpectate: (ServerInfo) -> Unit,
+	onManage: (ServerInfo) -> Unit,
 ) {
 	Column(
 		modifier = Modifier
@@ -146,6 +149,7 @@ fun ServersScreen(
 									communityName = communities[server.communityId]?.name
 										?: server.communityId,
 									onSpectate = { onSpectate(server) },
+									onManage = { onManage(server) },
 								)
 							}
 						}
@@ -242,6 +246,7 @@ private fun ServerCard(
 	pingComplete: Boolean,
 	communityName: String,
 	onSpectate: () -> Unit,
+	onManage: () -> Unit,
 ) {
 	Surface(
 		onClick = onSpectate,
@@ -287,6 +292,15 @@ private fun ServerCard(
 					overflow = TextOverflow.Ellipsis,
 					modifier = Modifier.weight(1f),
 				)
+				Text(
+					"管理",
+					color = MaterialTheme.colorScheme.onSurfaceVariant,
+					style = MaterialTheme.typography.labelMedium,
+					modifier = Modifier
+						.clickable(onClick = onManage)
+						.padding(horizontal = 8.dp, vertical = 4.dp),
+				)
+				Spacer(Modifier.width(4.dp))
 				Text("观战", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
 			}
 		}
@@ -664,7 +678,7 @@ private fun PresenceRow(
 }
 
 @Composable
-private fun TeeAvatar(
+internal fun TeeAvatar(
 	skinName: String,
 	colorBody: Int? = null,
 	colorFeet: Int? = null,
@@ -876,6 +890,107 @@ fun SettingsScreen(
 				}
 			}
 			item {
+				SectionCard("玩家") {
+					OutlinedTextField(
+						value = settings.playerName,
+						onValueChange = { onSettingsChange(settings.copy(playerName = it.take(16))) },
+						modifier = Modifier.fillMaxWidth(),
+						label = { Text("玩家名") },
+						singleLine = true,
+						keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+					)
+					OutlinedTextField(
+						value = settings.playerClan,
+						onValueChange = { onSettingsChange(settings.copy(playerClan = it.take(12))) },
+						modifier = Modifier.fillMaxWidth(),
+						label = { Text("战队") },
+						singleLine = true,
+						keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+					)
+					Text(
+						"对应 DDNet 的 player_name / player_clan，进入观战后生效。",
+						style = MaterialTheme.typography.bodySmall,
+						color = MaterialTheme.colorScheme.onSurfaceVariant,
+					)
+				}
+			}
+			item {
+				SectionCard("语言") {
+					Text(
+						text = "游戏语言",
+						style = MaterialTheme.typography.bodyLarge,
+					)
+					Row(
+						modifier = Modifier
+							.fillMaxWidth()
+							.horizontalScroll(rememberScrollState())
+							.padding(top = 8.dp),
+						horizontalArrangement = Arrangement.spacedBy(8.dp),
+					) {
+						GameLanguage.entries.forEach { language ->
+							FilterChip(
+								selected = settings.language == language,
+								onClick = { onSettingsChange(settings.copy(language = language)) },
+								label = { Text(language.label) },
+							)
+						}
+					}
+					Text(
+						"语言在下次进入观战或回放时生效。",
+						style = MaterialTheme.typography.bodySmall,
+						color = MaterialTheme.colorScheme.onSurfaceVariant,
+					)
+				}
+			}
+			item {
+				SectionCard("他人皮肤") {
+					Text(
+						"只控制其他玩家皮肤的下载来源，不改变你自己的皮肤。",
+						style = MaterialTheme.typography.bodySmall,
+						color = MaterialTheme.colorScheme.onSurfaceVariant,
+					)
+					Row(
+						modifier = Modifier
+							.fillMaxWidth()
+							.horizontalScroll(rememberScrollState())
+							.padding(top = 8.dp),
+						horizontalArrangement = Arrangement.spacedBy(8.dp),
+					) {
+						SkinSourceMode.entries.forEach { mode ->
+							FilterChip(
+								selected = settings.skinSource == mode,
+								onClick = { onSettingsChange(settings.copy(skinSource = mode)) },
+								label = { Text(mode.label) },
+							)
+						}
+					}
+					if(settings.skinSource == SkinSourceMode.CUSTOM) {
+						OutlinedTextField(
+							value = settings.skinUrl,
+							onValueChange = { onSettingsChange(settings.copy(skinUrl = it.take(100))) },
+							modifier = Modifier.fillMaxWidth(),
+							label = { Text("皮肤站点 URL") },
+							placeholder = { Text("https://example.com/skin/") },
+							singleLine = true,
+							keyboardOptions = KeyboardOptions(
+								keyboardType = KeyboardType.Uri,
+								imeAction = ImeAction.Done,
+							),
+						)
+					}
+					Text(
+						when(settings.skinSource) {
+							SkinSourceMode.OFFICIAL -> "使用官方 skins.ddnet.org 皮肤库。"
+							SkinSourceMode.COMMUNITY -> "允许下载社区皮肤；未命中时回退官方皮肤。"
+							SkinSourceMode.OFF -> "不下载他人皮肤，只显示内置或服务器已提供的皮肤。"
+							SkinSourceMode.CUSTOM -> "使用自定义皮肤站点，URL 需以 http:// 或 https:// 开头。"
+						},
+						style = MaterialTheme.typography.bodySmall,
+						color = MaterialTheme.colorScheme.onSurfaceVariant,
+					)
+				}
+			}
+			item {
 				SectionCard("外观") {
 					Text(
 						text = "主题",
@@ -927,6 +1042,12 @@ fun SettingsScreen(
 							)
 						}
 					}
+					SettingSwitch(
+						title = "垂直同步",
+						subtitle = "锁定屏幕刷新；关闭可降低输入延迟，但可能撕裂",
+						checked = settings.vsync,
+						onCheckedChange = { onSettingsChange(settings.copy(vsync = it)) },
+					)
 				}
 			}
 			item {

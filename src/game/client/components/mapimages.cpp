@@ -297,6 +297,23 @@ IGraphics::CTextureHandle CMapImages::GetEntities(EMapImageEntityLayerType Entit
 			Graphics()->LoadPng(ImgInfo, aPath, IStorage::TYPE_ALL);
 		}
 
+		// The mobile packages keep the editor assets under mapres. If the platform-specific
+		// default path is unavailable, try the other known layout before giving up.
+		if(ImgInfo.m_pData == nullptr)
+		{
+			const char *pFallbackPath = str_comp(DEFAULT_ENTITIES_PATH, "mapres/entities_clear") == 0 ?
+							    "editor/entities_clear" :
+							    "mapres/entities_clear";
+			str_format(aPath, sizeof(aPath), "%s/%s.png", pFallbackPath, gs_apModEntitiesNames[EntitiesModType]);
+			Graphics()->LoadPng(ImgInfo, aPath, IStorage::TYPE_ALL);
+		}
+
+		if(ImgInfo.m_pData == nullptr)
+		{
+			log_error("mapimages", "Failed to load entities texture '%s/%s.png' (path='%s', mod=%d)",
+				m_aEntitiesPath, gs_apModEntitiesNames[EntitiesModType], aPath, (int)EntitiesModType);
+		}
+
 		if(ImgInfo.m_pData != nullptr)
 		{
 			CImageInfo BuildImageInfo;
@@ -338,6 +355,11 @@ IGraphics::CTextureHandle CMapImages::GetEntities(EMapImageEntityLayerType Entit
 				}
 
 				m_aaEntitiesTextures[(EntitiesModType * 2) + (int)EntitiesAreMasked][LayerType] = Graphics()->LoadTextureRaw(BuildImageInfo, TextureLoadFlag, aPath);
+				if(!m_aaEntitiesTextures[(EntitiesModType * 2) + (int)EntitiesAreMasked][LayerType].IsValid())
+				{
+					log_error("mapimages", "Failed to upload entities texture '%s' (layer=%d, flags=0x%x)",
+						aPath, LayerType, TextureLoadFlag);
+				}
 			}
 
 			BuildImageInfo.Free();

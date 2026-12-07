@@ -1,12 +1,12 @@
 package org.ddnet.client;
 
+import android.app.AlertDialog;
 import android.content.*;
 import android.content.pm.ActivityInfo;
 import android.os.*;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.WindowManager;
-import android.widget.Toast;
 
 import org.libsdl.app.SDLActivity;
 import java.nio.charset.StandardCharsets;
@@ -14,8 +14,10 @@ import java.nio.charset.StandardCharsets;
 public class ClientActivity extends SDLActivity {
 
 	private static final int COMMAND_RESTART_APP = SDLActivity.COMMAND_USER + 1;
+	private static final int REQUEST_SPECTATOR_MENU = 0x5150;
 
 	private int frameRate = 120;
+	private boolean spectatorMenuVisible = false;
 
 	@Override
 	protected String[] getLibraries() {
@@ -61,6 +63,7 @@ public class ClientActivity extends SDLActivity {
 	@Override
 	protected void onResume() {
 		super.onResume();
+		spectatorMenuVisible = false;
 		requestHighRefreshRate();
 	}
 
@@ -69,7 +72,13 @@ public class ClientActivity extends SDLActivity {
 	}
 
 	public static native void nativeConfigureSession(byte[] server, byte[] name, byte[] clan,
-		byte[] demo, int frameRate, boolean autoSpectate, boolean hideHud);
+		byte[] demo, int frameRate, boolean autoSpectate, boolean hideHud,
+		byte[] playerName, byte[] playerClan, int skinSource, byte[] skinUrl, boolean vsync,
+		byte[] languageFile);
+	public static native void nativeSpectatorMenuAction(int action);
+	public static native byte[] nativeSpectatorMenuServerAddress();
+	public static native boolean nativeSpectatorMenuHideHud();
+	public static native boolean nativeSpectatorMenuVsync();
 
 	@Override
 	protected void main() {
@@ -77,7 +86,13 @@ public class ClientActivity extends SDLActivity {
 		nativeConfigureSession(utf8(request.getStringExtra(ClientSession.SERVER)),
 			utf8(request.getStringExtra(ClientSession.FOLLOW_NAME)), utf8(request.getStringExtra(ClientSession.FOLLOW_CLAN)),
 			utf8(request.getStringExtra(ClientSession.DEMO)), frameRate,
-			request.getBooleanExtra(ClientSession.AUTO_SPECTATE, true), request.getBooleanExtra(ClientSession.HIDE_HUD, false));
+			request.getBooleanExtra(ClientSession.AUTO_SPECTATE, true), request.getBooleanExtra(ClientSession.HIDE_HUD, false),
+			utf8(request.getStringExtra(ClientSession.PLAYER_NAME)),
+			utf8(request.getStringExtra(ClientSession.PLAYER_CLAN)),
+			request.getIntExtra(ClientSession.SKIN_SOURCE, 0),
+			utf8(request.getStringExtra(ClientSession.SKIN_URL)),
+			request.getBooleanExtra(ClientSession.VSYNC, false),
+			utf8(request.getStringExtra(ClientSession.LANGUAGE_FILE)));
 		super.main();
 	}
 
@@ -105,14 +120,52 @@ public class ClientActivity extends SDLActivity {
 	// Called from native code, see android_main.cpp
 	public void finishWithMessage(byte[] utf8Message) {
 		runOnUiThread(() -> {
-			if(isFinishing()) {
+			if(isFinishing() || isDestroyed()) {
 				return;
 			}
-			if(utf8Message.length != 0) {
-				Toast.makeText(this, new String(utf8Message, StandardCharsets.UTF_8), Toast.LENGTH_SHORT).show();
+			String message = utf8Message.length != 0
+				? new String(utf8Message, StandardCharsets.UTF_8).trim()
+				: "";
+			if(message.isEmpty()) {
+				finish();
+				return;
 			}
-			finish();
+
+			AlertDialog dialog = new AlertDialog.Builder(this)
+				.setTitle("观战已结束")
+				.setMessage("断开原因：" + message + "\n\n即将返回大厅，也可以立即返回。")
+				.setCancelable(false)
+				.setPositiveButton("返回大厅", (ignored, which) -> finish())
+				.create();
+			dialog.show();
+			new Handler(Looper.getMainLooper()).postDelayed(() -> {
+				if(!isFinishing() && !isDestroyed()) {
+					dialog.dismiss();
+					finish();
+				}
+			}, 8000);
 		});
+	}
+
+	// Called from native code, see android_main.cpp
+	public void showSpectatorMenu() {
+		runOnUiThread(() -> {
+			if(isFinishing() || isDestroyed() || spectatorMenuVisible) {
+				return;
+			}
+			spectatorMenuVisible = true;
+			Intent intent = new Intent(this, SpectatorMenuActivity.class);
+			intent.putExtra(ClientSession.FRAME_RATE, frameRate);
+			startActivityForResult(intent, REQUEST_SPECTATOR_MENU);
+		});
+	}
+
+	@Override
+	protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+		super.onActivityResult(requestCode, resultCode, data);
+		if(requestCode == REQUEST_SPECTATOR_MENU) {
+			spectatorMenuVisible = false;
+		}
 	}
 
 }

@@ -1,0 +1,177 @@
+import CoreImage
+import SwiftUI
+import UIKit
+
+struct SkinAtlas {
+    let image: UIImage
+    let grayscale: UIImage?
+}
+
+final class SkinRepository {
+    static let shared = SkinRepository()
+
+    private let lock = NSLock()
+    private var cache: [String: SkinAtlas] = [:]
+    private let context = CIContext()
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 8
+        config.timeoutIntervalForResource = 15
+        return URLSession(configuration: config)
+    }()
+
+    func load(_ rawName: String, grayscale: Bool) async -> SkinAtlas? {
+        guard let name = Self.sanitize(rawName) else { return nil }
+        if let cached = lock.withLock({ cache[name] }), !grayscale || cached.grayscale != nil {
+            return cached
+        }
+
+        var image = bundled(name)
+        if image == nil { image = await remote(name) }
+        if image == nil && name != "default" { image = bundled("default") }
+        guard let image else { return nil }
+
+        let atlas = SkinAtlas(image: image, grayscale: grayscale ? grayscaleImage(image) : nil)
+        lock.withLock { cache[name] = atlas }
+        return atlas
+    }
+
+    private func bundled(_ name: String) -> UIImage? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "data/skins") else {
+            return nil
+        }
+        return UIImage(contentsOfFile: url.path)
+    }
+
+    private func remote(_ name: String) async -> UIImage? {
+        guard var encoded = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }
+        encoded = encoded.replacingOccurrences(of: "+", with: "%2B")
+        guard let url = URL(string: "https://skins.ddnet.org/skin/\(encoded).png") else { return nil }
+        do {
+            var request = URLRequest(url: url)
+            request.setValue("DDNet-Mobile-MVP/0.3", forHTTPHeaderField: "User-Agent")
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            return UIImage(data: data)
+        } catch {
+            return nil
+        }
+    }
+
+    private func grayscaleImage(_ image: UIImage) -> UIImage? {
+        guard let source = CIImage(image: image), let filter = CIFilter(name: "CIColorControls") else { return nil }
+        filter.setValue(source, forKey: kCIInputImageKey)
+        filter.setValue(0, forKey: kCIInputSaturationKey)
+        guard let output = filter.outputImage, let cgImage = context.createCGImage(output, from: output.extent) else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage, scale: image.scale, orientation: image.imageOrientation)
+    }
+
+    private static func sanitize(_ skinName: String) -> String? {
+        var filtered = ""
+        var previousSpace = false
+        for scalar in skinName.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars {
+            if scalar == "/" || scalar == "\\" || CharacterSet.controlCharacters.contains(scalar)
+                || "|:*?<>\"".unicodeScalars.contains(scalar) {
+                continue
+            }
+            let character: Character = scalar.properties.isWhitespace ? " " : Character(scalar)
+            if character == " " {
+                if !filtered.isEmpty && !previousSpace {
+                    filtered.append(character)
+                    previousSpace = true
+                }
+            } else {
+                filtered.append(character)
+                previousSpace = false
+            }
+        }
+        var cleaned = filtered.trimmingCharacters(in: .whitespacesAndNewlines)
+        while cleaned.hasSuffix(".") { cleaned.removeLast() }
+        while cleaned.contains("..") { cleaned = cleaned.replacingOccurrences(of: "..", with: ".") }
+        cleaned = String(cleaned.prefix(64)).trimmingCharacters(in: .whitespacesAndNewlines)
+        while cleaned.hasSuffix(".") { cleaned.removeLast() }
+        return cleaned.isEmpty || cleaned == "." ? nil : cleaned
+    }
+}
+
+struct TeeAvatar: View {
+    let skinName: String
+    var colorBody: Int? = nil
+    var colorFeet: Int? = nil
+    var size: CGFloat = 46
+
+    @State private var atlas: SkinAtlas?
+
+    private var customColors: Bool { colorBody != nil || colorFeet != nil }
+
+    var body: some View {
+        ZStack {
+            if let atlas {
+                Canvas { context, canvas in
+                    draw(atlas: atlas, context: context, canvas: canvas)
+                }
+            } else {
+                RoundedRectangle(cornerRadius: size * 0.2, style: .continuous)
+                    .fill(Color.secondary.opacity(0.12))
+            }
+        }
+        .frame(width: size, height: size)
+        .task(id: "\(skinName)|\(colorBody ?? -1)|\(colorFeet ?? -1)") {
+            atlas = await SkinRepository.shared.load(skinName.isEmpty ? "default" : skinName, grayscale: customColors)
+        }
+    }
+
+    private func draw(atlas: SkinAtlas, context: GraphicsContext, canvas: CGSize) {
+        let scale = canvas.width / 64
+        let image = Image(uiImage: customColors ? (atlas.grayscale ?? atlas.image) : atlas.image)
+        let bodyTint = customColors ? skinColor(colorBody) : nil
+        let feetTint = customColors ? skinColor(colorFeet) : nil
+
+        func part(_ cx: CGFloat, _ cy: CGFloat, _ width: CGFloat, _ height: CGFloat,
+                  _ sx: CGFloat, _ sy: CGFloat, _ tint: Color?, flip: Bool = false) {
+            let dest = CGRect(
+                x: (32 + cx - width / 2) * scale,
+                y: (37.865 + cy - height / 2) * scale,
+                width: width * scale,
+                height: height * scale
+            )
+            context.drawLayer { layer in
+                layer.clip(to: Path(dest))
+                if let tint { layer.addFilter(.colorMultiply(tint)) }
+                if flip {
+                    layer.transform = CGAffineTransform(translationX: dest.midX, y: 0)
+                        .scaledBy(x: -1, y: 1)
+                        .translatedBy(x: -dest.midX, y: 0)
+                }
+                layer.draw(image, in: CGRect(
+                    x: dest.minX - sx * scale,
+                    y: dest.minY - sy * scale,
+                    width: 256 * scale,
+                    height: 128 * scale
+                ))
+            }
+        }
+
+        part(-7, 10, 64, 32, 192, 64, feetTint)
+        part(0, -4, 64, 64, 96, 0, bodyTint)
+        part(7, 10, 64, 32, 192, 64, feetTint)
+
+        part(-7, 10, 64, 32, 192, 32, feetTint)
+        part(0, -4, 64, 64, 0, 0, bodyTint)
+        part(3.84, -7.2, 25.6, 25.6, 64, 96, bodyTint)
+        part(12.16, -7.2, 25.6, 25.6, 64, 96, bodyTint, flip: true)
+        part(7, 10, 64, 32, 192, 32, feetTint)
+    }
+
+    private func skinColor(_ value: Int?) -> Color? {
+        guard let value else { return nil }
+        let hue = Double((value >> 16) & 0xFF) / 255
+        let saturation = Double((value >> 8) & 0xFF) / 255
+        let lightness = 0.5 + Double(value & 0xFF) / 255 * 0.5
+        let brightness = lightness + saturation * min(lightness, 1 - lightness)
+        let hsbSaturation = brightness <= 0 ? 0 : 2 * (1 - lightness / brightness)
+        return Color(hue: hue, saturation: hsbSaturation, brightness: brightness)
+    }
+}

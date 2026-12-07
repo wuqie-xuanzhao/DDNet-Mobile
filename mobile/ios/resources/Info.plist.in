@@ -22,6 +22,8 @@
 		<string>${PROJECT_VERSION}</string>
 		<key>LSRequiresIPhoneOS</key>
 		<true/>
+		<key>CADisableMinimumFrameDurationOnPhone</key>
+		<true/>
 		<!-- An empty launch screen uses the default background instead of the
 		     legacy scaling mode, which would letterbox the app on newer devices. -->
 		<key>UILaunchScreen</key>

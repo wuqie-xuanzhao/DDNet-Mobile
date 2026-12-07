@@ -69,7 +69,11 @@ CMenus::CMenus()
 	m_NeedRestartSound = false;
 	m_NeedSendinfo = false;
 	m_NeedSendDummyinfo = false;
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
+	m_MenuActive = false;
+#else
 	m_MenuActive = true;
+#endif
 	m_ShowStart = true;
 
 	str_copy(m_aCurrentDemoFolder, "demos");
@@ -2282,6 +2286,10 @@ void CMenus::PopupConfirmDemoReplaceVideo()
 
 void CMenus::SetActive(bool Active)
 {
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
+	if(Active)
+		return;
+#endif
 	if(Active != m_MenuActive)
 	{
 		Ui()->SetHotItem(nullptr);
@@ -2402,6 +2410,10 @@ void CMenus::OnRender()
 
 	if(!IsActive())
 	{
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
+		Ui()->ClearHotkeys();
+		return;
+#else
 		if(Ui()->ConsumeHotkey(CUi::HOTKEY_ESCAPE))
 		{
 			SetActive(true);
@@ -2411,6 +2423,7 @@ void CMenus::OnRender()
 			Ui()->ClearHotkeys();
 			return;
 		}
+#endif
 	}
 
 	Ui()->StartCheck();

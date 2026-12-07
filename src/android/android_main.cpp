@@ -8,10 +8,15 @@
 
 #include <engine/shared/linereader.h>
 
+#include <mobile/spectator/mobile_menu.h>
+#include <mobile/spectator/spectator_api.h>
+
 #include <SDL3/SDL.h>
 #include <jni.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -180,9 +185,24 @@ const char *InitAndroid()
 		return "Failed to create 'data' and 'user' directories in external storage.";
 	}
 
-	if(EqualIntegrityFiles(INTEGRITY_INDEX, INTEGRITY_INDEX_SAVE))
+	const bool IntegrityIndexEqual = EqualIntegrityFiles(INTEGRITY_INDEX, INTEGRITY_INDEX_SAVE);
+	if(IntegrityIndexEqual)
 	{
-		return nullptr;
+		// The index can match while users or the system removed unpacked files.
+		// Check existence only (stat, no SHA) so missing skins/mapres are restored.
+		const std::vector<CIntegrityFileLine> vSavedLines = ReadIntegrityFile(INTEGRITY_INDEX_SAVE);
+		bool AllFilesPresent = vSavedLines.size() > 1;
+		for(size_t i = 1; i < vSavedLines.size(); ++i)
+		{
+			if(!fs_is_file(vSavedLines[i].m_aFilename))
+			{
+				AllFilesPresent = false;
+			}
+		}
+		if(AllFilesPresent)
+		{
+			return nullptr;
+		}
 	}
 
 	if(!UnpackAsset(INTEGRITY_INDEX))
@@ -207,9 +227,14 @@ const char *InitAndroid()
 		const auto IntegritySaveLine = std::find_if(vIntegritySaveLines.begin(), vIntegritySaveLines.end(), [&](const CIntegrityFileLine &Line) {
 			return str_comp(Line.m_aFilename, IntegrityLine.m_aFilename) == 0;
 		});
-		if(IntegritySaveLine != vIntegritySaveLines.end() && IntegritySaveLine->m_Sha256 == IntegrityLine.m_Sha256)
+		const bool FileExists = fs_is_file(IntegrityLine.m_aFilename) != 0;
+		if(IntegritySaveLine != vIntegritySaveLines.end() && IntegritySaveLine->m_Sha256 == IntegrityLine.m_Sha256 && FileExists)
 		{
 			continue;
+		}
+		if(IntegrityIndexEqual && !FileExists)
+		{
+			log_warn("android", "Missing game asset '%s', unpacking again", IntegrityLine.m_aFilename);
 		}
 
 		if(fs_makedir_rec_for(IntegrityLine.m_aFilename) != 0 || !UnpackAsset(IntegrityLine.m_aFilename))
@@ -263,23 +288,431 @@ const CAndroidSession &AndroidSession()
 	return gs_AndroidSession;
 }
 
-static std::string CopyUtf8(JNIEnv *pEnv, jbyteArray Value)
+void QmAndroidShowSpectatorMenu()
 {
-	std::string Result(pEnv->GetArrayLength(Value), '\0');
-	if(!Result.empty())
-		pEnv->GetByteArrayRegion(Value, 0, Result.size(), reinterpret_cast<jbyte *>(Result.data()));
+	JNIEnv *pEnv = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
+	jobject pActivity = (jobject)SDL_GetAndroidActivity();
+	if(pEnv == nullptr || pActivity == nullptr)
+	{
+		return;
+	}
+
+	static jmethodID s_ShowSpectatorMenuMethod = nullptr;
+	static bool s_ShowSpectatorMenuMethodMissing = false;
+	if(s_ShowSpectatorMenuMethod == nullptr && !s_ShowSpectatorMenuMethodMissing)
+	{
+		jclass pActivityClass = pEnv->GetObjectClass(pActivity);
+		if(pActivityClass != nullptr)
+		{
+			s_ShowSpectatorMenuMethod = pEnv->GetMethodID(pActivityClass, "showSpectatorMenu", "()V");
+			pEnv->DeleteLocalRef(pActivityClass);
+		}
+		if(s_ShowSpectatorMenuMethod == nullptr)
+		{
+			s_ShowSpectatorMenuMethodMissing = true;
+			pEnv->ExceptionClear();
+			log_error("android", "Failed to find ClientActivity.showSpectatorMenu");
+		}
+	}
+
+	if(s_ShowSpectatorMenuMethod != nullptr)
+	{
+		pEnv->CallVoidMethod(pActivity, s_ShowSpectatorMenuMethod);
+		if(pEnv->ExceptionCheck())
+		{
+			pEnv->ExceptionDescribe();
+			pEnv->ExceptionClear();
+		}
+	}
+	pEnv->DeleteLocalRef(pActivity);
+}
+
+static constexpr jsize MAX_SESSION_STRING_BYTES = 4096;
+
+static std::string CopyUtf8(JNIEnv *pEnv, jbyteArray Value, jsize MaxLength = MAX_SESSION_STRING_BYTES)
+{
+	if(pEnv == nullptr || Value == nullptr)
+		return {};
+	const jsize ArrayLength = pEnv->GetArrayLength(Value);
+	if(ArrayLength <= 0)
+		return {};
+	const bool Truncated = ArrayLength > MaxLength;
+	const jsize Length = std::min(ArrayLength, MaxLength);
+	std::string Result(static_cast<size_t>(Length), '\0');
+	pEnv->GetByteArrayRegion(Value, 0, Length, reinterpret_cast<jbyte *>(Result.data()));
+	if(pEnv->ExceptionCheck())
+	{
+		pEnv->ExceptionClear();
+		return {};
+	}
+	if(Truncated)
+	{
+		while(!Result.empty() && (static_cast<unsigned char>(Result.back()) & 0xC0) == 0x80)
+			Result.pop_back();
+		if(!Result.empty() && (static_cast<unsigned char>(Result.back()) & 0xC0) == 0xC0)
+			Result.pop_back();
+	}
 	return Result;
 }
 
 #define DDNET_CLIENT_JNI_IMPL(Package, Method) Java_##Package##_ClientActivity_##Method
 #define DDNET_CLIENT_JNI(Package, Method) DDNET_CLIENT_JNI_IMPL(Package, Method)
+#define DDNET_SPECTATOR_JNI_IMPL(Package, Method) Java_##Package##_SpectatorNative_##Method
+#define DDNET_SPECTATOR_JNI(Package, Method) DDNET_SPECTATOR_JNI_IMPL(Package, Method)
 
 extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeConfigureSession)(
 	JNIEnv *pEnv, jclass Class, jbyteArray Server, jbyteArray Name, jbyteArray Clan, jbyteArray Demo,
-	jint FrameRate, jboolean AutoSpectate, jboolean HideHud)
+	jint FrameRate, jboolean AutoSpectate, jboolean HideHud,
+	jbyteArray PlayerName, jbyteArray PlayerClan, jint SkinSource, jbyteArray SkinUrl, jboolean Vsync,
+	jbyteArray LanguageFile)
 {
 	gs_AndroidSession = {CopyUtf8(pEnv, Server), CopyUtf8(pEnv, Name), CopyUtf8(pEnv, Clan),
-		CopyUtf8(pEnv, Demo), FrameRate, AutoSpectate == JNI_TRUE, HideHud == JNI_TRUE};
+		CopyUtf8(pEnv, Demo), CopyUtf8(pEnv, PlayerName), CopyUtf8(pEnv, PlayerClan),
+		CopyUtf8(pEnv, SkinUrl), CopyUtf8(pEnv, LanguageFile, 255), FrameRate, SkinSource, AutoSpectate == JNI_TRUE, HideHud == JNI_TRUE,
+		Vsync == JNI_TRUE};
+}
+
+static QmSpectator *SpectatorFromJlong(jlong Handle)
+{
+	return reinterpret_cast<QmSpectator *>(static_cast<intptr_t>(Handle));
+}
+
+static QmSpectatorPingRequest *SpectatorPingFromJlong(jlong Handle)
+{
+	return reinterpret_cast<QmSpectatorPingRequest *>(static_cast<intptr_t>(Handle));
+}
+
+static QmSpectatorStatus ApplySettingsCommand(QmSpectator *pHandle, uint32_t Command, int64_t Value)
+{
+	QmSpectatorCommand NativeCommand{};
+	NativeCommand.struct_size = sizeof(NativeCommand);
+	NativeCommand.group = QM_SPECTATOR_COMMAND_GROUP_SETTINGS;
+	NativeCommand.command = Command;
+	NativeCommand.int_value = Value;
+	return qm_spectator_settings_command(pHandle, &NativeCommand);
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorAbiVersion)(JNIEnv *pEnv, jobject Object)
+{
+	QmSpectatorVersion Version{};
+	Version.struct_size = sizeof(Version);
+	const QmSpectatorStatus Status = qm_spectator_get_version(&Version);
+	return Status == QM_SPECTATOR_STATUS_OK ? static_cast<jint>(Version.abi_version) : 0;
+}
+
+extern "C" JNIEXPORT jlong JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorCreate)(JNIEnv *pEnv, jobject Object)
+{
+	QmSpectator *pHandle = nullptr;
+	const QmSpectatorStatus Status = qm_spectator_create(&pHandle);
+	return Status == QM_SPECTATOR_STATUS_OK ? static_cast<jlong>(reinterpret_cast<intptr_t>(pHandle)) : 0;
+}
+
+extern "C" JNIEXPORT void JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorDestroy)(JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	qm_spectator_destroy(SpectatorFromJlong(Handle));
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorSettingsInit)(
+	JNIEnv *pEnv, jobject Object, jlong Handle, jint FrameRate, jboolean AutoSpectate, jboolean HideHud,
+	jboolean Vsync)
+{
+	QmSpectator *pHandle = SpectatorFromJlong(Handle);
+	if(pHandle == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	QmSpectatorStatus Status = ApplySettingsCommand(pHandle, QM_SPECTATOR_SETTINGS_COMMAND_SET_FRAME_RATE, FrameRate);
+	if(Status == QM_SPECTATOR_STATUS_OK)
+	{
+		Status = ApplySettingsCommand(pHandle, QM_SPECTATOR_SETTINGS_COMMAND_SET_AUTO_SPECTATE, AutoSpectate == JNI_TRUE ? 1 : 0);
+	}
+	if(Status == QM_SPECTATOR_STATUS_OK)
+	{
+		Status = ApplySettingsCommand(pHandle, QM_SPECTATOR_SETTINGS_COMMAND_SET_HIDE_HUD, HideHud == JNI_TRUE ? 1 : 0);
+	}
+	if(Status == QM_SPECTATOR_STATUS_OK)
+	{
+		Status = ApplySettingsCommand(pHandle, QM_SPECTATOR_SETTINGS_COMMAND_SET_VSYNC, Vsync == JNI_TRUE ? 1 : 0);
+	}
+	return Status;
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorSettingsCommand)(
+	JNIEnv *pEnv, jobject Object, jlong Handle, jint Command, jint Value)
+{
+	return ApplySettingsCommand(SpectatorFromJlong(Handle), static_cast<uint32_t>(Command), Value);
+}
+
+extern "C" JNIEXPORT jintArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorSettingsSnapshot)(
+	JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	QmSpectatorSettingsSnapshot Snapshot{};
+	Snapshot.struct_size = sizeof(Snapshot);
+	const QmSpectatorStatus Status = qm_spectator_settings_snapshot(SpectatorFromJlong(Handle), &Snapshot);
+	if(Status != QM_SPECTATOR_STATUS_OK)
+	{
+		return nullptr;
+	}
+	const jint Values[4] = {
+		Snapshot.frame_rate,
+		static_cast<jint>(Snapshot.auto_spectate),
+		static_cast<jint>(Snapshot.hide_hud),
+		static_cast<jint>(Snapshot.vsync),
+	};
+	jintArray Result = pEnv->NewIntArray(4);
+	if(Result != nullptr)
+	{
+		pEnv->SetIntArrayRegion(Result, 0, 4, Values);
+	}
+	return Result;
+}
+
+extern "C" JNIEXPORT jlong JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorPingStart)(
+	JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Address, jint TimeoutMs)
+{
+	const std::string AddressString = CopyUtf8(pEnv, Address);
+	QmSpectatorPingRequest *pRequest = nullptr;
+	const QmSpectatorStatus Status = qm_spectator_server_browser_ping_start(
+		SpectatorFromJlong(Handle), AddressString.c_str(), static_cast<uint32_t>(TimeoutMs), &pRequest);
+	return Status == QM_SPECTATOR_STATUS_OK ? static_cast<jlong>(reinterpret_cast<intptr_t>(pRequest)) : 0;
+}
+
+extern "C" JNIEXPORT jintArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorPingPoll)(
+	JNIEnv *pEnv, jobject Object, jlong Request)
+{
+	QmSpectatorPingSnapshot Snapshot{};
+	Snapshot.struct_size = sizeof(Snapshot);
+	const QmSpectatorStatus Status = qm_spectator_server_browser_ping_poll(SpectatorPingFromJlong(Request), &Snapshot);
+	if(Status != QM_SPECTATOR_STATUS_OK)
+	{
+		return nullptr;
+	}
+	const jint Values[4] = {Status, static_cast<jint>(Snapshot.state), Snapshot.latency_ms, static_cast<jint>(Snapshot.abi_version)};
+	jintArray Result = pEnv->NewIntArray(4);
+	if(Result != nullptr)
+	{
+		pEnv->SetIntArrayRegion(Result, 0, 4, Values);
+	}
+	return Result;
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorPingCancel)(
+	JNIEnv *pEnv, jobject Object, jlong Request)
+{
+	return qm_spectator_server_browser_ping_cancel(SpectatorPingFromJlong(Request));
+}
+
+extern "C" JNIEXPORT void JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorPingDestroy)(
+	JNIEnv *pEnv, jobject Object, jlong Request)
+{
+	qm_spectator_server_browser_ping_destroy(SpectatorPingFromJlong(Request));
+}
+
+static jbyteArray BytesFromString(JNIEnv *pEnv, const std::string &Value)
+{
+	jbyteArray Result = pEnv->NewByteArray(static_cast<jsize>(Value.size()));
+	if(Result != nullptr && !Value.empty())
+	{
+		pEnv->SetByteArrayRegion(Result, 0, static_cast<jsize>(Value.size()), reinterpret_cast<const jbyte *>(Value.data()));
+	}
+	return Result;
+}
+
+static void ClearString(std::string &Value)
+{
+	if(!Value.empty())
+	{
+		volatile char *pData = Value.data();
+		for(size_t i = 0; i < Value.size(); i++)
+		{
+			pData[i] = '\0';
+		}
+	}
+	Value.clear();
+}
+
+extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuAction)(
+	JNIEnv *pEnv, jclass Class, jint Action)
+{
+	if(Action == QM_MOBILE_MENU_ACTION_TOGGLE_CONSOLE ||
+		Action == QM_MOBILE_MENU_ACTION_DISCONNECT ||
+		Action == QM_MOBILE_MENU_ACTION_TOGGLE_HIDE_HUD ||
+		Action == QM_MOBILE_MENU_ACTION_TOGGLE_VSYNC)
+	{
+		QmMobileMenuEnqueueAction(static_cast<int>(Action));
+	}
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuServerAddress)(
+	JNIEnv *pEnv, jclass Class)
+{
+	return BytesFromString(pEnv, QmMobileMenuServerAddressSnapshot());
+}
+
+extern "C" JNIEXPORT jboolean JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuHideHud)(
+	JNIEnv *pEnv, jclass Class)
+{
+	return QmMobileMenuHideHudSnapshot() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuVsync)(
+	JNIEnv *pEnv, jclass Class)
+{
+	return QmMobileMenuVsyncSnapshot() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconConnect)(
+	JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Address, jint TimeoutMs)
+{
+	const std::string AddressString = CopyUtf8(pEnv, Address);
+	return qm_spectator_rcon_session_connect(SpectatorFromJlong(Handle), AddressString.c_str(), static_cast<uint32_t>(TimeoutMs));
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconAuth)(
+	JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Username, jbyteArray Password)
+{
+	const std::string UsernameString = CopyUtf8(pEnv, Username);
+	std::string PasswordString = CopyUtf8(pEnv, Password);
+	const QmSpectatorStatus Status = qm_spectator_rcon_session_auth(
+		SpectatorFromJlong(Handle), UsernameString.c_str(), PasswordString.c_str());
+	ClearString(PasswordString);
+	return Status;
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconExecute)(
+	JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Command)
+{
+	const std::string CommandString = CopyUtf8(pEnv, Command);
+	return qm_spectator_rcon_session_execute(SpectatorFromJlong(Handle), CommandString.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconStatus)(
+	JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	return qm_spectator_rcon_session_status(SpectatorFromJlong(Handle));
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconDisconnect)(
+	JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	return qm_spectator_rcon_session_disconnect(SpectatorFromJlong(Handle));
+}
+
+extern "C" JNIEXPORT jlongArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconSnapshot)(
+	JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	QmSpectatorRconSessionSnapshot Snapshot{};
+	Snapshot.struct_size = sizeof(Snapshot);
+	const QmSpectatorStatus Status = qm_spectator_rcon_session_snapshot(SpectatorFromJlong(Handle), &Snapshot);
+	if(Status != QM_SPECTATOR_STATUS_OK)
+	{
+		return nullptr;
+	}
+	const jlong Values[4] = {
+		Status,
+		static_cast<jlong>(Snapshot.state),
+		static_cast<jlong>(Snapshot.connected),
+		static_cast<jlong>(Snapshot.revision),
+	};
+	jlongArray Result = pEnv->NewLongArray(4);
+	if(Result != nullptr)
+	{
+		pEnv->SetLongArrayRegion(Result, 0, 4, Values);
+	}
+	return Result;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconServerAddress)(
+	JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	QmSpectatorRconSessionSnapshot Snapshot{};
+	Snapshot.struct_size = sizeof(Snapshot);
+	if(qm_spectator_rcon_session_snapshot(SpectatorFromJlong(Handle), &Snapshot) != QM_SPECTATOR_STATUS_OK)
+	{
+		return nullptr;
+	}
+	return BytesFromString(pEnv, Snapshot.server_address);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconLastError)(
+	JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	QmSpectatorRconSessionSnapshot Snapshot{};
+	Snapshot.struct_size = sizeof(Snapshot);
+	if(qm_spectator_rcon_session_snapshot(SpectatorFromJlong(Handle), &Snapshot) != QM_SPECTATOR_STATUS_OK)
+	{
+		return nullptr;
+	}
+	return BytesFromString(pEnv, Snapshot.last_error);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconPollLog)(
+	JNIEnv *pEnv, jobject Object, jlong Handle, jint MaxBytes)
+{
+	const uint32_t Capacity = MaxBytes > 0 ? static_cast<uint32_t>(MaxBytes > 65536 ? 65536 : MaxBytes) : 0;
+	if(Capacity == 0)
+	{
+		return pEnv->NewByteArray(0);
+	}
+	std::vector<char> Buffer(Capacity);
+	uint32_t Length = 0;
+	const QmSpectatorStatus Status = qm_spectator_rcon_session_poll_log(
+		SpectatorFromJlong(Handle), Buffer.data(), Capacity, &Length, nullptr);
+	if(Status != QM_SPECTATOR_STATUS_OK)
+	{
+		return nullptr;
+	}
+	jbyteArray Result = pEnv->NewByteArray(static_cast<jsize>(Length));
+	if(Result != nullptr && Length != 0)
+	{
+		pEnv->SetByteArrayRegion(Result, 0, static_cast<jsize>(Length), reinterpret_cast<const jbyte *>(Buffer.data()));
+	}
+	std::memset(Buffer.data(), 0, Buffer.size());
+	return Result;
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconPlayers)(
+	JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	std::vector<QmSpectatorRconPlayer> Players(256);
+	QmSpectatorRconPlayersSnapshot Snapshot{};
+	Snapshot.struct_size = sizeof(Snapshot);
+	Snapshot.players = Players.data();
+	Snapshot.capacity = static_cast<uint32_t>(Players.size());
+	if(qm_spectator_rcon_session_players_snapshot(SpectatorFromJlong(Handle), &Snapshot) != QM_SPECTATOR_STATUS_OK)
+	{
+		return nullptr;
+	}
+
+	std::string Output;
+	const uint32_t Count = (std::min)(Snapshot.player_count, Snapshot.capacity);
+	for(uint32_t i = 0; i < Count; i++)
+	{
+		const QmSpectatorRconPlayer &Player = Players[i];
+		Output.append(std::to_string(Player.id));
+		Output.push_back('\t');
+		Output.append(std::to_string(Player.flags));
+		Output.push_back('\t');
+		Output.append(Player.name);
+		Output.push_back('\t');
+		Output.append(Player.address);
+		Output.push_back('\t');
+		Output.append(Player.client);
+		Output.push_back('\n');
+	}
+	return BytesFromString(pEnv, Output);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconPlayersComplete)(
+	JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	QmSpectatorRconPlayersSnapshot Snapshot{};
+	Snapshot.struct_size = sizeof(Snapshot);
+	if(qm_spectator_rcon_session_players_snapshot(SpectatorFromJlong(Handle), &Snapshot) != QM_SPECTATOR_STATUS_OK)
+	{
+		return JNI_FALSE;
+	}
+	return Snapshot.complete != 0 ? JNI_TRUE : JNI_FALSE;
 }
 
 void FinishAndroidApp(const char *pReason)

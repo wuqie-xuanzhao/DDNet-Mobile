@@ -457,7 +457,7 @@ void CClient::SetState(EClientState State)
 		FinishAndroidApp(ErrorString());
 #elif defined(CONF_PLATFORM_HARMONYOS)
 	if(State == IClient::STATE_OFFLINE && OldState >= IClient::STATE_CONNECTING && OldState < IClient::STATE_QUITTING)
-		RequestHarmonySessionEnd();
+		QmHarmonyNotifySessionEnd(ErrorString());
 #elif defined(CONF_PLATFORM_IOS)
 	if(State == IClient::STATE_OFFLINE && OldState >= IClient::STATE_CONNECTING && OldState < IClient::STATE_QUITTING)
 		EndIosSession(ErrorString());
@@ -3366,8 +3366,19 @@ void CClient::Run()
 				continue;
 			}
 			m_ReconnectTime = 0;
-			g_Config.m_ClSpectateOnJoin = !Session.m_Server.empty();
+			g_Config.m_GfxVsync = Session.m_Vsync;
+			g_Config.m_ClSpectateOnJoin = Session.m_AutoSpectate || !Session.m_FollowName.empty();
+			g_Config.m_ClSpectateHideTouchControls = Session.m_HideHud;
+			g_Config.m_ClRefreshRate = g_Config.m_GfxRefreshRate = Session.m_FrameRate;
 			str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
+			str_copy(g_Config.m_PlayerName, Session.m_PlayerName.c_str());
+			str_copy(g_Config.m_PlayerClan, Session.m_PlayerClan.c_str());
+			g_Config.m_ClDownloadSkins = Session.m_SkinSource != 2;
+			g_Config.m_ClDownloadCommunitySkins = Session.m_SkinSource == 1;
+			if(Session.m_SkinSource == 3 && !Session.m_SkinUrl.empty())
+				str_copy(g_Config.m_ClSkinDownloadUrl, Session.m_SkinUrl.c_str(), sizeof(g_Config.m_ClSkinDownloadUrl));
+			else
+				str_copy(g_Config.m_ClSkinDownloadUrl, "https://skins.ddnet.org/skin/", sizeof(g_Config.m_ClSkinDownloadUrl));
 			if(!Session.m_Demo.empty())
 				HandleDemoPath(Session.m_Demo.c_str());
 			else
@@ -3396,7 +3407,7 @@ void CClient::Run()
 #if defined(CONF_PLATFORM_ANDROID)
 				FinishAndroidApp(pError);
 #elif defined(CONF_PLATFORM_HARMONYOS)
-				RequestHarmonySessionEnd();
+				QmHarmonyNotifySessionEnd(pError);
 #elif defined(CONF_PLATFORM_IOS)
 				EndIosSession(pError);
 #endif
@@ -3460,6 +3471,15 @@ void CClient::Run()
 
 		// render
 		{
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
+			// 移动端不提供编辑器：每帧强制关闭，覆盖控制台 cl_editor 与地图文件入口。
+			g_Config.m_ClEditor = 0;
+			if(m_EditorActive)
+			{
+				m_pEditor->OnClose();
+				m_EditorActive = false;
+			}
+#endif
 			if(g_Config.m_ClEditor)
 			{
 				if(!m_EditorActive)
@@ -5260,11 +5280,23 @@ int main(int argc, const char **argv)
 	const CAndroidSession &Session = AndroidSession();
 	g_Config.m_GfxFullscreen = 1;
 	g_Config.m_ClShowWelcome = 0;
+	str_copy(g_Config.m_ClLanguagefile, Session.m_LanguageFile.c_str(), sizeof(g_Config.m_ClLanguagefile));
 	g_Config.m_ClRefreshRate = Session.m_FrameRate;
 	g_Config.m_GfxRefreshRate = Session.m_FrameRate;
+	if(Session.m_FrameRate > 0)
+		g_Config.m_GfxScreenRefreshRate = Session.m_FrameRate;
+	g_Config.m_GfxVsync = Session.m_Vsync;
 	g_Config.m_ClSpectateOnJoin = Session.m_AutoSpectate || !Session.m_FollowName.empty();
 	g_Config.m_ClSpectateHideTouchControls = Session.m_HideHud;
 	str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
+	str_copy(g_Config.m_PlayerName, Session.m_PlayerName.c_str());
+	str_copy(g_Config.m_PlayerClan, Session.m_PlayerClan.c_str());
+	g_Config.m_ClDownloadSkins = Session.m_SkinSource != 2;
+	g_Config.m_ClDownloadCommunitySkins = Session.m_SkinSource == 1;
+	if(Session.m_SkinSource == 3 && !Session.m_SkinUrl.empty())
+		str_copy(g_Config.m_ClSkinDownloadUrl, Session.m_SkinUrl.c_str(), sizeof(g_Config.m_ClSkinDownloadUrl));
+	else
+		str_copy(g_Config.m_ClSkinDownloadUrl, "https://skins.ddnet.org/skin/", sizeof(g_Config.m_ClSkinDownloadUrl));
 	if(!Session.m_Demo.empty())
 		pClient->HandleDemoPath(Session.m_Demo.c_str());
 	else if(!Session.m_Server.empty())
@@ -5273,8 +5305,24 @@ int main(int argc, const char **argv)
 	const CHarmonySession &Session = HarmonySession();
 	g_Config.m_GfxFullscreen = 1;
 	g_Config.m_ClShowWelcome = 0;
-	g_Config.m_ClSpectateOnJoin = !Session.m_Server.empty();
+	str_copy(g_Config.m_ClLanguagefile, Session.m_LanguageFile.c_str(), sizeof(g_Config.m_ClLanguagefile));
+	if(Session.m_FrameRate > 0)
+	{
+		g_Config.m_ClRefreshRate = g_Config.m_GfxRefreshRate = Session.m_FrameRate;
+		g_Config.m_GfxScreenRefreshRate = Session.m_FrameRate;
+	}
+	g_Config.m_GfxVsync = Session.m_Vsync;
+	g_Config.m_ClSpectateOnJoin = Session.m_AutoSpectate || !Session.m_FollowName.empty();
+	g_Config.m_ClSpectateHideTouchControls = Session.m_HideHud;
 	str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
+	str_copy(g_Config.m_PlayerName, Session.m_PlayerName.c_str());
+	str_copy(g_Config.m_PlayerClan, Session.m_PlayerClan.c_str());
+	g_Config.m_ClDownloadSkins = Session.m_SkinSource != 2;
+	g_Config.m_ClDownloadCommunitySkins = Session.m_SkinSource == 1;
+	if(Session.m_SkinSource == 3 && !Session.m_SkinUrl.empty())
+		str_copy(g_Config.m_ClSkinDownloadUrl, Session.m_SkinUrl.c_str(), sizeof(g_Config.m_ClSkinDownloadUrl));
+	else
+		str_copy(g_Config.m_ClSkinDownloadUrl, "https://skins.ddnet.org/skin/", sizeof(g_Config.m_ClSkinDownloadUrl));
 	if(!Session.m_Demo.empty())
 		pClient->HandleDemoPath(Session.m_Demo.c_str());
 	else if(!Session.m_Server.empty())

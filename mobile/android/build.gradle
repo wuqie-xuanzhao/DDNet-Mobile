@@ -12,6 +12,21 @@ buildscript {
 apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
+def releaseKeystore = System.getenv('DDNET_KEYSTORE')
+def releaseKeystorePassword = System.getenv('DDNET_KEYSTORE_PASSWORD')
+def releaseKeyAlias = System.getenv('DDNET_KEY_ALIAS')
+def releaseKeyPassword = System.getenv('DDNET_KEY_PASSWORD') ?: releaseKeystorePassword
+
+def releaseStoreFile = releaseKeystore ? file(releaseKeystore) : file('TW_KEY_NAME')
+def releaseStorePassword = releaseKeystorePassword ?: 'TW_KEY_PW'
+def releaseAlias = releaseKeyAlias ?: 'TW_KEY_ALIAS'
+def releasePassword = releaseKeyPassword ?: 'TW_KEY_PW'
+
+def releaseRequested = gradle.startParameter.taskNames.any { it.toLowerCase(Locale.ROOT).contains('release') }
+if(releaseRequested && !releaseStoreFile.isFile()) {
+	throw new GradleException("Release keystore not found: ${releaseStoreFile}. Set DDNET_KEYSTORE before running assembleRelease.")
+}
+
 java {
 	toolchain {
 		languageVersion.set(JavaLanguageVersion.of(21))
@@ -31,10 +46,10 @@ android {
 	}
 	signingConfigs {
 		release {
-			storeFile file("TW_KEY_NAME")
-			storePassword "TW_KEY_PW"
-			keyAlias "TW_KEY_ALIAS"
-			keyPassword "TW_KEY_PW"
+			storeFile releaseStoreFile
+			storePassword releaseStorePassword
+			keyAlias releaseAlias
+			keyPassword releasePassword
 		}
 	}
 	buildTypes {

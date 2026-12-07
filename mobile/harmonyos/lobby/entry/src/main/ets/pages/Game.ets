@@ -1,11 +1,577 @@
+import { common, Want } from '@kit.AbilityKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import pointer from '@ohos.multimodalInput.pointer';
+import session from 'libmain.so';
+import { RconAdmin } from '../components/RconAdmin';
+
+interface DemoSnapshotValue {
+  active: boolean;
+  paused: boolean;
+  speed: number;
+  firstTick: number;
+  currentTick: number;
+  lastTick: number;
+  currentSeconds: number;
+  totalSeconds: number;
+  progress: number;
+  name: string;
+}
+
+interface GameStatusValue {
+  state: number;
+  loadingDetail: number;
+  downloadAmount: number;
+  downloadTotal: number;
+  ready: boolean;
+  demo: boolean;
+  fps: number;
+  backend: string;
+}
+
+const STATE_OFFLINE = 0;
+const STATE_CONNECTING = 1;
+const STATE_LOADING = 2;
+const STATE_ONLINE = 3;
+const STATE_DEMOPLAYBACK = 4;
+const STATE_QUITTING = 5;
+const STATE_RESTARTING = 6;
+
+const LOADING_MAP = 1;
+const LOADING_DEMO = 2;
+const LOADING_SENDING_READY = 3;
+const LOADING_GETTING_READY = 4;
+
 @Entry
 @Component
 struct Game {
+  @State private status: GameStatusValue = {
+    state: -1, loadingDetail: 0, downloadAmount: -1, downloadTotal: -1,
+    ready: false, demo: false, fps: 0, backend: ''
+  };
+  @State private demo: DemoSnapshotValue = {
+    active: false, paused: false, speed: 1, firstTick: -1, currentTick: -1,
+    lastTick: -1, currentSeconds: 0, totalSeconds: 0, progress: 0, name: ''
+  };
+  @State private ready: boolean = false;
+  @State private returning: boolean = false;
+  @State private closingDemo: boolean = false;
+  @State private loadingText: string = '正在启动观战引擎…';
+  @State private loadingHint: string = '';
+  @State private loadingProgress: number = -1;
+  @State private loadingSeconds: number = 0;
+  @State private menuOpen: boolean = false;
+  @State private rconOpen: boolean = false;
+  @State private menuHideHud: boolean = false;
+  @State private menuVsync: boolean = false;
+  @State private spectatorAddress: string = '';
+  @State private seekValue: number = 0;
+  @State private draggingSeek: boolean = false;
+
+  private context?: common.UIAbilityContext;
+  private timer: number = -1;
+  private loadingStart: number = Date.now();
+  private endHandled: boolean = false;
+
+  aboutToAppear(): void {
+    this.context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    try {
+      pointer.setPointerVisibleSync(false);
+    } catch (error) {
+      hilog.warn(0, 'DDNet', 'Could not hide the pointer: %{public}s', String(error));
+    }
+    this.timer = setInterval(() => {
+      this.poll();
+    }, 120);
+  }
+
+  aboutToDisappear(): void {
+    if (this.timer >= 0) {
+      clearInterval(this.timer);
+      this.timer = -1;
+    }
+    try {
+      pointer.setPointerVisibleSync(true);
+    } catch (error) {
+    }
+  }
+
+  onBackPress(): boolean {
+    if (this.rconOpen) {
+      this.rconOpen = false;
+      return true;
+    }
+    if (this.menuOpen) {
+      this.menuOpen = false;
+      return true;
+    }
+    if (!this.ready && !this.returning) {
+      session.spectatorMenuAction(2);
+      return true;
+    }
+    this.openMenu();
+    return true;
+  }
+
+  private poll(): void {
+    if (!this.endHandled) {
+      try {
+        const reason = session.consumeSessionEnd();
+        if (reason !== null) {
+          this.endHandled = true;
+          this.loadingText = reason.length > 0 ? `已断开：${reason}` : '正在返回大厅…';
+          this.loadingHint = '';
+          this.loadingProgress = -1;
+          void this.returnToLobby();
+          return;
+        }
+      } catch (error) {
+      }
+    }
+
+    if (!this.endHandled && !this.menuOpen && !this.rconOpen) {
+      try {
+        if (session.consumeSpectatorMenuRequest()) {
+          this.spectatorAddress = session.spectatorMenuServerAddress();
+          this.menuHideHud = session.spectatorMenuHideHud();
+          this.menuVsync = session.spectatorMenuVsync();
+          this.menuOpen = true;
+        }
+      } catch (error) {
+      }
+    }
+
+    try {
+      const status = session.gameStatus() as GameStatusValue;
+      this.status = status;
+      this.updateLoading(status);
+    } catch (error) {
+    }
+
+    try {
+      const demo = session.demoSnapshot() as DemoSnapshotValue;
+      this.demo = demo;
+      if (!this.draggingSeek) {
+        this.seekValue = demo.progress * 100;
+      }
+    } catch (error) {
+    }
+  }
+
+  private updateLoading(status: GameStatusValue): void {
+    if (this.returning || this.closingDemo) {
+      return;
+    }
+    if (status.ready) {
+      this.ready = true;
+      this.loadingProgress = -1;
+      this.loadingHint = '';
+      return;
+    }
+    this.ready = false;
+    this.loadingSeconds = Math.max(0, Math.floor((Date.now() - this.loadingStart) / 1000));
+
+    if (status.downloadTotal > 0) {
+      const amount = Math.max(0, status.downloadAmount);
+      const total = status.downloadTotal;
+      this.loadingText = `正在下载地图 ${Math.min(100, Math.round(amount * 100 / total))}%`;
+      this.loadingHint = `${Math.round(amount / 1024)} / ${Math.round(total / 1024)} KiB`;
+      this.loadingProgress = Math.min(1, amount / total);
+    } else if (status.state === STATE_CONNECTING) {
+      this.loadingText = '正在连接服务器…';
+      this.loadingHint = this.loadingSeconds >= 4 ? '正在等待服务器响应' : '';
+      this.loadingProgress = -1;
+    } else if (status.state === STATE_LOADING) {
+      this.loadingProgress = -1;
+      if (status.loadingDetail === LOADING_MAP) {
+        this.loadingText = '正在加载地图…';
+        this.loadingHint = '地图较大时需要一点时间';
+      } else if (status.loadingDetail === LOADING_DEMO) {
+        this.loadingText = '正在加载回放…';
+        this.loadingHint = '正在解析回放与地图数据';
+      } else if (status.loadingDetail === LOADING_SENDING_READY) {
+        this.loadingText = '正在加入游戏…';
+        this.loadingHint = '已收到地图，正在请求观战位';
+      } else if (status.loadingDetail === LOADING_GETTING_READY) {
+        this.loadingText = '正在同步游戏状态…';
+        this.loadingHint = '正在等待服务器初始快照';
+      } else {
+        this.loadingText = '正在获取服务器信息…';
+        this.loadingHint = '';
+      }
+    } else if (status.state === STATE_ONLINE) {
+      this.loadingText = '正在同步游戏画面…';
+      this.loadingHint = '服务器已连接，等待首个快照';
+      this.loadingProgress = -1;
+    } else if (status.state === STATE_DEMOPLAYBACK) {
+      this.loadingText = '正在准备回放画面…';
+      this.loadingHint = '';
+      this.loadingProgress = -1;
+    } else if (status.state === STATE_QUITTING || status.state === STATE_RESTARTING) {
+      this.loadingText = '正在关闭观战…';
+      this.loadingHint = '';
+      this.loadingProgress = -1;
+    } else {
+      this.loadingText = '正在启动观战引擎…';
+      this.loadingHint = '正在初始化渲染与游戏组件';
+      this.loadingProgress = -1;
+    }
+  }
+
+  private async returnToLobby(): Promise<void> {
+    this.returning = true;
+    this.ready = false;
+    this.menuOpen = false;
+    this.rconOpen = false;
+    if (this.timer >= 0) {
+      clearInterval(this.timer);
+      this.timer = -1;
+    }
+    try {
+      if (this.context !== undefined) {
+        const want: Want = {
+          bundleName: this.context.abilityInfo.bundleName,
+          abilityName: 'EntryAbility'
+        };
+        await this.context.startAbility(want);
+      }
+    } catch (error) {
+      hilog.error(0, 'DDNet', 'Could not return to lobby: %{public}s', String(error));
+    }
+    setTimeout(() => {
+      try {
+        session.finishSession();
+      } catch (error) {
+      }
+    }, 500);
+  }
+
+  private openMenu(): void {
+    try {
+      this.spectatorAddress = session.spectatorMenuServerAddress();
+      this.menuHideHud = session.spectatorMenuHideHud();
+      this.menuVsync = session.spectatorMenuVsync();
+    } catch (error) {
+    }
+    this.menuOpen = true;
+  }
+
+  private toggleHideHud(): void {
+    session.spectatorMenuAction(3);
+    try {
+      this.menuHideHud = session.spectatorMenuHideHud();
+    } catch (error) {
+    }
+  }
+
+  private closeDemo(): void {
+    this.closingDemo = true;
+    this.ready = false;
+    this.loadingText = '正在关闭回放…';
+    this.loadingHint = '';
+    this.loadingProgress = -1;
+    session.demoClose();
+  }
+
+  private demoTime(): number {
+    if (this.draggingSeek) {
+      return this.demo.totalSeconds * this.seekValue / 100;
+    }
+    return this.demo.currentSeconds;
+  }
+
+  private formatTime(seconds: number): string {
+    const total = Math.max(0, Math.floor(seconds));
+    const minutes = Math.floor(total / 60);
+    const secs = total % 60;
+    return `${minutes}:${secs.toString().padStart(2, '0')}`;
+  }
+
+  private speedLabel(): string {
+    const speed = this.demo.speed;
+    const text = speed >= 1 ? speed.toFixed(0) : speed.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+    return `${text}x`;
+  }
+
+  @Builder
+  private loadingOverlay() {
+    Column({ space: 14 }) {
+      LoadingProgress()
+        .width(48)
+        .height(48)
+        .color($r('sys.color.ohos_id_color_emphasize'))
+      Text(this.loadingText)
+        .fontSize(20)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('sys.color.ohos_id_color_text_primary'))
+        .textAlign(TextAlign.Center)
+      if (this.loadingProgress >= 0) {
+        Progress({ value: this.loadingProgress * 100, total: 100, type: ProgressType.Linear })
+          .width(280)
+          .height(4)
+          .color($r('sys.color.ohos_id_color_emphasize'))
+      }
+      if (this.loadingHint.length > 0) {
+        Text(this.loadingHint)
+          .fontSize(13)
+          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+          .textAlign(TextAlign.Center)
+      }
+      if (this.loadingSeconds >= 3 && !this.returning) {
+        Text(`已等待 ${this.loadingSeconds} 秒`)
+          .fontSize(12)
+          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+      }
+      if (!this.returning && (this.status.state === STATE_CONNECTING || this.status.state === STATE_LOADING)) {
+        Button('取消并返回大厅', { buttonStyle: ButtonStyleMode.NORMAL })
+          .height(40)
+          .margin({ top: 6 })
+          .onClick(() => {
+            session.spectatorMenuAction(2);
+            this.loadingText = '正在取消…';
+          })
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor('#CC000000')
+    .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK)
+  }
+
+  @Builder
+  private menuRow(title: string, detail: string, danger: boolean, action: () => void) {
+    Row({ space: 12 }) {
+      Column({ space: 2 }) {
+        Text(title)
+          .fontSize(16)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(danger ? $r('sys.color.ohos_id_color_alert') : $r('sys.color.ohos_id_color_text_primary'))
+        if (detail.length > 0) {
+          Text(detail)
+            .fontSize(12)
+            .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(16)
+        .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+    .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
+    .borderRadius(14)
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.99 })
+    .onClick(action)
+  }
+
+  @Builder
+  private spectatorMenu() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#66000000')
+        .onClick(() => {
+          this.menuOpen = false;
+        })
+      Column({ space: 8 }) {
+        Row() {
+          Column({ space: 2 }) {
+            Text('观战菜单')
+              .fontSize(20)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('sys.color.ohos_id_color_text_primary'))
+            if (this.status.fps > 0) {
+              Text(`${this.status.backend.length > 0 ? this.status.backend : '渲染'} · ${Math.round(this.status.fps)} FPS · ${this.status.demo ? '回放' : '观战'}`)
+                .fontSize(12)
+                .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+            }
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          Button('关闭', { buttonStyle: ButtonStyleMode.NORMAL })
+            .height(36)
+            .onClick(() => {
+              this.menuOpen = false;
+            })
+        }
+        .width('100%')
+        .padding({ bottom: 6 })
+        this.menuRow('继续观战', '回到当前画面', false, () => {
+          this.menuOpen = false;
+        })
+        this.menuRow('F1 控制台', '打开游戏内本地控制台', false, () => {
+          this.menuOpen = false;
+          session.spectatorMenuAction(1);
+        })
+        this.menuRow('RCON 管理', this.spectatorAddress.length > 0 ? this.spectatorAddress : '输入服务器地址和密码',
+          false, () => {
+            this.menuOpen = false;
+            this.rconOpen = true;
+          })
+        this.menuRow(this.menuHideHud ? '显示触控 HUD' : '隐藏触控 HUD', '只保留原生菜单入口', false, () => {
+          this.toggleHideHud();
+        })
+        Row({ space: 12 }) {
+          Column({ space: 2 }) {
+            Text('垂直同步')
+              .fontSize(16)
+              .fontWeight(FontWeight.Medium)
+              .fontColor($r('sys.color.ohos_id_color_text_primary'))
+            Text('立即切换呈现节奏；关闭可降低输入延迟')
+              .fontSize(12)
+              .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.menuVsync })
+            .onChange((value: boolean) => {
+              this.menuVsync = value;
+              session.spectatorMenuAction(4);
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+        .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
+        .borderRadius(14)
+        this.menuRow('断开并返回大厅', '结束当前观战或回放', true, () => {
+          this.menuOpen = false;
+          this.loadingText = '正在断开连接…';
+          this.loadingHint = '';
+          this.loadingProgress = -1;
+          this.ready = false;
+          session.spectatorMenuAction(2);
+        })
+      }
+      .width('92%')
+      .constraintSize({ maxWidth: 560 })
+      .padding(18)
+      .margin({ bottom: 18 })
+      .backgroundColor($r('sys.color.ohos_id_color_dialog_bg'))
+      .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
+      .borderRadius(24)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  private demoBar() {
+    Row({ space: 10 }) {
+      Button(this.demo.paused ? '继续' : '暂停', { buttonStyle: ButtonStyleMode.NORMAL })
+        .width(64)
+        .height(38)
+        .onClick(() => {
+          session.demoTogglePause();
+        })
+      Text(this.formatTime(this.demoTime()))
+        .fontSize(12)
+        .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+        .width(46)
+      Slider({
+        value: this.seekValue,
+        min: 0,
+        max: 100,
+        step: 0.1,
+        style: SliderStyle.OutSet
+      })
+        .layoutWeight(1)
+        .selectedColor($r('sys.color.ohos_id_color_emphasize'))
+        .trackColor($r('sys.color.ohos_id_color_component_normal'))
+        .onChange((value: number, mode: SliderChangeMode) => {
+          this.seekValue = value;
+          if (mode === SliderChangeMode.Begin) {
+            this.draggingSeek = true;
+          } else if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+            this.draggingSeek = false;
+            session.demoSeekPercent(value / 100);
+          }
+        })
+      Text(this.formatTime(this.demo.totalSeconds))
+        .fontSize(12)
+        .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+        .width(46)
+      Button(this.speedLabel(), { buttonStyle: ButtonStyleMode.NORMAL })
+        .width(58)
+        .height(38)
+        .onClick(() => {
+          session.demoAdjustSpeed(1);
+        })
+      Button('关闭', { buttonStyle: ButtonStyleMode.NORMAL })
+        .width(58)
+        .height(38)
+        .fontColor($r('sys.color.ohos_id_color_alert'))
+        .onClick(() => {
+          this.closeDemo();
+        })
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+    .backgroundColor($r('sys.color.ohos_id_color_dialog_bg'))
+    .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
+    .borderRadius(18)
+  }
+
+  @Builder
+  private rconPage() {
+    Column({ space: 0 }) {
+      Row({ space: 12 }) {
+        Button('返回', { buttonStyle: ButtonStyleMode.NORMAL })
+          .height(38)
+          .onClick(() => {
+            this.rconOpen = false;
+          })
+        Text('RCON 管理')
+          .fontSize(20)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('sys.color.ohos_id_color_text_primary'))
+        Blank()
+      }
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 12, bottom: 6 })
+      Column() {
+        RconAdmin({ initialAddress: this.spectatorAddress })
+      }
+      .layoutWeight(1)
+      .width('100%')
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor($r('sys.color.ohos_id_color_sub_background'))
+  }
+
   build() {
-    Stack() {
+    Stack({ alignContent: Alignment.Bottom }) {
       XComponent({ id: 'SDL_XComponent', type: XComponentType.SURFACE, libraryname: 'SDL3' })
         .width('100%')
         .height('100%')
-    }.width('100%').height('100%')
+
+      if (!this.ready) {
+        this.loadingOverlay()
+      }
+
+      if (this.demo.active && this.ready && !this.menuOpen && !this.rconOpen) {
+        Column() {
+          this.demoBar()
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 14 })
+      }
+
+      if (this.menuOpen) {
+        this.spectatorMenu()
+      }
+
+      if (this.rconOpen) {
+        this.rconPage()
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(Color.Black)
   }
 }

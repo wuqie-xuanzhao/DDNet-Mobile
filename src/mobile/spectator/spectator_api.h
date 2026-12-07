@@ -1,0 +1,259 @@
+#ifndef MOBILE_SPECTATOR_SPECTATOR_API_H
+#define MOBILE_SPECTATOR_SPECTATOR_API_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define QM_SPECTATOR_ABI_VERSION 1u
+
+typedef struct QmSpectator QmSpectator;
+typedef struct QmSpectatorPingRequest QmSpectatorPingRequest;
+
+typedef int32_t QmSpectatorStatus;
+
+#define QM_SPECTATOR_STATUS_OK ((QmSpectatorStatus)0)
+#define QM_SPECTATOR_STATUS_INVALID_ARGUMENT ((QmSpectatorStatus)1)
+#define QM_SPECTATOR_STATUS_UNSUPPORTED ((QmSpectatorStatus)2)
+#define QM_SPECTATOR_STATUS_NOT_FOUND ((QmSpectatorStatus)3)
+#define QM_SPECTATOR_STATUS_BUSY ((QmSpectatorStatus)4)
+#define QM_SPECTATOR_STATUS_TIMEOUT ((QmSpectatorStatus)5)
+#define QM_SPECTATOR_STATUS_CANCELLED ((QmSpectatorStatus)6)
+#define QM_SPECTATOR_STATUS_NETWORK_ERROR ((QmSpectatorStatus)7)
+#define QM_SPECTATOR_STATUS_INTERNAL_ERROR ((QmSpectatorStatus)8)
+
+#define QM_SPECTATOR_COMMAND_GROUP_SERVER_BROWSER 1u
+#define QM_SPECTATOR_COMMAND_GROUP_FRIENDS 2u
+#define QM_SPECTATOR_COMMAND_GROUP_SPECTATE_SESSION 3u
+#define QM_SPECTATOR_COMMAND_GROUP_SETTINGS 4u
+#define QM_SPECTATOR_COMMAND_GROUP_RCON_SESSION 5u
+
+#define QM_SPECTATOR_SERVER_BROWSER_COMMAND_REFRESH 1u
+#define QM_SPECTATOR_FRIENDS_COMMAND_REFRESH 1u
+#define QM_SPECTATOR_FRIENDS_COMMAND_ADD 2u
+#define QM_SPECTATOR_FRIENDS_COMMAND_REMOVE 3u
+#define QM_SPECTATOR_FRIENDS_COMMAND_SET_PINNED 4u
+#define QM_SPECTATOR_SPECTATE_SESSION_COMMAND_START 1u
+#define QM_SPECTATOR_SPECTATE_SESSION_COMMAND_STOP 2u
+#define QM_SPECTATOR_SETTINGS_COMMAND_SET_FRAME_RATE 1u
+#define QM_SPECTATOR_SETTINGS_COMMAND_SET_AUTO_SPECTATE 2u
+#define QM_SPECTATOR_SETTINGS_COMMAND_SET_HIDE_HUD 3u
+#define QM_SPECTATOR_SETTINGS_COMMAND_SET_VSYNC 4u
+#define QM_SPECTATOR_RCON_SESSION_COMMAND_CONNECT 1u
+#define QM_SPECTATOR_RCON_SESSION_COMMAND_DISCONNECT 2u
+#define QM_SPECTATOR_RCON_SESSION_COMMAND_EXECUTE 3u
+#define QM_SPECTATOR_RCON_SESSION_COMMAND_AUTH 4u
+#define QM_SPECTATOR_RCON_SESSION_COMMAND_STATUS 5u
+
+#define QM_SPECTATOR_RCON_STATE_IDLE 0u
+#define QM_SPECTATOR_RCON_STATE_CONNECTING 1u
+#define QM_SPECTATOR_RCON_STATE_JOINING 2u
+#define QM_SPECTATOR_RCON_STATE_READY 3u
+#define QM_SPECTATOR_RCON_STATE_AUTHENTICATING 4u
+#define QM_SPECTATOR_RCON_STATE_AUTHENTICATED 5u
+#define QM_SPECTATOR_RCON_STATE_DISCONNECTED 6u
+#define QM_SPECTATOR_RCON_STATE_AUTH_FAILED 7u
+#define QM_SPECTATOR_RCON_STATE_FAILED 8u
+#define QM_SPECTATOR_RCON_STATE_TIMEOUT 9u
+
+#define QM_SPECTATOR_SERVER_FLAG_PASSWORD (1u << 0)
+
+#define QM_SPECTATOR_FRIEND_FLAG_PINNED (1u << 0)
+
+#define QM_SPECTATOR_SPECTATE_SESSION_STATE_IDLE 0u
+#define QM_SPECTATOR_SPECTATE_SESSION_STATE_CONNECTING 1u
+#define QM_SPECTATOR_SPECTATE_SESSION_STATE_PLAYING 2u
+#define QM_SPECTATOR_SPECTATE_SESSION_STATE_FAILED 3u
+
+#define QM_SPECTATOR_SPECTATE_SESSION_FLAG_FOLLOW (1u << 0)
+#define QM_SPECTATOR_SPECTATE_SESSION_FLAG_FOLLOW_CLAN (1u << 1)
+
+typedef uint32_t QmSpectatorPingState;
+
+#define QM_SPECTATOR_PING_STATE_PENDING 0u
+#define QM_SPECTATOR_PING_STATE_READY 1u
+#define QM_SPECTATOR_PING_STATE_TIMEOUT 2u
+#define QM_SPECTATOR_PING_STATE_CANCELLED 3u
+#define QM_SPECTATOR_PING_STATE_FAILED 4u
+
+typedef struct QmSpectatorVersion
+{
+	uint32_t struct_size;
+	uint32_t abi_version;
+} QmSpectatorVersion;
+
+typedef struct QmSpectatorCommand
+{
+	uint32_t struct_size;
+	uint32_t group;
+	uint32_t command;
+	uint32_t flags;
+	int64_t int_value;
+	const char *utf8_value;
+} QmSpectatorCommand;
+
+typedef struct QmSpectatorPingSnapshot
+{
+	uint32_t struct_size;
+	uint32_t abi_version;
+	QmSpectatorPingState state;
+	int32_t latency_ms;
+	char address[256];
+} QmSpectatorPingSnapshot;
+
+typedef struct QmSpectatorSettingsSnapshot
+{
+	uint32_t struct_size;
+	uint32_t abi_version;
+	uint64_t revision;
+	int32_t frame_rate;
+	uint32_t auto_spectate;
+	uint32_t hide_hud;
+	uint32_t vsync;
+} QmSpectatorSettingsSnapshot;
+
+typedef struct QmSpectatorServerInfo
+{
+	char address[256];
+	char name[256];
+	char map_name[256];
+	char game_type[128];
+	char community[64];
+	uint32_t num_players;
+	uint32_t max_players;
+	int32_t ping_ms;
+	uint32_t flags;
+} QmSpectatorServerInfo;
+
+typedef struct QmSpectatorServerBrowserSnapshot
+{
+	uint32_t struct_size;
+	uint32_t abi_version;
+	uint64_t revision;
+	/* Points into the handle's immutable snapshot storage. The pointer is
+	 * valid until the next call to qm_spectator_server_browser_snapshot. */
+	const QmSpectatorServerInfo *servers;
+	uint32_t server_count;
+	uint32_t loading;
+} QmSpectatorServerBrowserSnapshot;
+
+typedef struct QmSpectatorFriendInfo
+{
+	char name[128];
+	char clan[64];
+	char server_address[256];
+	uint32_t online;
+	uint32_t pinned;
+} QmSpectatorFriendInfo;
+
+typedef struct QmSpectatorFriendsSnapshot
+{
+	uint32_t struct_size;
+	uint32_t abi_version;
+	uint64_t revision;
+	/* Points into the handle's immutable snapshot storage. The pointer is
+	 * valid until the next call to qm_spectator_friends_snapshot. */
+	const QmSpectatorFriendInfo *friends;
+	uint32_t friend_count;
+	uint32_t loading;
+} QmSpectatorFriendsSnapshot;
+
+typedef struct QmSpectatorSpectateSessionSnapshot
+{
+	uint32_t struct_size;
+	uint32_t abi_version;
+	uint64_t revision;
+	uint32_t state;
+	uint32_t flags;
+	char server_address[256];
+	char follow_name[128];
+	char follow_clan[64];
+} QmSpectatorSpectateSessionSnapshot;
+
+typedef struct QmSpectatorRconSessionSnapshot
+{
+	uint32_t struct_size;
+	uint32_t abi_version;
+	uint64_t revision;
+	uint32_t state;
+	uint32_t connected;
+	char server_address[256];
+	char last_error[256];
+} QmSpectatorRconSessionSnapshot;
+
+typedef struct QmSpectatorRconPlayer
+{
+	int32_t id;
+	uint32_t flags;
+	char name[128];
+	char address[64];
+	char client[32];
+	uint32_t reserved;
+} QmSpectatorRconPlayer;
+
+typedef struct QmSpectatorRconPlayersSnapshot
+{
+	uint32_t struct_size;
+	uint32_t abi_version;
+	uint64_t revision;
+	QmSpectatorRconPlayer *players;
+	uint32_t capacity;
+	uint32_t player_count;
+	uint32_t complete;
+	uint32_t reserved;
+} QmSpectatorRconPlayersSnapshot;
+
+QmSpectatorStatus qm_spectator_get_version(QmSpectatorVersion *p_out);
+QmSpectatorStatus qm_spectator_create(QmSpectator **pp_out);
+void qm_spectator_destroy(QmSpectator *p_self);
+
+/* ServerBrowser */
+QmSpectatorStatus qm_spectator_server_browser_snapshot(const QmSpectator *p_self, QmSpectatorServerBrowserSnapshot *p_out);
+QmSpectatorStatus qm_spectator_server_browser_command(QmSpectator *p_self, const QmSpectatorCommand *p_command);
+QmSpectatorStatus qm_spectator_server_browser_ping_start(QmSpectator *p_self, const char *p_address, uint32_t timeout_ms, QmSpectatorPingRequest **pp_out);
+QmSpectatorStatus qm_spectator_server_browser_ping_poll(const QmSpectatorPingRequest *p_request, QmSpectatorPingSnapshot *p_out);
+QmSpectatorStatus qm_spectator_server_browser_ping_cancel(QmSpectatorPingRequest *p_request);
+void qm_spectator_server_browser_ping_destroy(QmSpectatorPingRequest *p_request);
+
+/* Friends */
+QmSpectatorStatus qm_spectator_friends_snapshot(const QmSpectator *p_self, QmSpectatorFriendsSnapshot *p_out);
+/* Command payloads:
+ * ADD: utf8_value = name, flags bit QM_SPECTATOR_FRIEND_FLAG_PINNED.
+ * REMOVE: utf8_value = name.
+ * SET_PINNED: utf8_value = name, int_value != 0 or the pinned flag sets it.
+ * Use the explicit functions below for clan-qualified entries. */
+QmSpectatorStatus qm_spectator_friends_command(QmSpectator *p_self, const QmSpectatorCommand *p_command);
+QmSpectatorStatus qm_spectator_friends_add(QmSpectator *p_self, const char *p_name, const char *p_clan, uint32_t pinned);
+QmSpectatorStatus qm_spectator_friends_remove(QmSpectator *p_self, const char *p_name, const char *p_clan);
+QmSpectatorStatus qm_spectator_friends_set_pinned(QmSpectator *p_self, const char *p_name, const char *p_clan, uint32_t pinned);
+
+/* SpectateSession */
+QmSpectatorStatus qm_spectator_spectate_session_snapshot(const QmSpectator *p_self, QmSpectatorSpectateSessionSnapshot *p_out);
+/* START accepts the server address in utf8_value. Use the explicit start
+ * function when a follow target is needed. STOP is idempotent. */
+QmSpectatorStatus qm_spectator_spectate_session_command(QmSpectator *p_self, const QmSpectatorCommand *p_command);
+QmSpectatorStatus qm_spectator_spectate_session_start(QmSpectator *p_self, const char *p_server_address, const char *p_follow_name, const char *p_follow_clan);
+QmSpectatorStatus qm_spectator_spectate_session_stop(QmSpectator *p_self);
+
+/* Settings */
+QmSpectatorStatus qm_spectator_settings_snapshot(const QmSpectator *p_self, QmSpectatorSettingsSnapshot *p_out);
+QmSpectatorStatus qm_spectator_settings_command(QmSpectator *p_self, const QmSpectatorCommand *p_command);
+
+/* RconSession */
+QmSpectatorStatus qm_spectator_rcon_session_snapshot(const QmSpectator *p_self, QmSpectatorRconSessionSnapshot *p_out);
+QmSpectatorStatus qm_spectator_rcon_session_command(QmSpectator *p_self, const QmSpectatorCommand *p_command);
+QmSpectatorStatus qm_spectator_rcon_session_connect(QmSpectator *p_self, const char *p_address, uint32_t timeout_ms);
+QmSpectatorStatus qm_spectator_rcon_session_auth(QmSpectator *p_self, const char *p_username, const char *p_password);
+QmSpectatorStatus qm_spectator_rcon_session_execute(QmSpectator *p_self, const char *p_command);
+QmSpectatorStatus qm_spectator_rcon_session_status(QmSpectator *p_self);
+QmSpectatorStatus qm_spectator_rcon_session_disconnect(QmSpectator *p_self);
+QmSpectatorStatus qm_spectator_rcon_session_poll_log(QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length, uint32_t *p_dropped);
+QmSpectatorStatus qm_spectator_rcon_session_players_snapshot(const QmSpectator *p_self, QmSpectatorRconPlayersSnapshot *p_out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

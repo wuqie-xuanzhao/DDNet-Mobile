@@ -49,11 +49,25 @@ struct CIosSession
 	std::string m_Server;
 	std::string m_FollowName;
 	std::string m_Demo;
+	std::string m_PlayerName;
+	std::string m_PlayerClan;
+	std::string m_SkinUrl;
+	int m_FrameRate;
+	int m_SkinSource;
+	bool m_AutoSpectate;
+	bool m_HideHud;
+	bool m_Vsync;
 };
 
 bool InitIosLobby(bool ShowLobby);
 bool TakeIosSession(CIosSession &Session);
 void EndIosSession(const char *pError);
 bool IosLobbyVisible();
+
+/**
+ * Requests the native spectator overlay to be shown. May be called from the
+ * game thread; the overlay is presented on the main thread.
+ */
+void QmIosShowSpectatorMenu();
 
 #endif // IOS_IOS_MAIN_H

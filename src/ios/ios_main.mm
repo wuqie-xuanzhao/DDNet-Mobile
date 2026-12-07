@@ -5,6 +5,8 @@
 #include <base/log.h>
 #include <base/io.h>
 #include <engine/shared/protocol.h>
+#include <mobile/spectator/mobile_menu.h>
+#include <mobile/spectator/lobby_ping.h>
 
 // Keep our own main, SDL_main.h would rename it to SDL_main otherwise.
 #define SDL_MAIN_HANDLED
@@ -12,28 +14,71 @@
 #include <SDL3/SDL_main.h>
 #import <UIKit/UIKit.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <utility>
 
 extern "C" int SDL_main(int argc, char **argv);
-using FIosLaunchSession = bool (*)(const char *, const char *, const char *);
+using FIosLaunchSession = bool (*)(const char *, const char *, const char *, int, bool, bool,
+	const char *, const char *, int, const char *, bool);
 extern "C" void *DDNetCreateLobby(FIosLaunchSession pLaunch);
 extern "C" void DDNetLobbyDidReturn(void *pLobby, const char *pError);
+extern "C" void DDNetShowSpectatorOverlay(void);
+extern "C" void DDNetHideSpectatorOverlay(void);
 
 static CIosSession gs_PendingSession;
 static SDL_Window *gs_pGameWindow;
 static UIWindow *gs_pLobbyWindow;
 
-static bool QueueIosSession(const char *pServer, const char *pFollowName, const char *pDemo)
+extern "C" int DDNetLobbyPing(const char *pAddress)
+{
+	return MobileLobbyPing(pAddress);
+}
+
+static bool QueueIosSession(const char *pServer, const char *pFollowName, const char *pDemo, int FrameRate,
+	bool AutoSpectate, bool HideHud, const char *pPlayerName, const char *pPlayerClan, int SkinSource,
+	const char *pSkinUrl, bool Vsync)
 {
 	if(!IosLobbyVisible() || !gs_PendingSession.m_Server.empty() || !gs_PendingSession.m_Demo.empty())
 		return false;
 	if((*pServer == '\0') == (*pDemo == '\0') || (!*pServer && *pFollowName) ||
-		std::strlen(pServer) >= 256 || std::strlen(pFollowName) >= MAX_NAME_LENGTH || std::strlen(pDemo) >= IO_MAX_PATH_LENGTH)
+		std::strlen(pServer) >= 256 || std::strlen(pFollowName) >= MAX_NAME_LENGTH || std::strlen(pDemo) >= IO_MAX_PATH_LENGTH ||
+		std::strlen(pPlayerName) >= MAX_NAME_LENGTH || std::strlen(pPlayerClan) >= MAX_CLAN_LENGTH ||
+		SkinSource < 0 || SkinSource > 3 || std::strlen(pSkinUrl) >= 100)
 		return false;
-	gs_PendingSession = {pServer, pFollowName, pDemo};
+	gs_PendingSession = {pServer, pFollowName, pDemo, pPlayerName, pPlayerClan, pSkinUrl,
+		std::clamp(FrameRate, 30, 240), SkinSource, AutoSpectate, HideHud, Vsync};
 	return true;
+}
+
+void QmIosShowSpectatorMenu()
+{
+	dispatch_async(dispatch_get_main_queue(), ^{
+		DDNetShowSpectatorOverlay();
+	});
+}
+
+extern "C" void DDNetIosMenuAction(int Action)
+{
+	QmMobileMenuEnqueueAction(Action);
+}
+
+extern "C" int DDNetIosMenuHideHud(void)
+{
+	return QmMobileMenuHideHudSnapshot() ? 1 : 0;
+}
+
+extern "C" int DDNetIosMenuVsync(void)
+{
+	return QmMobileMenuVsyncSnapshot() ? 1 : 0;
+}
+
+extern "C" const char *DDNetIosMenuServerAddress(void)
+{
+	static thread_local std::string s_Address;
+	s_Address = QmMobileMenuServerAddressSnapshot();
+	return s_Address.c_str();
 }
 
 bool InitIosLobby(bool ShowLobby)
@@ -65,6 +110,9 @@ bool TakeIosSession(CIosSession &Session)
 	if(gs_PendingSession.m_Server.empty() && gs_PendingSession.m_Demo.empty())
 		return false;
 	Session = std::exchange(gs_PendingSession, CIosSession{});
+	dispatch_async(dispatch_get_main_queue(), ^{
+		DDNetHideSpectatorOverlay();
+	});
 	SDL_ShowWindow(gs_pGameWindow);
 	gs_pLobbyWindow.hidden = YES;
 	if(@available(iOS 16.0, *))
@@ -77,6 +125,9 @@ void EndIosSession(const char *pError)
 {
 	if(!gs_pLobbyWindow || IosLobbyVisible())
 		return;
+	dispatch_async(dispatch_get_main_queue(), ^{
+		DDNetHideSpectatorOverlay();
+	});
 	[gs_pLobbyWindow makeKeyAndVisible];
 	SDL_HideWindow(gs_pGameWindow);
 	if(@available(iOS 16.0, *))

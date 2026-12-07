@@ -879,6 +879,7 @@ elseif(TARGET_OS STREQUAL "ios")
   find_library(SYSTEMCONFIGURATION SystemConfiguration)
   set(PLATFORM_CLIENT
     src/ios/ios_main.mm
+    src/ios/ios_rcon.cpp
   )
   set(PLATFORM_CLIENT_LIBS
     # tidy-alphabetical-start
@@ -2961,6 +2962,21 @@ if(CLIENT)
     render_map.h
     # tidy-alphabetical-end
   )
+
+  set(MOBILE_CLIENT_GAME_SRC ${GAME_CLIENT})
+  set(MOBILE_CLIENT_EDITOR_SRC ${GAME_EDITOR})
+  set(MOBILE_CLIENT_STUB_SRC)
+  if(TARGET_OS STREQUAL "android" OR TARGET_OS STREQUAL "harmonyos" OR TARGET_OS STREQUAL "ios")
+    # Mobile spectators never open the desktop menus or editor. Keep the
+    # lightweight state stubs instead of compiling the full UI and map editor.
+    list(FILTER MOBILE_CLIENT_GAME_SRC EXCLUDE REGEX "[/\\\\]components[/\\\\]menus[^/\\\\]*\\.cpp$")
+    set(MOBILE_CLIENT_EDITOR_SRC)
+    set(MOBILE_CLIENT_STUB_SRC
+      src/mobile/client_stubs/editor_stub.cpp
+      src/mobile/client_stubs/menus_stub.cpp
+    )
+  endif()
+
   set(GAME_GENERATED_CLIENT
     # tidy-alphabetical-start
     src/generated/checksum.cpp
@@ -2971,7 +2987,7 @@ if(CLIENT)
     # tidy-alphabetical-end
   )
   add_subdirectory(src/mobile/spectator)
-  set(CLIENT_SRC ${ENGINE_CLIENT} ${PLATFORM_CLIENT} ${GAME_CLIENT} ${GAME_EDITOR} ${GAME_MAP} ${GAME_GENERATED_CLIENT} ${MOBILE_SPECTATOR_SRC})
+  set(CLIENT_SRC ${ENGINE_CLIENT} ${PLATFORM_CLIENT} ${MOBILE_CLIENT_GAME_SRC} ${MOBILE_CLIENT_EDITOR_SRC} ${GAME_MAP} ${GAME_GENERATED_CLIENT} ${MOBILE_CLIENT_STUB_SRC} ${MOBILE_SPECTATOR_SRC})
 
   set(DEPS_CLIENT ${DEPS} ${GLEW_DEP})
 
@@ -3079,15 +3095,26 @@ if(CLIENT)
   if(TARGET_OS STREQUAL "harmonyos")
     set_target_properties(game-client PROPERTIES OUTPUT_NAME main)
     target_sources(game-client PRIVATE src/harmonyos/session.cpp)
-    target_link_libraries(game-client ace_napi.z hilog_ndk.z)
+    target_link_libraries(game-client ace_ndk.z ace_napi.z hilog_ndk.z)
     include(mobile/harmonyos/StageClient.cmake)
   endif()
   target_link_libraries(game-client ${LIBS_CLIENT})
 
   if(TARGET_OS STREQUAL "ios")
     enable_language(Swift)
-    add_library(ios-lobby STATIC mobile/ios/lobby/LobbyApp.swift)
-    set_target_properties(ios-lobby PROPERTIES XCODE_ATTRIBUTE_SWIFT_VERSION 5.0)
+    add_library(ios-lobby STATIC
+      mobile/ios/lobby/LobbyApp.swift
+      mobile/ios/lobby/SpectatorOverlay.swift
+      mobile/ios/lobby/RconView.swift
+      mobile/ios/lobby/TeeAvatar.swift
+    )
+    set_target_properties(ios-lobby PROPERTIES
+      XCODE_ATTRIBUTE_SWIFT_VERSION 5.0
+      XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${PROJECT_SOURCE_DIR}/mobile/ios/lobby/EngineBridge.h"
+    )
+    target_include_directories(ios-lobby PRIVATE
+      "${PROJECT_SOURCE_DIR}/src/mobile/spectator"
+    )
     set_source_files_properties(src/ios/ios_main.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(game-client ios-lobby)
     set(IOS_INFO_PLIST "${PROJECT_BINARY_DIR}/ios-Info.plist")

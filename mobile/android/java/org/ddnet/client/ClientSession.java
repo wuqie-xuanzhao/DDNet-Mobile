@@ -11,9 +11,17 @@ final class ClientSession {
 	static final String FRAME_RATE = "session.frameRate";
 	static final String AUTO_SPECTATE = "session.autoSpectate";
 	static final String HIDE_HUD = "session.hideHud";
+	static final String VSYNC = "session.vsync";
+	static final String PLAYER_NAME = "session.playerName";
+	static final String PLAYER_CLAN = "session.playerClan";
+	static final String SKIN_SOURCE = "session.skinSource";
+	static final String SKIN_URL = "session.skinUrl";
+	static final String LANGUAGE_FILE = "session.languageFile";
 
 	static Intent intent(Context context, String server, String name, String clan, String demo,
-		int frameRate, boolean autoSpectate, boolean hideHud) {
+		int frameRate, boolean autoSpectate, boolean hideHud,
+		String playerName, String playerClan, int skinSource, String skinUrl, boolean vsync,
+		String languageFile) {
 		return new Intent(context, ClientActivity.class)
 			.putExtra(SERVER, server)
 			.putExtra(FOLLOW_NAME, name)
@@ -21,7 +29,13 @@ final class ClientSession {
 			.putExtra(DEMO, demo)
 			.putExtra(FRAME_RATE, frameRate)
 			.putExtra(AUTO_SPECTATE, autoSpectate)
-			.putExtra(HIDE_HUD, hideHud);
+			.putExtra(HIDE_HUD, hideHud)
+			.putExtra(VSYNC, vsync)
+			.putExtra(PLAYER_NAME, playerName)
+			.putExtra(PLAYER_CLAN, playerClan)
+			.putExtra(SKIN_SOURCE, skinSource)
+			.putExtra(SKIN_URL, skinUrl)
+			.putExtra(LANGUAGE_FILE, languageFile);
 	}
 
 	private ClientSession() {}

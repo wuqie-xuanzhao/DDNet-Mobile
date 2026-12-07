@@ -2,7 +2,17 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-typealias EngineLaunch = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>) -> Bool
+typealias EngineLaunch = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>,
+    Int32, Bool, Bool, UnsafePointer<CChar>, UnsafePointer<CChar>, Int32, UnsafePointer<CChar>, Bool) -> Bool
+
+@_silgen_name("DDNetLobbyPing")
+private func nativePing(_ address: UnsafePointer<CChar>) -> Int32
+
+@MainActor
+private func supportedFrameRates() -> [Int] {
+    let maximum = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.maximumFramesPerSecond }.max() ?? 60
+    return Set([30, 60, maximum].filter { $0 <= maximum }).sorted(by: >)
+}
 
 @MainActor
 private final class LobbySession: ObservableObject {
@@ -17,9 +27,29 @@ private final class LobbySession: ObservableObject {
 
     func start(server: String = "", followName: String = "", demo: URL? = nil) {
         guard !pending else { return }
+        let defaults = UserDefaults.standard
+        let rates = supportedFrameRates()
+        let savedRate = defaults.integer(forKey: "frameRate")
+        let rate = rates.contains(savedRate) ? savedRate : rates.first ?? 60
+        let auto = defaults.object(forKey: "autoSpectate") as? Bool ?? true
+        let playerName = String((defaults.string(forKey: "playerName") ?? "").prefix(15))
+        let playerClan = String((defaults.string(forKey: "playerClan") ?? "").prefix(11))
+        let skinSource = defaults.integer(forKey: "skinSource")
+        let skinUrl = defaults.string(forKey: "skinUrl") ?? ""
+        let vsync = defaults.bool(forKey: "vsync")
         let accepted = server.withCString { server in
             followName.withCString { followName in
-                (demo?.path ?? "").withCString { launch(server, followName, $0) }
+                (demo?.path ?? "").withCString { demoPath in
+                    playerName.withCString { name in
+                        playerClan.withCString { clan in
+                            skinUrl.withCString { url in
+                                launch(server, followName, demoPath, Int32(rate), auto,
+                                       defaults.bool(forKey: "hideHud"), name, clan,
+                                       Int32(max(0, min(3, skinSource))), url, vsync)
+                            }
+                        }
+                    }
+                }
             }
         }
         pending = accepted
@@ -36,11 +66,20 @@ private final class LobbySession: ObservableObject {
 private struct LobbyRoot: View {
     @AppStorage("appearance") private var appearance = 0
     @ObservedObject var session: LobbySession
+    private static var testOverlayShown = false
 
     var body: some View {
         LobbyTabs()
             .environmentObject(session)
             .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
+            .onAppear {
+                let environment = ProcessInfo.processInfo.environment
+                NSLog("QmOverlay env=%@ shown=%@", environment["QM_SHOW_OVERLAY"] ?? "nil", "\(Self.testOverlayShown)")
+                if !Self.testOverlayShown, environment["QM_SHOW_OVERLAY"] == "1" {
+                    Self.testOverlayShown = true
+                    ddnetShowSpectatorOverlay()
+                }
+            }
             .alert("观战", isPresented: Binding(get: { session.error != nil }, set: { if !$0 { session.error = nil } })) {
                 Button("好", role: .cancel) {}
             } message: { Text(session.error ?? "") }
@@ -77,56 +116,122 @@ func lobbyDidReturn(_ controller: UnsafeMutableRawPointer, _ error: UnsafePointe
 }
 
 struct LobbyTabs: View {
+    private enum Tab { case servers, friends, community, demos }
+
+    @State private var selectedTab = Tab.servers
     @State private var settings = false
     @State private var servers: [Server] = []
     @State private var directoryLoaded = false
+    @State private var selectedCommunity = ""
+    @State private var serverSearch = ""
+    @State private var communityNames = [
+        "ddnet": "DDraceNetwork", "kog": "King of Gores", "blockworlds": "Blockworlds",
+        "unique": "Unique", "ntcn": "新中文社区", "axiom": "Axiom", "other": "其他社区",
+    ]
+    @State private var pings: [String: Int] = [:]
+
+    private var communities: [CommunitySummary] {
+        Dictionary(grouping: servers, by: \.community).map { id, servers in
+            CommunitySummary(id: id, name: communityNames[id] ?? id, servers: servers.count,
+                             players: servers.reduce(0) { $0 + $1.players })
+        }.sorted { $0.servers == $1.servers ? $0.name < $1.name : $0.servers > $1.servers }
+    }
 
     var body: some View {
-        TabView {
+        TabView(selection: $selectedTab) {
             NavigationStack {
-                ServerBrowser(servers: $servers, loaded: $directoryLoaded)
+                ServerBrowser(servers: $servers, loaded: $directoryLoaded, community: $selectedCommunity,
+                              communityNames: $communityNames, pings: $pings, search: $serverSearch, communities: communities)
                     .toolbar {
                         Button("设置", systemImage: "gearshape") { settings = true }
                             .labelStyle(.iconOnly)
                     }
             }
             .tabItem { Label("服务器", systemImage: "server.rack") }
+            .tag(Tab.servers)
 
-            NavigationStack { FriendList(servers: servers, directoryLoaded: directoryLoaded) }
+            NavigationStack { FriendList(servers: servers, directoryLoaded: directoryLoaded, pings: $pings) }
                 .tabItem { Label("好友", systemImage: "person.2") }
+                .tag(Tab.friends)
+
+            NavigationStack {
+                List(communities) { community in
+                    Button {
+                        serverSearch = ""
+                        selectedCommunity = community.id
+                        selectedTab = .servers
+                    } label: {
+                        LabeledContent(community.name, value: "\(community.servers) 服 · \(community.players) 人")
+                    }
+                }
+                .navigationTitle("社区")
+            }
+            .tabItem { Label("社区", systemImage: "square.grid.2x2") }
+            .tag(Tab.community)
 
             NavigationStack { DemoLibrary() }
                 .tabItem { Label("回放", systemImage: "play.rectangle") }
+                .tag(Tab.demos)
         }
         .sheet(isPresented: $settings) {
-            NavigationStack { LobbySettings() }
+            NavigationStack { LobbySettings(clearPings: { pings.removeAll() }) }
         }
     }
 }
 
+private struct CommunitySummary: Identifiable {
+    let id: String
+    let name: String
+    let servers: Int
+    let players: Int
+}
+
 private struct Directory: Decodable {
     let servers: [DirectoryEntry]
+    let communities: [Community]?
+}
+
+private struct Community: Decodable, Identifiable {
+    let id: String
+    let name: String?
 }
 
 private struct DirectoryEntry: Decodable {
     let addresses: [String]
     let info: ServerInfo?
+    let community: String?
 }
 
 private struct ServerInfo: Decodable {
     struct Map: Decodable { let name: String }
+    struct Skin: Decodable {
+        let name: String?
+        let colorBody: Int?
+        let colorFeet: Int?
+    }
     struct Player: Decodable {
         let name: String?
-        let isPlayer: Bool?
+        let clan: String?
+        let skin: Skin?
     }
 
     let name: String
     let map: Map?
     let gameType: String?
     let maxPlayers: Int?
+    let maxClients: Int?
+    let numPlayers: Int?
     let clients: [Player]?
 
-    var players: Int { clients?.filter { $0.isPlayer != false }.count ?? 0 }
+    var players: Int { max(0, numPlayers ?? clients?.count ?? 0) }
+}
+
+private struct ServerClient: Hashable {
+    let name: String
+    let clan: String
+    let skinName: String
+    let colorBody: Int?
+    let colorFeet: Int?
 }
 
 private struct Server: Identifiable, Hashable {
@@ -136,38 +241,81 @@ private struct Server: Identifiable, Hashable {
     let mode: String
     let players: Int
     let capacity: Int
-    let clientNames: Set<String>
+    let clients: [ServerClient]
+    let community: String
+    let pingAddress: String
+
+    var clientNames: Set<String> { Set(clients.map(\.name)) }
+
+    func client(named name: String) -> ServerClient? {
+        clients.first { $0.name == name }
+    }
+}
+
+private func pickServerAddress(_ addresses: [String]) -> String? {
+    var fallback: String?
+    for raw in addresses {
+        let address = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if address.isEmpty { continue }
+        if address.hasPrefix("tw-0.6+udp://") { return address }
+        if fallback == nil && address.hasPrefix("tw-0.7+udp://") { fallback = address }
+    }
+    return fallback
 }
 
 private struct ServerBrowser: View {
     @EnvironmentObject private var session: LobbySession
     @Binding var servers: [Server]
-    @State private var search = ""
     @State private var error = false
     @State private var loading = false
     @Binding var loaded: Bool
     @AppStorage("occupiedOnly") private var occupiedOnly = true
+    @AppStorage("sortByPing") private var sortByPing = false
+    @AppStorage("pingCacheRevision") private var pingCacheRevision = 0
+    @Binding var community: String
+    @Binding var communityNames: [String: String]
+    @Binding var pings: [String: Int]
+    @Binding var search: String
+    let communities: [CommunitySummary]
 
     private var filtered: [Server] {
         let text = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return servers.filter {
             (!occupiedOnly || $0.players > 0) &&
+            (community.isEmpty || $0.community == community) &&
             (text.isEmpty || [$0.name, $0.map, $0.mode].contains { $0.localizedCaseInsensitiveContains(text) })
         }
     }
 
     var body: some View {
-        List(filtered) { server in
-            NavigationLink(value: server) {
-                LabeledContent {
-                    Text(server.capacity > 0 ? "\(server.players)/\(server.capacity)" : "\(server.players)")
-                        .monospacedDigit()
-                        .accessibilityLabel("\(server.players) 位玩家")
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(server.name).font(.headline)
-                        Text([server.map, server.mode].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.subheadline).foregroundStyle(.secondary)
+        let matches = filtered
+        let addresses = Array(Set(matches.prefix(80).map(\.pingAddress))).sorted()
+        let displayed = sortByPing ? matches.sorted {
+            let left = pings[$0.pingAddress, default: -1]
+            let right = pings[$1.pingAddress, default: -1]
+            return (left < 0 ? Int.max : left) < (right < 0 ? Int.max : right)
+        } : matches
+        List {
+            Picker("社区", selection: $community) {
+                Text("全部社区").tag("")
+                ForEach(communities) { item in Text(item.name).tag(item.id) }
+            }.pickerStyle(.menu)
+            ForEach(displayed) { server in
+                NavigationLink(value: server) {
+                    LabeledContent {
+                        VStack(alignment: .trailing) {
+                            Text(server.capacity > 0 ? "\(server.players)/\(server.capacity)" : "\(server.players)")
+                                .accessibilityLabel("\(server.players) 位玩家")
+                            if let ping = pings[server.pingAddress] {
+                                Text(ping < 0 ? "—" : "\(ping) ms").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.monospacedDigit()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(server.name).font(.headline)
+                            Text([server.map, server.mode].filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -186,6 +334,7 @@ private struct ServerBrowser: View {
                     }
                 } else {
                     ContentUnavailableView("没有匹配的服务器", systemImage: "magnifyingglass")
+                        .allowsHitTesting(false)
                 }
             }
         }
@@ -200,12 +349,17 @@ private struct ServerBrowser: View {
         .searchable(text: $search, prompt: "服务器、地图或模式")
         .refreshable { await reload() }
         .task { if !loaded { await reload() } }
+        .task(id: [String(pingCacheRevision)] + addresses) { await loadLobbyPings(addresses, into: $pings) }
         .navigationDestination(for: Server.self) { server in
             List {
                 Section("服务器") {
                     LabeledContent("地图", value: server.map.isEmpty ? "未知" : server.map)
                     LabeledContent("模式", value: server.mode.isEmpty ? "未知" : server.mode)
                     LabeledContent("在线", value: "\(server.players)")
+                    LabeledContent("社区", value: communityNames[server.community] ?? server.community)
+                    if let ping = pings[server.pingAddress] {
+                        LabeledContent("延迟", value: ping < 0 ? "—" : "\(ping) ms")
+                    }
                 }
                 Section {
                     Button("进入服务器", systemImage: "play.fill") { session.start(server: server.id) }
@@ -230,15 +384,28 @@ private struct ServerBrowser: View {
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
             let entries = try decoder.decode(Directory.self, from: data)
+            for entry in entries.communities ?? [] { communityNames[entry.id] = entry.name ?? entry.id }
             var seen = Set<String>()
             servers = entries.servers.compactMap { entry in
                 guard let info = entry.info, !info.name.isEmpty,
-                      let address = entry.addresses.first(where: { $0.hasPrefix("tw-0.6+udp://") }),
+                      let address = pickServerAddress(entry.addresses),
                       seen.insert(address).inserted else { return nil }
+                let fallback = info.name.lowercased().hasPrefix("ddnet") ? "ddnet" :
+                    info.gameType?.lowercased() == "gores" ? "kog" : "other"
+                let community = entry.community?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 return Server(id: address, name: info.name, map: info.map?.name ?? "",
-                              mode: info.gameType ?? "", players: info.players, capacity: info.maxPlayers ?? 0,
-                              clientNames: Set(info.clients?.compactMap(\.name) ?? []))
+                              mode: info.gameType ?? "", players: info.players, capacity: max(0, info.maxPlayers ?? info.maxClients ?? 0),
+                              clients: (info.clients ?? []).compactMap { player in
+                                  guard let name = player.name, !name.isEmpty else { return nil }
+                                  return ServerClient(name: name, clan: player.clan ?? "",
+                                                      skinName: player.skin?.name ?? "",
+                                                      colorBody: player.skin?.colorBody,
+                                                      colorFeet: player.skin?.colorFeet)
+                              },
+                              community: community.isEmpty ? fallback : community,
+                              pingAddress: address)
             }.sorted { $0.players == $1.players ? $0.name.localizedStandardCompare($1.name) == .orderedAscending : $0.players > $1.players }
+            if !community.isEmpty && !servers.contains(where: { $0.community == community }) { community = "" }
             error = false
             loaded = true
         } catch {
@@ -247,7 +414,62 @@ private struct ServerBrowser: View {
     }
 }
 
+@MainActor
+private func loadLobbyPings(_ addresses: [String], into pings: Binding<[String: Int]>) async {
+    let pending = addresses.filter { pings.wrappedValue[$0] == nil }
+    for start in stride(from: 0, to: pending.count, by: 12) {
+        guard !Task.isCancelled else { return }
+        let batch = pending[start..<min(start + 12, pending.count)]
+        let results = await withTaskGroup(of: (String, Int).self) { group in
+            for address in batch {
+                group.addTask {
+                    let ping = await withCheckedContinuation { continuation in
+                        DispatchQueue.global(qos: .utility).async {
+                            continuation.resume(returning: address.withCString { Int(nativePing($0)) })
+                        }
+                    }
+                    return (address, ping)
+                }
+            }
+            var results: [(String, Int)] = []
+            for await result in group { results.append(result) }
+            return results
+        }
+        guard !Task.isCancelled else { return }
+        pings.wrappedValue.merge(results, uniquingKeysWith: { _, new in new })
+    }
+}
+
 private struct FriendList: View {
+    private struct Stats: Decodable {
+        struct Entry: Decodable {
+            let name: String?
+            let lastSeen: String?
+            let secondsPlayed: Int?
+            let clan: String?
+            let skinName: String?
+            let skinColorBody: Int?
+            let skinColorFeet: Int?
+        }
+        let recentPlayerInfo: [Entry]
+    }
+
+    private struct LastSeen: Codable {
+        let date: String
+        let retryAt: Date
+        var skinName: String? = nil
+        var clan: String? = nil
+        var colorBody: Int? = nil
+        var colorFeet: Int? = nil
+    }
+
+    private struct Profile: Sendable {
+        let date: String
+        let skinName: String
+        let clan: String
+        let colorBody: Int?
+        let colorFeet: Int?
+    }
     private enum Presence: String, CaseIterable {
         case all = "全部"
         case online = "在线"
@@ -257,8 +479,12 @@ private struct FriendList: View {
     @EnvironmentObject private var session: LobbySession
     let servers: [Server]
     let directoryLoaded: Bool
+    @Binding var pings: [String: Int]
+    @AppStorage("pingCacheRevision") private var pingCacheRevision = 0
     @AppStorage("friends") private var saved = ""
     @AppStorage("pinnedFriends") private var savedPins = ""
+    @AppStorage("friendLastSeen") private var savedLastSeen = Data()
+    @State private var lastSeen: [String: LastSeen] = [:]
     @State private var presence = Presence.all
     @State private var search = ""
     @State private var name = ""
@@ -282,6 +508,8 @@ private struct FriendList: View {
     var body: some View {
         let pinned = pins
         let online = onlineNames
+        let friendNames = Set(friends)
+        let addresses = Set(servers.filter { !$0.clientNames.isDisjoint(with: friendNames) }.map(\.pingAddress)).sorted()
         let groups = Dictionary(grouping: visible.filter { !pinned.contains($0) }, by: online.contains)
         List {
             if directoryLoaded && !friends.isEmpty {
@@ -294,8 +522,14 @@ private struct FriendList: View {
             }
             friendSection("置顶", names: visible.filter(pinned.contains))
             friendSection("在线", names: groups[true] ?? [])
-            friendSection(directoryLoaded ? "离线" : "状态未知", names: groups[false] ?? [])
+            friendSection(directoryLoaded ? "离线" : "状态未知", names: (groups[false] ?? []).sorted {
+                (lastSeen[$0]?.date ?? "") > (lastSeen[$1]?.date ?? "")
+            })
         }
+        .task(id: friends.filter { !online.contains($0) }) {
+            await loadLastSeen(for: friends.filter { !online.contains($0) })
+        }
+        .task(id: [String(pingCacheRevision)] + addresses) { await loadLobbyPings(addresses, into: $pings) }
         .overlay {
             if visible.isEmpty {
                 ContentUnavailableView(friends.isEmpty ? "暂无好友" : "没有匹配的好友", systemImage: "person.2")
@@ -367,17 +601,112 @@ private struct FriendList: View {
         }
     }
 
+    @MainActor
+    private func loadLastSeen(for names: [String]) async {
+        lastSeen = (try? JSONDecoder().decode([String: LastSeen].self, from: savedLastSeen)) ?? [:]
+        let pending = names.filter { (lastSeen[$0]?.retryAt ?? .distantPast) <= Date() }
+        for start in stride(from: 0, to: pending.count, by: 4) {
+            guard !Task.isCancelled else { return }
+            let batch = pending[start..<min(start + 4, pending.count)]
+            let updates = await withTaskGroup(of: (String, Profile?).self) { group in
+                for name in batch {
+                    group.addTask {
+                        var url = URLComponents()
+                        url.scheme = "https"
+                        url.host = "ddstats.tw"
+                        url.path = "/player/json"
+                        url.queryItems = [URLQueryItem(name: "player", value: name)]
+                        url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+                        guard let address = url.url else { return (name, nil) }
+                        do {
+                            let (data, response) = try await URLSession.shared.data(for: URLRequest(url: address, timeoutInterval: 15))
+                            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                                return (name, nil)
+                            }
+                            let decoder = JSONDecoder()
+                            decoder.keyDecodingStrategy = .convertFromSnakeCase
+                            let stats = try decoder.decode(Stats.self, from: data)
+                            let best = stats.recentPlayerInfo
+                                .filter { $0.name == name && $0.lastSeen?.firstMatch(of: #/^\d{4}-\d{2}-\d{2}$/#) != nil }
+                                .max { left, right in
+                                    let leftDate = left.lastSeen ?? ""
+                                    let rightDate = right.lastSeen ?? ""
+                                    if leftDate != rightDate { return leftDate < rightDate }
+                                    return (left.secondsPlayed ?? 0) < (right.secondsPlayed ?? 0)
+                                }
+                            guard let best else { return (name, nil) }
+                            return (name, Profile(
+                                date: best.lastSeen ?? "",
+                                skinName: best.skinName?.trimmingCharacters(in: .whitespaces) ?? "",
+                                clan: best.clan?.trimmingCharacters(in: .whitespaces) ?? "",
+                                colorBody: best.skinColorBody,
+                                colorFeet: best.skinColorFeet
+                            ))
+                        } catch {
+                            return (name, nil)
+                        }
+                    }
+                }
+                var results: [(String, Profile?)] = []
+                for await result in group { results.append(result) }
+                return results
+            }
+            guard !Task.isCancelled else { return }
+            for (name, profile) in updates {
+                let previous = lastSeen[name]
+                lastSeen[name] = LastSeen(
+                    date: profile?.date ?? previous?.date ?? "",
+                    retryAt: Date().addingTimeInterval(profile == nil ? 1800 : 86400),
+                    skinName: profile?.skinName ?? previous?.skinName,
+                    clan: profile?.clan ?? previous?.clan,
+                    colorBody: profile?.colorBody ?? previous?.colorBody,
+                    colorFeet: profile?.colorFeet ?? previous?.colorFeet
+                )
+            }
+            lastSeen = lastSeen.filter { friends.contains($0.key) }
+            if let data = try? JSONEncoder().encode(lastSeen) { savedLastSeen = data }
+        }
+    }
+
     @ViewBuilder
     private func friendSection(_ title: String, names: [String]) -> some View {
         if !names.isEmpty {
             Section(title) {
                 ForEach(names, id: \.self) { friend in
                     let matches = servers.filter { $0.clientNames.contains(friend) }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label(friend, systemImage: matches.isEmpty ? "person.crop.circle" : "person.crop.circle.badge.checkmark")
-                        ForEach(matches) { server in
-                            Button(server.name, systemImage: "eye") { session.start(server: server.id, followName: friend) }
-                                .buttonStyle(.borderless)
+                    let client = matches.compactMap { $0.client(named: friend) }.first
+                    let profile = lastSeen[friend]
+                    let skinName = (client?.skinName).flatMap { $0.isEmpty ? nil : $0 }
+                        ?? (profile?.skinName).flatMap { $0.isEmpty ? nil : $0 }
+                        ?? "default"
+                    let clan = (client?.clan).flatMap { $0.isEmpty ? nil : $0 }
+                        ?? (profile?.clan).flatMap { $0.isEmpty ? nil : $0 }
+                        ?? ""
+                    HStack(alignment: .top, spacing: 10) {
+                        TeeAvatar(
+                            skinName: skinName,
+                            colorBody: client?.colorBody ?? profile?.colorBody,
+                            colorFeet: client?.colorFeet ?? profile?.colorFeet
+                        )
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label(clan.isEmpty ? friend : "\(friend) [\(clan)]",
+                                  systemImage: matches.isEmpty ? "person.crop.circle" : "person.crop.circle.badge.checkmark")
+                            if matches.isEmpty, let date = profile?.date, !date.isEmpty {
+                                Text("上次在线 \(date)").font(.caption).foregroundStyle(.secondary)
+                            }
+                            ForEach(matches) { server in
+                                Button {
+                                    session.start(server: server.id, followName: friend)
+                                } label: {
+                                    HStack {
+                                        Label(server.name, systemImage: "eye")
+                                        if let ping = pings[server.pingAddress] {
+                                            Text(ping < 0 ? "—" : "\(ping) ms").font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                                    .buttonStyle(.borderless)
+                            }
                         }
                     }
                     .contextMenu {
@@ -514,8 +843,19 @@ private struct DemoLibrary: View {
 
 private struct LobbySettings: View {
     @Environment(\.dismiss) private var dismiss
+    let clearPings: () -> Void
     @AppStorage("appearance") private var appearance = 0
     @AppStorage("occupiedOnly") private var occupiedOnly = true
+    @AppStorage("sortByPing") private var sortByPing = false
+    @AppStorage("pingCacheRevision") private var pingCacheRevision = 0
+    @AppStorage("frameRate") private var frameRate = 0
+    @AppStorage("autoSpectate") private var autoSpectate = true
+    @AppStorage("hideHud") private var hideHud = false
+    @AppStorage("vsync") private var vsync = false
+    @AppStorage("playerName") private var playerName = ""
+    @AppStorage("playerClan") private var playerClan = ""
+    @AppStorage("skinSource") private var skinSource = 0
+    @AppStorage("skinUrl") private var skinUrl = ""
 
     var body: some View {
         Form {
@@ -526,7 +866,53 @@ private struct LobbySettings: View {
                     Text("深色").tag(2)
                 }
             }
-            Section("服务器") { Toggle("只显示有玩家的服务器", isOn: $occupiedOnly) }
+            Section("玩家") {
+                TextField("玩家名", text: $playerName)
+                    .onChange(of: playerName) { _, value in
+                        if value.count > 15 { playerName = String(value.prefix(15)) }
+                    }
+                TextField("战队名", text: $playerClan)
+                    .onChange(of: playerClan) { _, value in
+                        if value.count > 11 { playerClan = String(value.prefix(11)) }
+                    }
+            }
+            Section("他人皮肤") {
+                Picker("来源", selection: $skinSource) {
+                    Text("官方").tag(0)
+                    Text("社区").tag(1)
+                    Text("不下载").tag(2)
+                    Text("自定义 URL").tag(3)
+                }
+                if skinSource == 3 {
+                    TextField("https://example.com/skin/", text: $skinUrl)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                }
+                Text("只影响引擎内其他玩家的皮肤下载；大厅好友头像固定走官方皮肤库。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Section("观战") {
+                Toggle("进服自动切自由视角", isOn: $autoSpectate)
+                Toggle("隐藏观战触控 HUD", isOn: $hideHud)
+                Toggle("垂直同步", isOn: $vsync)
+                let rates = supportedFrameRates()
+                Picker("观战与回放帧率", selection: Binding(
+                    get: { rates.contains(frameRate) ? frameRate : rates.first ?? 60 },
+                    set: { frameRate = $0 }
+                )) {
+                    ForEach(rates, id: \.self) { rate in Text("\(rate) Hz").tag(rate) }
+                }
+            }
+            Section("服务器") {
+                Toggle("只显示有玩家的服务器", isOn: $occupiedOnly)
+                Toggle("按 Ping 排序", isOn: $sortByPing)
+                Button("清除 Ping 缓存") {
+                    clearPings()
+                    pingCacheRevision += 1
+                }
+            }
         }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)

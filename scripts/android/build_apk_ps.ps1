@@ -3,12 +3,84 @@ param(
 	[ValidateSet('x86_64', 'arm64-v8a', 'all')]
 	[string]$Abi = 'all',
 	[ValidateSet('Debug', 'RelWithDebInfo', 'Release')]
-	[string]$BuildType = 'RelWithDebInfo'
+	[string]$BuildType = 'RelWithDebInfo',
+	[string]$CMakePath = '',
+	[switch]$Release,
+	[switch]$DryRun
 )
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Set-Location $root
+
+$apkKind = if($Release) { 'release' } else { 'debug' }
+$gradleTask = if($Release) { 'assembleRelease' } else { 'assembleDebug' }
+$apkKey = if($Abi -eq 'all') { 'universal' } else { $Abi }
+$final = "build-android/DDNet-mobile-$apkKey-$apkKind.apk"
+
+if($Release -and $BuildType -eq 'Debug') {
+	throw "-Release cannot be combined with -BuildType Debug."
+}
+
+if($Release) {
+	$missingSigning = @()
+	foreach($name in 'DDNET_KEYSTORE', 'DDNET_KEYSTORE_PASSWORD', 'DDNET_KEY_ALIAS') {
+		if([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+			$missingSigning += $name
+		}
+	}
+	if($missingSigning.Count -gt 0) {
+		throw "Release signing requires environment variables: $($missingSigning -join ', '). Refusing to fall back to debug signing."
+	}
+	$keystorePath = [Environment]::GetEnvironmentVariable('DDNET_KEYSTORE')
+	if(-not (Test-Path -LiteralPath $keystorePath -PathType Leaf)) {
+		throw "DDNET_KEYSTORE does not point to an existing file: $keystorePath"
+	}
+	$env:DDNET_KEYSTORE = (Resolve-Path -LiteralPath $keystorePath).Path
+}
+
+[int]$versionCode = 0
+if([Environment]::GetEnvironmentVariable('DDNET_VERSION_CODE')) {
+	$versionCodeText = [Environment]::GetEnvironmentVariable('DDNET_VERSION_CODE')
+	if(-not [int]::TryParse($versionCodeText, [ref]$versionCode) -or $versionCode -le 0) {
+		throw "DDNET_VERSION_CODE must be a positive integer, got '$versionCodeText'."
+	}
+} else {
+	$versionCode = [int](Get-Date -Format 'yyyyMMdd')
+}
+
+$versionName = '0.3.0-mvp'
+if($Release) {
+	$versionName = [Environment]::GetEnvironmentVariable('DDNET_VERSION_NAME')
+	if([string]::IsNullOrWhiteSpace($versionName)) {
+		$versionName = '1.0.0'
+	} else {
+		$versionName = $versionName.Trim()
+	}
+}
+
+if($DryRun) {
+	Write-Host 'Dry run: no build or signing will be performed.'
+	Write-Host "ABI: $Abi"
+	Write-Host "Gradle task: $gradleTask"
+	Write-Host "Version name: $versionName"
+	Write-Host "Version code: $versionCode"
+	Write-Host "Output: $final"
+	if($Release) {
+		Write-Host 'Signing: release keystore provided via DDNET_KEYSTORE'
+	} else {
+		Write-Host 'Signing: debug keystore'
+	}
+	exit 0
+}
+
+$cmakeExe = $CMakePath
+if(-not $cmakeExe) {
+	$portableCMake = Join-Path $root 'build-android/tools/cmake-py/cmake/data/bin/cmake.exe'
+	$cmakeExe = if(Test-Path $portableCMake) { $portableCMake } else { 'cmake' }
+} elseif(Test-Path $cmakeExe) {
+	$cmakeExe = (Resolve-Path $cmakeExe).Path
+}
 
 function Invoke-Checked([string]$Exe, [string[]]$Arguments) {
 	& $Exe @Arguments
@@ -120,11 +192,10 @@ foreach($name in $selected) {
 		if($target.Neon) {
 			$arguments += '-DANDROID_ARM_NEON=ON'
 		}
-		Invoke-Checked 'cmake' $arguments
-	Invoke-Checked 'cmake' @('--build', $buildDir, '--target', 'game-client', '-j', "$([Environment]::ProcessorCount)")
+		Invoke-Checked $cmakeExe $arguments
+	Invoke-Checked $cmakeExe @('--build', $buildDir, '--target', 'game-client', '-j', "$([Environment]::ProcessorCount)")
 }
 
-$apkKey = if($Abi -eq 'all') { 'universal' } else { $Abi }
 $apkDir = "build-android/project-$apkKey"
 $clientJavaDir = Join-Path $apkDir 'src/main/java/org/ddnet/client'
 if([IO.Directory]::Exists($clientJavaDir)) {
@@ -176,13 +247,10 @@ Copy-Item 'mobile/android/res/*' "$apkDir/src/main/res" -Recurse -Force
 Copy-Item 'other/icons/DDNet_256x256x32.png' "$apkDir/src/main/res/mipmap/ic_launcher.png" -Force
 Copy-Item 'other/icons/DDNet_256x256x32.png' "$apkDir/src/main/res/mipmap/ic_launcher_round.png" -Force
 
-$versionCode = Get-Date -Format 'yyyyMMdd'
 $buildGradle = Get-Content -Raw "$apkDir/build.gradle"
-$buildGradle = $buildGradle.Replace('TW_VERSION_CODE', $versionCode)
-$buildGradle = $buildGradle.Replace('"TW_VERSION_NAME"', '"0.3.0-mvp"')
-$buildGradle = $buildGradle.Replace('TW_KEY_NAME', 'debug.keystore')
-$buildGradle = $buildGradle.Replace('TW_KEY_PW', 'android')
-$buildGradle = $buildGradle.Replace('TW_KEY_ALIAS', 'androiddebugkey')
+$buildGradle = $buildGradle.Replace('TW_VERSION_CODE', "$versionCode")
+$escapedVersionName = $versionName.Replace('\', '\\').Replace('"', '\"').Replace('$', '\$')
+$buildGradle = $buildGradle.Replace('"TW_VERSION_NAME"', '"' + $escapedVersionName + '"')
 [IO.File]::WriteAllText("$apkDir/build.gradle", $buildGradle)
 
 $sdlActivity = "$apkDir/src/main/java/org/libsdl/app/SDLActivity.java"
@@ -231,13 +299,12 @@ foreach($name in $selected) {
 Push-Location $apkDir
 try {
 	Invoke-Checked 'python' @('../../scripts/android/generate_asset_integrity_index.py')
-	Invoke-Checked $gradleBat @('--no-daemon', 'assembleDebug')
+	Invoke-Checked $gradleBat @('--no-daemon', $gradleTask)
 } finally {
 	Pop-Location
 }
 
-$output = Join-Path $apkDir 'build/outputs/apk/debug/DDNet-debug.apk'
-$final = "build-android/DDNet-mobile-$apkKey-debug.apk"
+$output = Join-Path $apkDir "build/outputs/apk/$apkKind/DDNet-$apkKind.apk"
 Copy-Item $output $final -Force
 $size = [math]::Round((Get-Item $final).Length / 1MB, 1)
 Write-Host "APK: $final ($size MB)"

@@ -191,11 +191,16 @@ namespace qm_mobile_spectator
 		return Offset * (Amount / Length);
 	}
 
-	inline vec2 Movement(vec2 Direction, float Zoom, float FrameTime)
+	// 轮盘取景：Direction 是屏幕坐标下的摇杆方向（右 +x，下 +y，与地图世界坐标同向），WorldExtent
+	// 是当前缩放下的可见世界尺寸（与拖动同源，来自 CalcScreenParams）。按轴分别换算，满舵速度即
+	// 每秒 0.9 个可见屏幕，横竖轴都按屏幕比例，斜推不会因宽高比产生偏移。
+	inline vec2 Movement(vec2 Direction, vec2 WorldExtent, float FrameTime)
 	{
-		if(!std::isfinite(FrameTime) || !std::isfinite(Zoom) || Zoom <= 0.0f)
+		if(!std::isfinite(Direction.x) || !std::isfinite(Direction.y) ||
+			!std::isfinite(WorldExtent.x) || !std::isfinite(WorldExtent.y) ||
+			WorldExtent.x <= 0.0f || WorldExtent.y <= 0.0f || !std::isfinite(FrameTime))
 			return vec2(0.0f, 0.0f);
-		return Direction * (1000.0f * Zoom * std::clamp(FrameTime, 0.0f, 0.05f));
+		return Direction * WorldExtent * (0.9f * std::clamp(FrameTime, 0.0f, 0.05f));
 	}
 
 	inline void NeutralizeGameplayInput(CNetObj_PlayerInput &Input)

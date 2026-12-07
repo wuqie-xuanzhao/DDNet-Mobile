@@ -8,19 +8,20 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.hardware.display.DisplayManager
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
-import java.net.DatagramPacket
-import java.net.DatagramSocket
 import java.net.HttpURLConnection
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
@@ -46,6 +47,7 @@ data class ServerInfo(
 	val players: Int,
 	val maxPlayers: Int,
 	val clients: List<ServerClient>,
+	val connectAddress: String = address,
 )
 
 data class FriendPresence(
@@ -139,7 +141,8 @@ object LobbyRepository {
 			val info = item.optJSONObject("info") ?: continue
 			val name = info.optString("name").trim()
 			if(name.isEmpty()) continue
-			val address = pickAddress(item.optJSONArray("addresses")) ?: continue
+			val endpoint = pickAddress(item.optJSONArray("addresses")) ?: continue
+			val address = endpoint.address
 			val communityId = item.optString("community").trim().ifEmpty {
 				inferCommunity(name, info.optString("game_type"))
 			}
@@ -156,6 +159,7 @@ object LobbyRepository {
 				players = players.coerceAtLeast(0),
 				maxPlayers = maxPlayers.coerceAtLeast(0),
 				clients = clients,
+				connectAddress = endpoint.connectAddress,
 			)
 			counts[communityId] = (counts[communityId] ?: 0) + 1
 			online[communityId] = (online[communityId] ?: 0) + players.coerceAtLeast(0)
@@ -190,14 +194,20 @@ object LobbyRepository {
 
 	private fun clientsCount(info: JSONObject): Int = info.optJSONArray("clients")?.length() ?: 0
 
-	private fun pickAddress(addresses: JSONArray?): String? {
+	private data class ServerEndpoint(val address: String, val connectAddress: String)
+
+	private fun pickAddress(addresses: JSONArray?): ServerEndpoint? {
 		if(addresses == null || addresses.length() == 0) return null
-		var fallback: String? = null
+		var fallback: ServerEndpoint? = null
 		for(i in 0 until addresses.length()) {
 			val raw = addresses.optString(i).trim()
 			if(raw.isEmpty()) continue
-			if(raw.startsWith("tw-0.7+udp://")) return raw.substringAfter("://")
-			if(fallback == null) fallback = raw.substringAfter("://")
+			if(raw.startsWith("tw-0.6+udp://")) {
+				return ServerEndpoint(raw.substringAfter("://"), raw)
+			}
+			if(fallback == null && raw.startsWith("tw-0.7+udp://")) {
+				fallback = ServerEndpoint(raw.substringAfter("://"), raw)
+			}
 		}
 		return fallback
 	}
@@ -280,19 +290,32 @@ object DdStatsClient {
 
 class SkinAtlas(val image: ImageBitmap, val grayscale: ImageBitmap?)
 
+internal enum class SkinSource { BUILTIN, USER }
+
+internal data class LocalSkin(val name: String, val source: SkinSource)
+
 object SkinRepository {
 	private const val SKIN_URL = "https://skins.ddnet.org/skin/"
 	private const val SKIN_ASSET_DIR = "asset_integrity_files/data/skins/"
+	private const val USER_SKIN_DIR = "user/skins"
+	private const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
+	private const val SKIN_WIDTH = 256
+	private const val SKIN_HEIGHT = 128
+	private const val MAX_SKIN_NAME_LENGTH = 64
+	private val PNG_SIGNATURE = byteArrayOf(
+		0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+	)
 	private val cache = ConcurrentHashMap<String, SkinAtlas>()
 	private val missing = ConcurrentHashMap.newKeySet<String>()
 
 	suspend fun load(context: Context, skinName: String, needGrayscale: Boolean): SkinAtlas? {
-		val name = sanitize(skinName)
+		val name = sanitize(skinName) ?: return null
 		cache[name]?.let { atlas ->
 			if(!needGrayscale || atlas.grayscale != null) return atlas
 		}
 		return withContext(Dispatchers.IO) {
-			val bitmap = loadBundled(context, name)
+			val bitmap = loadUserSkin(context, name)
+				?: loadBundled(context, name)
 				?: loadRemote(name)
 				?: if(name != "default") loadBundled(context, "default") else null
 			if(bitmap == null) return@withContext cache[name]
@@ -303,11 +326,128 @@ object SkinRepository {
 		}
 	}
 
-	private fun sanitize(skinName: String): String {
-		val cleaned = skinName.trim()
-			.filter { it.isLetterOrDigit() || it == '_' || it == '-' || it == '.' }
-			.take(64)
-		return if(cleaned.isBlank() || cleaned == "." || cleaned == "..") "default" else cleaned
+	internal suspend fun listLocalSkins(context: Context): List<LocalSkin> = withContext(Dispatchers.IO) {
+		val skins = LinkedHashMap<String, LocalSkin>()
+		userSkinDir(context)
+			?.listFiles()
+			.orEmpty()
+			.asSequence()
+			.mapNotNull { it.toLocalSkin(SkinSource.USER) }
+			.sortedBy { it.name.lowercase(Locale.ROOT) }
+			.forEach { skins[it.name] = it }
+
+		val bundled = try {
+			context.assets.list(SKIN_ASSET_DIR).orEmpty()
+		} catch(exception: Exception) {
+			emptyArray()
+		}
+		bundled
+			.asSequence()
+			.mapNotNull { asset ->
+				if(!asset.endsWith(".png", ignoreCase = true)) return@mapNotNull null
+				val stem = asset.dropLast(4)
+				val name = sanitize(stem) ?: return@mapNotNull null
+				if(name != stem) return@mapNotNull null
+				LocalSkin(name, SkinSource.BUILTIN)
+			}
+			.sortedBy { it.name.lowercase(Locale.ROOT) }
+			.forEach { skin ->
+				if(!skins.containsKey(skin.name)) skins[skin.name] = skin
+			}
+
+		skins.values.sortedWith(
+			compareBy<LocalSkin> { it.source != SkinSource.USER }
+				.thenBy { it.name.lowercase(Locale.ROOT) }
+				.thenBy { it.name },
+		)
+	}
+
+	internal suspend fun importUserSkin(context: Context, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+		try {
+			val displayName = context.contentResolver.query(
+				uri,
+				arrayOf(OpenableColumns.DISPLAY_NAME),
+				null,
+				null,
+				null,
+			)?.use { cursor ->
+				if(cursor.moveToFirst()) cursor.getString(0) else null
+			}
+			val rawName = displayName
+				?: uri.lastPathSegment
+				?: throw IllegalArgumentException("无法读取皮肤文件名")
+			val baseName = sanitize(rawName.substringBeforeLast('.'))
+				?: throw IllegalArgumentException("皮肤文件名不合法")
+
+			val bytes = readLimitedSkin(context, uri)
+			validatePng(bytes)
+
+			val folder = userSkinDir(context)
+				?: throw IllegalStateException("无法访问用户皮肤目录")
+			if(!folder.isDirectory && !folder.mkdirs()) {
+				throw IllegalStateException("无法创建用户皮肤目录")
+			}
+			val importedName = uniqueSkinName(folder, baseName)
+			val target = File(folder, "$importedName.png")
+			val temporary = File.createTempFile(".skin-", ".tmp", folder)
+			try {
+				temporary.outputStream().use { output -> output.write(bytes) }
+				if(!temporary.renameTo(target)) {
+					throw IllegalStateException("无法保存皮肤文件")
+				}
+			} finally {
+				temporary.delete()
+			}
+			cache.remove(importedName)
+			missing.remove(importedName)
+			Result.success(importedName)
+		} catch(exception: CancellationException) {
+			throw exception
+		} catch(exception: Exception) {
+			Result.failure(IllegalStateException(exception.message ?: "导入皮肤失败", exception))
+		}
+	}
+
+	internal suspend fun deleteUserSkin(context: Context, name: String): Boolean = withContext(Dispatchers.IO) {
+		val safeName = sanitize(name) ?: return@withContext false
+		val folder = userSkinDir(context) ?: return@withContext false
+		val root = folder.canonicalFile
+		val target = File(root, "$safeName.png").canonicalFile
+		if(target.parentFile != root || !target.isFile) return@withContext false
+		val deleted = target.delete()
+		if(deleted) {
+			cache.remove(safeName)
+			missing.remove(safeName)
+		}
+		deleted
+	}
+
+	private fun sanitize(skinName: String): String? {
+		val filtered = buildString {
+			var previousSpace = false
+			for(raw in skinName.trim()) {
+				if(raw == '/' || raw == '\\' || raw.isISOControl() ||
+					raw in "|:*?<>\"") {
+					continue
+				}
+				val character = if(raw.isWhitespace()) ' ' else raw
+				if(character == ' ') {
+					if(isNotEmpty() && !previousSpace) {
+						append(character)
+						previousSpace = true
+					}
+				} else {
+					append(character)
+					previousSpace = false
+				}
+			}
+		}
+		var cleaned = filtered.trim().trimEnd('.')
+		while(cleaned.contains("..")) {
+			cleaned = cleaned.replace("..", ".")
+		}
+		cleaned = cleaned.take(MAX_SKIN_NAME_LENGTH).trim().trimEnd('.')
+		return cleaned.takeIf { it.isNotEmpty() && it != "." && it != ".." }
 	}
 
 	private fun loadBundled(context: Context, name: String): Bitmap? {
@@ -320,9 +460,19 @@ object SkinRepository {
 		}
 	}
 
+	private fun loadUserSkin(context: Context, name: String): Bitmap? {
+		val file = userSkinDir(context)?.resolve("$name.png") ?: return null
+		if(!file.isFile) return null
+		return try {
+			file.inputStream().use { stream -> BitmapFactory.decodeStream(stream) }
+		} catch(exception: Exception) {
+			null
+		}
+	}
+
 	private fun loadRemote(name: String): Bitmap? {
 		if(missing.contains(name)) return null
-		val encoded = URLEncoder.encode(name, "UTF-8")
+		val encoded = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
 		val connection = (URL(SKIN_URL + encoded + ".png").openConnection() as HttpURLConnection).apply {
 			connectTimeout = 8_000
 			readTimeout = 15_000
@@ -351,81 +501,297 @@ object SkinRepository {
 		Canvas(output).drawBitmap(source, 0f, 0f, paint)
 		return output
 	}
+
+	private fun userSkinDir(context: Context): File? =
+		context.getExternalFilesDir(null)?.resolve(USER_SKIN_DIR)
+
+	private fun File.toLocalSkin(source: SkinSource): LocalSkin? {
+		if(!isFile || !name.endsWith(".png", ignoreCase = true)) return null
+		val stem = name.dropLast(4)
+		val cleanName = sanitize(stem) ?: return null
+		if(cleanName != stem) return null
+		return LocalSkin(cleanName, source)
+	}
+
+	private fun readLimitedSkin(context: Context, uri: Uri): ByteArray {
+		val input = context.contentResolver.openInputStream(uri)
+			?: throw IllegalArgumentException("无法打开所选文件")
+		return input.use { stream ->
+			val output = ByteArrayOutputStream()
+			val buffer = ByteArray(16 * 1024)
+			var total = 0
+			while(true) {
+				val read = stream.read(buffer)
+				if(read < 0) break
+				total += read
+				if(total > MAX_IMPORT_BYTES) {
+					throw IllegalArgumentException("皮肤文件不能超过 2 MiB")
+				}
+				output.write(buffer, 0, read)
+			}
+			output.toByteArray()
+		}
+	}
+
+	private fun validatePng(bytes: ByteArray) {
+		if(bytes.size < 24 || !bytes.copyOfRange(0, PNG_SIGNATURE.size).contentEquals(PNG_SIGNATURE)) {
+			throw IllegalArgumentException("请选择有效的 PNG 皮肤文件")
+		}
+		val headerLength = readBigEndianInt(bytes, 8)
+		val headerType = String(bytes, 12, 4, Charsets.US_ASCII)
+		if(headerLength != 13 || headerType != "IHDR") {
+			throw IllegalArgumentException("PNG 文件缺少 IHDR 头")
+		}
+		val width = readBigEndianInt(bytes, 16)
+		val height = readBigEndianInt(bytes, 20)
+		if(width != SKIN_WIDTH || height != SKIN_HEIGHT) {
+			throw IllegalArgumentException(
+				"皮肤尺寸必须为 ${SKIN_WIDTH}×${SKIN_HEIGHT}（0.6），当前为 ${width}×${height}",
+			)
+		}
+	}
+
+	private fun readBigEndianInt(bytes: ByteArray, offset: Int): Int =
+		((bytes[offset].toInt() and 0xFF) shl 24) or
+			((bytes[offset + 1].toInt() and 0xFF) shl 16) or
+			((bytes[offset + 2].toInt() and 0xFF) shl 8) or
+			(bytes[offset + 3].toInt() and 0xFF)
+
+	private fun uniqueSkinName(folder: File, baseName: String): String {
+		var candidate = baseName
+		var suffix = 2
+		while(File(folder, "$candidate.png").exists()) {
+			val stem = baseName.take(MAX_SKIN_NAME_LENGTH - 8).trim().trimEnd('.')
+			candidate = "$stem ($suffix)"
+			suffix++
+		}
+		return candidate
+	}
 }
 
 object ServerPing {
-	private val GET_INFO = byteArrayOf(
-		0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(),
-		'g'.code.toByte(), 'i'.code.toByte(), 'e'.code.toByte(), '3'.code.toByte(),
-	)
-
 	suspend fun ping(address: String, timeoutMs: Int = 1_200): Int? = withContext(Dispatchers.IO) {
-		val (host, port) = splitAddress(address) ?: return@withContext null
-		val socket = if(host.contains(':')) {
-			DatagramSocket()
-		} else {
-			DatagramSocket(0, InetAddress.getByName("0.0.0.0"))
-		}
+		if(address.isBlank()) return@withContext null
+		val request = SpectatorNative.pingStart(address, timeoutMs)
+		if(request == 0L) return@withContext null
 		try {
-			socket.soTimeout = timeoutMs
-			val token = (System.nanoTime() and 0xFF).toInt()
-			val request = ByteArray(6) { 0xFF.toByte() } + GET_INFO + byteArrayOf(token.toByte())
-			val target = InetSocketAddress(InetAddress.getByName(host), port)
-			val start = System.nanoTime()
-			socket.send(DatagramPacket(request, request.size, target))
-			val buffer = ByteArray(2048)
-			val response = DatagramPacket(buffer, buffer.size)
-			val deadline = start + timeoutMs * 1_000_000L
 			while(true) {
-				val remaining = (deadline - System.nanoTime()) / 1_000_000L
-				if(remaining <= 0) return@withContext null
-				socket.soTimeout = remaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-				response.setLength(buffer.size)
-				socket.receive(response)
-				if(response.length < 15) continue
-				val data = response.data
-				if(data[6] != 0xFF.toByte() || data[7] != 0xFF.toByte() ||
-					data[8] != 0xFF.toByte() || data[9] != 0xFF.toByte() ||
-					data[10] != 'i'.code.toByte() || data[11] != 'n'.code.toByte() ||
-					data[12] != 'f'.code.toByte() || data[13] != '3'.code.toByte()) {
-					continue
-				}
-				var end = 14
-				while(end < response.length && data[end] != 0.toByte()) end++
-				val receivedToken = String(data, 14, end - 14, Charsets.US_ASCII).toIntOrNull()
-				if(receivedToken == token) {
-					val elapsed = ((System.nanoTime() - start) / 1_000_000L).toInt()
-					return@withContext elapsed
+				val snapshot = SpectatorNative.pingPoll(request)
+				when(snapshot.state) {
+					SpectatorNative.PING_STATE_READY -> return@withContext snapshot.latencyMs
+					SpectatorNative.PING_STATE_PENDING -> delay(10)
+					else -> return@withContext null
 				}
 			}
 			@Suppress("UNREACHABLE_CODE")
 			null
-		} catch(exception: SocketTimeoutException) {
-			null
-		} catch(exception: Exception) {
-			null
+		} catch(exception: CancellationException) {
+			throw exception
 		} finally {
-			socket.close()
+			SpectatorNative.pingCancel(request)
+			SpectatorNative.pingDestroy(request)
 		}
+	}
+}
+
+internal data class SpectatorSettingsSnapshot(
+	val frameRate: Int,
+	val autoSpectate: Boolean,
+	val hideHud: Boolean,
+	val vsync: Boolean,
+)
+
+internal data class SpectatorPingSnapshot(
+	val state: Int,
+	val latencyMs: Int,
+)
+
+internal object SpectatorNative {
+	const val PING_STATE_PENDING = 0
+	const val PING_STATE_READY = 1
+	const val PING_STATE_TIMEOUT = 2
+	const val PING_STATE_CANCELLED = 3
+	const val PING_STATE_FAILED = 4
+
+	const val RCON_STATE_IDLE = 0
+	const val RCON_STATE_CONNECTING = 1
+	const val RCON_STATE_JOINING = 2
+	const val RCON_STATE_READY = 3
+	const val RCON_STATE_AUTHENTICATING = 4
+	const val RCON_STATE_AUTHENTICATED = 5
+	const val RCON_STATE_DISCONNECTED = 6
+	const val RCON_STATE_AUTH_FAILED = 7
+	const val RCON_STATE_FAILED = 8
+	const val RCON_STATE_TIMEOUT = 9
+
+	private const val SETTINGS_COMMAND_SET_FRAME_RATE = 1
+	private const val SETTINGS_COMMAND_SET_AUTO_SPECTATE = 2
+	private const val SETTINGS_COMMAND_SET_HIDE_HUD = 3
+	private const val SETTINGS_COMMAND_SET_VSYNC = 4
+	private const val STATUS_OK = 0
+
+	init {
+		System.loadLibrary("DDNet")
 	}
 
-	private fun splitAddress(address: String): Pair<String, Int>? {
-		if(address.isBlank()) return null
-		if(address.startsWith("[")) {
-			val end = address.indexOf(']')
-			if(end < 0) return null
-			val host = address.substring(1, end)
-			val port = address.substring(end + 1).removePrefix(":").toIntOrNull() ?: 8303
-			return host to port
-		}
-		val first = address.indexOf(':')
-		val last = address.lastIndexOf(':')
-		if(last < 0) return address to 8303
-		if(first in 1 until last) {
-			return address to 8303
-		}
-		val host = address.substring(0, last)
-		val port = address.substring(last + 1).toIntOrNull() ?: 8303
-		return host to port
+	private val handle: Long by lazy {
+		val value = nativeSpectatorCreate()
+		check(value != 0L) { "无法创建 spectator 句柄" }
+		value
 	}
+	private var settingsInitialized = false
+
+	@Synchronized
+	fun initializeSettings(frameRate: Int, autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
+		if(!settingsInitialized) {
+			check(
+				nativeSpectatorSettingsInit(handle, frameRate, autoSpectate, hideHud, vsync) == STATUS_OK,
+			) { "初始化 spectator 设置失败" }
+			settingsInitialized = true
+		}
+		return settingsSnapshot()
+	}
+
+	@Synchronized
+	fun commitSettings(frameRate: Int, autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
+		check(nativeSpectatorSettingsCommand(handle, SETTINGS_COMMAND_SET_FRAME_RATE, frameRate) == STATUS_OK) {
+			"设置帧率失败"
+		}
+		check(nativeSpectatorSettingsCommand(handle, SETTINGS_COMMAND_SET_AUTO_SPECTATE, if(autoSpectate) 1 else 0) == STATUS_OK) {
+			"设置自动观战失败"
+		}
+		check(nativeSpectatorSettingsCommand(handle, SETTINGS_COMMAND_SET_HIDE_HUD, if(hideHud) 1 else 0) == STATUS_OK) {
+			"设置 HUD 失败"
+		}
+		check(nativeSpectatorSettingsCommand(handle, SETTINGS_COMMAND_SET_VSYNC, if(vsync) 1 else 0) == STATUS_OK) {
+			"设置垂直同步失败"
+		}
+		settingsInitialized = true
+		return settingsSnapshot()
+	}
+
+	@Synchronized
+	fun settingsSnapshot(): SpectatorSettingsSnapshot {
+		val values = checkNotNull(nativeSpectatorSettingsSnapshot(handle)) { "读取 spectator 设置失败" }
+		check(values.size >= 4) { "spectator 设置快照不完整" }
+		return SpectatorSettingsSnapshot(
+			frameRate = values[0],
+			autoSpectate = values[1] != 0,
+			hideHud = values[2] != 0,
+			vsync = values[3] != 0,
+		)
+	}
+
+	fun pingStart(address: String, timeoutMs: Int): Long =
+		nativeSpectatorPingStart(handle, address.toByteArray(Charsets.UTF_8), timeoutMs)
+
+	fun pingPoll(request: Long): SpectatorPingSnapshot {
+		val values = nativeSpectatorPingPoll(request)
+		if(values == null || values.size < 3) {
+			return SpectatorPingSnapshot(PING_STATE_FAILED, -1)
+		}
+		return SpectatorPingSnapshot(values[1], values[2])
+	}
+
+	fun pingCancel(request: Long) {
+		nativeSpectatorPingCancel(request)
+	}
+
+	fun pingDestroy(request: Long) {
+		nativeSpectatorPingDestroy(request)
+	}
+
+	data class RconSnapshot(
+		val state: Int,
+		val connected: Boolean,
+		val revision: Long,
+	)
+
+	data class RconPlayer(
+		val id: Int,
+		val flags: Int,
+		val name: String,
+		val address: String,
+		val client: String,
+	)
+
+	fun rconConnect(address: String, timeoutMs: Int = 5_000): Int =
+		nativeSpectatorRconConnect(handle, address.toByteArray(Charsets.UTF_8), timeoutMs)
+
+	fun rconAuth(username: String, password: String): Int =
+		nativeSpectatorRconAuth(
+			handle,
+			username.toByteArray(Charsets.UTF_8),
+			password.toByteArray(Charsets.UTF_8),
+		)
+
+	fun rconExecute(command: String): Int =
+		nativeSpectatorRconExecute(handle, command.toByteArray(Charsets.UTF_8))
+
+	fun rconStatus(): Int = nativeSpectatorRconStatus(handle)
+
+	fun rconDisconnect(): Int = nativeSpectatorRconDisconnect(handle)
+
+	fun rconSnapshot(): RconSnapshot? {
+		val values = nativeSpectatorRconSnapshot(handle) ?: return null
+		if(values.size < 4 || values[0].toInt() != STATUS_OK) {
+			return null
+		}
+		return RconSnapshot(values[1].toInt(), values[2] != 0L, values[3])
+	}
+
+	fun rconServerAddress(): String =
+		nativeSpectatorRconServerAddress(handle)?.toString(Charsets.UTF_8) ?: ""
+
+	fun rconLastError(): String =
+		nativeSpectatorRconLastError(handle)?.toString(Charsets.UTF_8) ?: ""
+
+	fun rconPollLog(maxBytes: Int = 8_192): String =
+		nativeSpectatorRconPollLog(handle, maxBytes)?.toString(Charsets.UTF_8) ?: ""
+
+	fun rconPlayers(): List<RconPlayer> =
+		(nativeSpectatorRconPlayers(handle)?.toString(Charsets.UTF_8) ?: "")
+			.lineSequence()
+			.filter { it.isNotBlank() }
+			.mapNotNull { line ->
+				val parts = line.split('\t', limit = 5)
+				if(parts.size < 5) return@mapNotNull null
+				RconPlayer(
+					id = parts[0].toIntOrNull() ?: return@mapNotNull null,
+					flags = parts[1].toIntOrNull() ?: 0,
+					name = parts[2],
+					address = parts[3],
+					client = parts[4],
+				)
+			}
+			.toList()
+
+	fun rconPlayersComplete(): Boolean = nativeSpectatorRconPlayersComplete(handle)
+
+	private external fun nativeSpectatorCreate(): Long
+	private external fun nativeSpectatorDestroy(handle: Long)
+	private external fun nativeSpectatorSettingsInit(
+		handle: Long,
+		frameRate: Int,
+		autoSpectate: Boolean,
+		hideHud: Boolean,
+		vsync: Boolean,
+	): Int
+	private external fun nativeSpectatorSettingsCommand(handle: Long, command: Int, value: Int): Int
+	private external fun nativeSpectatorSettingsSnapshot(handle: Long): IntArray?
+	private external fun nativeSpectatorPingStart(handle: Long, address: ByteArray, timeoutMs: Int): Long
+	private external fun nativeSpectatorPingPoll(request: Long): IntArray?
+	private external fun nativeSpectatorPingCancel(request: Long): Int
+	private external fun nativeSpectatorPingDestroy(request: Long)
+	private external fun nativeSpectatorRconConnect(handle: Long, address: ByteArray, timeoutMs: Int): Int
+	private external fun nativeSpectatorRconAuth(handle: Long, username: ByteArray, password: ByteArray): Int
+	private external fun nativeSpectatorRconExecute(handle: Long, command: ByteArray): Int
+	private external fun nativeSpectatorRconStatus(handle: Long): Int
+	private external fun nativeSpectatorRconDisconnect(handle: Long): Int
+	private external fun nativeSpectatorRconSnapshot(handle: Long): LongArray?
+	private external fun nativeSpectatorRconServerAddress(handle: Long): ByteArray?
+	private external fun nativeSpectatorRconLastError(handle: Long): ByteArray?
+	private external fun nativeSpectatorRconPollLog(handle: Long, maxBytes: Int): ByteArray?
+	private external fun nativeSpectatorRconPlayers(handle: Long): ByteArray?
+	private external fun nativeSpectatorRconPlayersComplete(handle: Long): Boolean
 }

@@ -6784,7 +6784,10 @@ public:
 		uint8_t *pData = pCommand->m_pData;
 
 		if(!CreateTextureCMD(Slot, Width, Height, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, Flags, pData))
+		{
+			log_error("gfx/vulkan", "Failed to create texture slot=%d size=%dx%d flags=0x%x", Slot, Width, Height, Flags);
 			return false;
+		}
 
 		free(pData);
 

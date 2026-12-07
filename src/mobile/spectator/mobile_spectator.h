@@ -54,10 +54,47 @@ class CQmMobileSpectator : public CComponent
 	std::optional<IInput::CTouchFinger> m_IslandFinger;
 	// 上一帧按文字量出来的岛体矩形：宽度自适应，两侧不留空白。
 	CUIRect m_IslandRect{};
+#if defined(CONF_PLATFORM_ANDROID)
+	// Android 回放控制条：暂停/倍速/进度/关闭。只在 Android 编译，避免与
+	// HarmonyOS 的 Game.ets 原生控制条重复。
+	struct SQmAndroidDemoBarLayout
+	{
+		CUIRect m_Bar;
+		CUIRect m_Pause;
+		CUIRect m_CurrentTime;
+		CUIRect m_Seek;
+		CUIRect m_SeekHit;
+		CUIRect m_TotalTime;
+		CUIRect m_Speed;
+		CUIRect m_Close;
+	};
+	struct SQmAndroidLoadingLayout
+	{
+		CUIRect m_Card;
+		CUIRect m_Return;
+	};
+	SQmAndroidDemoBarLayout AndroidDemoBarLayout(vec2 Screen) const;
+	void RenderAndroidDemoBar(const vec2 &Screen);
+	void HandleAndroidDemoBarTouch(std::vector<IInput::CTouchFingerState> &vFingers, const vec2 &Screen);
+	bool AndroidLoadingOverlayVisible() const;
+	SQmAndroidLoadingLayout AndroidLoadingLayout(vec2 Screen) const;
+	void RenderAndroidLoadingOverlay(const vec2 &Screen);
+	void HandleAndroidLoadingTouch(std::vector<IInput::CTouchFingerState> &vFingers, const vec2 &Screen);
+	std::vector<IInput::CTouchFinger> m_vDemoBarPreviousFingers;
+	std::vector<IInput::CTouchFinger> m_vDemoBarFingers;
+	std::optional<IInput::CTouchFinger> m_DemoSeekFinger;
+	float m_DemoSeekPreview = -1.0f;
+#endif
 
 	bool FreeViewActive() const;
 	vec2 ScreenSize() const;
 	void PerformAction(int Action);
+	// 原生浮层动作只在这里消费，保证 Client()/GameClient() 始终在游戏线程访问。
+	void ProcessMenuActions();
+	// 原生 demo 控制条动作同样只在游戏线程消费。
+	void ProcessDemoActions();
+	void UpdateMobileDemoSnapshot();
+	void UpdateMobileGameStatus();
 
 public:
 	int Sizeof() const override { return sizeof(*this); }
