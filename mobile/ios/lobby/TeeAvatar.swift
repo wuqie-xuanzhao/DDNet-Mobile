@@ -130,13 +130,16 @@ struct TeeAvatar: View {
         let feetTint = customColors ? skinColor(colorFeet) : nil
 
         func part(_ cx: CGFloat, _ cy: CGFloat, _ width: CGFloat, _ height: CGFloat,
-                  _ sx: CGFloat, _ sy: CGFloat, _ tint: Color?, flip: Bool = false) {
+                  _ sx: CGFloat, _ sy: CGFloat, _ sw: CGFloat, _ sh: CGFloat,
+                  _ tint: Color?, flip: Bool = false) {
             let dest = CGRect(
                 x: (32 + cx - width / 2) * scale,
                 y: (37.865 + cy - height / 2) * scale,
                 width: width * scale,
                 height: height * scale
             )
+            let scaleX = dest.width / sw
+            let scaleY = dest.height / sh
             context.drawLayer { layer in
                 layer.clip(to: Path(dest))
                 if let tint { layer.addFilter(.colorMultiply(tint)) }
@@ -146,23 +149,23 @@ struct TeeAvatar: View {
                         .translatedBy(x: -dest.midX, y: 0)
                 }
                 layer.draw(image, in: CGRect(
-                    x: dest.minX - sx * scale,
-                    y: dest.minY - sy * scale,
-                    width: 256 * scale,
-                    height: 128 * scale
+                    x: dest.minX - sx * scaleX,
+                    y: dest.minY - sy * scaleY,
+                    width: 256 * scaleX,
+                    height: 128 * scaleY
                 ))
             }
         }
 
-        part(-7, 10, 64, 32, 192, 64, feetTint)
-        part(0, -4, 64, 64, 96, 0, bodyTint)
-        part(7, 10, 64, 32, 192, 64, feetTint)
+        part(-7, 10, 64, 32, 192, 64, 64, 32, feetTint)
+        part(0, -4, 64, 64, 96, 0, 96, 96, bodyTint)
+        part(7, 10, 64, 32, 192, 64, 64, 32, feetTint)
 
-        part(-7, 10, 64, 32, 192, 32, feetTint)
-        part(0, -4, 64, 64, 0, 0, bodyTint)
-        part(3.84, -7.2, 25.6, 25.6, 64, 96, bodyTint)
-        part(12.16, -7.2, 25.6, 25.6, 64, 96, bodyTint, flip: true)
-        part(7, 10, 64, 32, 192, 32, feetTint)
+        part(-7, 10, 64, 32, 192, 32, 64, 32, feetTint)
+        part(0, -4, 64, 64, 0, 0, 96, 96, bodyTint)
+        part(3.84, -7.2, 25.6, 25.6, 64, 96, 32, 32, bodyTint)
+        part(12.16, -7.2, 25.6, 25.6, 64, 96, 32, 32, bodyTint, flip: true)
+        part(7, 10, 64, 32, 192, 32, 64, 32, feetTint)
     }
 
     private func skinColor(_ value: Int?) -> Color? {

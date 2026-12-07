@@ -67,6 +67,7 @@ private struct LobbyRoot: View {
     @AppStorage("appearance") private var appearance = 0
     @ObservedObject var session: LobbySession
     private static var testOverlayShown = false
+    private static var testSessionStarted = false
 
     var body: some View {
         LobbyTabs()
@@ -74,7 +75,14 @@ private struct LobbyRoot: View {
             .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
             .onAppear {
                 let environment = ProcessInfo.processInfo.environment
-                NSLog("QmOverlay env=%@ shown=%@", environment["QM_SHOW_OVERLAY"] ?? "nil", "\(Self.testOverlayShown)")
+                if !Self.testSessionStarted, let server = environment["QM_TEST_SERVER"], !server.isEmpty {
+                    Self.testSessionStarted = true
+                    session.start(server: server)
+                }
+                if !Self.testOverlayShown, let delay = Double(environment["QM_SHOW_OVERLAY_AFTER"] ?? "") {
+                    Self.testOverlayShown = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { ddnetShowSpectatorOverlay() }
+                }
                 if !Self.testOverlayShown, environment["QM_SHOW_OVERLAY"] == "1" {
                     Self.testOverlayShown = true
                     ddnetShowSpectatorOverlay()
@@ -175,6 +183,16 @@ struct LobbyTabs: View {
         }
         .sheet(isPresented: $settings) {
             NavigationStack { LobbySettings(clearPings: { pings.removeAll() }) }
+        }
+        .task {
+            guard let tab = ProcessInfo.processInfo.environment["QM_TEST_TAB"] else { return }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            switch tab {
+            case "friends": selectedTab = .friends
+            case "community": selectedTab = .community
+            case "demos": selectedTab = .demos
+            default: break
+            }
         }
     }
 }

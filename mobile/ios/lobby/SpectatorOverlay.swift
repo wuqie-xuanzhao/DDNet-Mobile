@@ -3,15 +3,19 @@ import UIKit
 
 @_cdecl("DDNetShowSpectatorOverlay")
 func ddnetShowSpectatorOverlay() {
-    DispatchQueue.main.async {
-        SpectatorOverlayPresenter.shared.show()
+    if Thread.isMainThread {
+        MainActor.assumeIsolated { SpectatorOverlayPresenter.shared.show() }
+    } else {
+        DispatchQueue.main.async { SpectatorOverlayPresenter.shared.show() }
     }
 }
 
 @_cdecl("DDNetHideSpectatorOverlay")
 func ddnetHideSpectatorOverlay() {
-    DispatchQueue.main.async {
-        SpectatorOverlayPresenter.shared.hide()
+    if Thread.isMainThread {
+        MainActor.assumeIsolated { SpectatorOverlayPresenter.shared.hide() }
+    } else {
+        DispatchQueue.main.async { SpectatorOverlayPresenter.shared.hide() }
     }
 }
 
@@ -21,15 +25,19 @@ final class SpectatorOverlayPresenter {
 
     private weak var presented: UIViewController?
 
-    func show() {
-        NSLog("QmOverlay show called")
+    func show(attempt: Int = 0) {
         guard presented == nil else { return }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else {
             return
         }
         guard let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first,
-              let root = window.rootViewController else {
+              let root = window.rootViewController,
+              root.view.window != nil,
+              root.presentedViewController == nil else {
+            if attempt < 30 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.show(attempt: attempt + 1) }
+            }
             return
         }
         let host = UIHostingController(rootView: AnyView(
@@ -52,6 +60,7 @@ final class SpectatorOverlayPresenter {
 private struct SpectatorOverlayView: View {
     let close: () -> Void
 
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var settingsOpen = false
     @State private var rconOpen = false
     @State private var hideHud = DDNetIosMenuHideHud() != 0
@@ -72,34 +81,59 @@ private struct SpectatorOverlayView: View {
     }
 
     var body: some View {
-        if ProcessInfo.processInfo.environment["QM_OVERLAY_PROBE"] == "1" {
-            Color.red.ignoresSafeArea()
-        } else {
-            ZStack {
-                Color.red.ignoresSafeArea()
-                if #available(iOS 26.0, *) {
-                    GlassEffectContainer(spacing: 14) { card }
-                } else {
-                    card
-                }
+        ZStack {
+            Color.black.opacity(0.35).ignoresSafeArea()
+            if #available(iOS 26.0, *) {
+                GlassEffectContainer(spacing: 14) { card }
+            } else {
+                card
             }
-            .preferredColorScheme(.dark)
-            .sheet(isPresented: $settingsOpen) { settings }
-            .sheet(isPresented: $rconOpen) {
-                RconView(initialAddress: serverAddress) { rconOpen = false }
-            }
+        }
+        .preferredColorScheme(.dark)
+        .sheet(isPresented: $settingsOpen) { settings }
+        .sheet(isPresented: $rconOpen) {
+            RconView(initialAddress: serverAddress) { rconOpen = false }
         }
     }
 
     private var card: some View {
-        VStack(spacing: 10) {
+        Group {
+            if verticalSizeClass == .compact {
+                HStack(alignment: .top, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        titleBlock
+                        disconnectButton
+                    }
+                    .frame(width: 250)
+                    primaryButtons
+                }
+            } else {
+                VStack(spacing: 10) {
+                    titleBlock
+                    primaryButtons
+                    disconnectButton
+                }
+            }
+        }
+        .padding(22)
+        .frame(maxWidth: 620)
+        .qmGlassCard(cornerRadius: 30)
+        .padding(24)
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
             Text("观战菜单")
                 .font(.title2.weight(.semibold))
-                .frame(maxWidth: .infinity, alignment: .leading)
             Text("关闭浮层后继续观战。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var primaryButtons: some View {
+        VStack(spacing: 10) {
             menuButton("继续观战", filled: true) { close() }
             menuButton("F1 控制台") {
                 DDNetIosMenuAction(1)
@@ -110,15 +144,14 @@ private struct SpectatorOverlayView: View {
                 rconOpen = true
             }
             menuButton("观战设置") { settingsOpen = true }
-            menuButton("断开连接 / 退出", destructive: true) {
-                DDNetIosMenuAction(2)
-                close()
-            }
         }
-        .padding(22)
-        .frame(maxWidth: 560)
-        .qmGlassCard(cornerRadius: 30)
-        .padding(24)
+    }
+
+    private var disconnectButton: some View {
+        menuButton("断开连接 / 退出", destructive: true) {
+            DDNetIosMenuAction(2)
+            close()
+        }
     }
 
     private var settings: some View {

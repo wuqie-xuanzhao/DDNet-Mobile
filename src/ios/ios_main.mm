@@ -110,9 +110,7 @@ bool TakeIosSession(CIosSession &Session)
 	if(gs_PendingSession.m_Server.empty() && gs_PendingSession.m_Demo.empty())
 		return false;
 	Session = std::exchange(gs_PendingSession, CIosSession{});
-	dispatch_async(dispatch_get_main_queue(), ^{
-		DDNetHideSpectatorOverlay();
-	});
+	DDNetHideSpectatorOverlay();
 	SDL_ShowWindow(gs_pGameWindow);
 	gs_pLobbyWindow.hidden = YES;
 	if(@available(iOS 16.0, *))
@@ -125,9 +123,7 @@ void EndIosSession(const char *pError)
 {
 	if(!gs_pLobbyWindow || IosLobbyVisible())
 		return;
-	dispatch_async(dispatch_get_main_queue(), ^{
-		DDNetHideSpectatorOverlay();
-	});
+	DDNetHideSpectatorOverlay();
 	[gs_pLobbyWindow makeKeyAndVisible];
 	SDL_HideWindow(gs_pGameWindow);
 	if(@available(iOS 16.0, *))
