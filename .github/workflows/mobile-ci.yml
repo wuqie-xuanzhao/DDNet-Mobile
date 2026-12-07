@@ -1,0 +1,130 @@
+name: Mobile CI
+
+on:
+  pull_request:
+  push:
+    branches: [mobile-mvp]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Whitespace and conflict check
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="origin/${{ github.base_ref || 'mobile-mvp' }}"
+          if ! git rev-parse --verify "$base" >/dev/null 2>&1; then
+            base="HEAD~1"
+          fi
+          git diff --check "$base"...HEAD
+
+      - name: Secret guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -nE "storePassword[[:space:]]*['\"][^'\"]+|keyPassword[[:space:]]*['\"][^'\"]+" \
+              mobile/harmonyos/lobby/build-profile.json5; then
+            echo "Plain-text signing password found in build-profile.json5"
+            exit 1
+          fi
+          if find . -path ./.git -prune -o \( -name '*.jks' -o -name '*.keystore' \) -print | grep -q .; then
+            echo "Keystore file must not be committed"
+            exit 1
+          fi
+
+      - name: Required mobile files
+        shell: bash
+        run: |
+          set -euo pipefail
+          for path in \
+            src/mobile/spectator/spectator_api.h \
+            src/mobile/spectator/mobile_spectator.cpp \
+            mobile/android/java/org/ddnet/client/SpectatorMenuActivity.kt \
+            mobile/harmonyos/lobby/entry/src/main/ets/pages/Game.ets \
+            mobile/ios/lobby/LobbyApp.swift; do
+            test -f "$path" || { echo "missing $path"; exit 1; }
+          done
+
+  android:
+    name: android-arm64
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            build-android/tools/gradle-9.3.1
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-9.3.1-${{ hashFiles('mobile/android/build.gradle', 'mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+
+      - name: Build arm64 APK
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME.StartsWith('v')) {
+            "DDNET_VERSION_NAME=$($env:GITHUB_REF_NAME.Substring(1))" | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
+          .\scripts\android\build_apk_ps.ps1 -Abi arm64-v8a -BuildType RelWithDebInfo
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DDNet-mobile-arm64-debug
+          path: build-android/DDNet-mobile-arm64-v8a-debug.apk
+          if-no-files-found: error
+
+  release:
+    name: preview-release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: android
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DDNet-mobile-arm64-debug
+          path: dist
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/*.apk --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            prerelease=()
+            case "$tag" in *-*) prerelease=(--prerelease) ;; esac
+            gh release create "$tag" dist/*.apk \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "DDNet Mobile $tag" \
+              --generate-notes "${prerelease[@]}"
+          fi

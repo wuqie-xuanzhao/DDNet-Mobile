@@ -50,13 +50,11 @@ if([Environment]::GetEnvironmentVariable('DDNET_VERSION_CODE')) {
 }
 
 $versionName = '0.3.0-mvp'
-if($Release) {
-	$versionName = [Environment]::GetEnvironmentVariable('DDNET_VERSION_NAME')
-	if([string]::IsNullOrWhiteSpace($versionName)) {
-		$versionName = '1.0.0'
-	} else {
-		$versionName = $versionName.Trim()
-	}
+$versionNameOverride = [Environment]::GetEnvironmentVariable('DDNET_VERSION_NAME')
+if(-not [string]::IsNullOrWhiteSpace($versionNameOverride)) {
+	$versionName = $versionNameOverride.Trim()
+} elseif($Release) {
+	$versionName = '1.0.0'
 }
 
 if($DryRun) {

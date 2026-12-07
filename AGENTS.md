@@ -29,7 +29,8 @@
 
 - 工作树：`E:\Coding\DDNet\DDNet-Mobile`
 - 分支：`mobile-mvp`
-- `origin` 是当前开发 fork；`upstream` 指向官方 DDNet，只读，不直接 push。
+- `origin` 是独立公开仓库（非 fork）；`upstream` 指向官方 DDNet，只读，不直接 push，也不向上游提交 PR。
+- 子模块 `ddnet-libs` 指向 `https://github.com/wuqie-xuanzhao/ddnet-mobile-libs`（独立公开镜像，非 fork）；子模块内 `upstream` 保留 `https://github.com/ddnet/ddnet-libs` 只读地址。
 - 不新建工作树；改动、构建、提交都留在本工作树。
 - 未明确要求不要 `commit` / `push`；提交前先 `git status` + `git diff`，只按精确路径暂存。
 - `build-android/`、`mobile/harmonyos/lobby/entry/build/` 和平台生成物不提交。
@@ -178,6 +179,7 @@ iOS：
 - 汇报按全局 `AGENTS.md` 的双轨制：状态 / 变更 / 验证，再补解释与遗留。
 - 调用 `spawn_agent` 时默认显式传 `fork_turns: "none"`，任务范围与输入写在 `message` 里。
 - 验证结论必须区分：编译通过、单元/集成测试通过、真机交互通过；三者不能互相代替。
+- README 只写项目目的、架构、功能、路线图与构建；参考客户端、外部接口与实现参考只放 `AGENTS.md`。README 中英双版：`README.md`（中文）、`README_en.md`（English）。
 
 ## 移动端 1.0 路线图（Android 优先，TODO）
 
