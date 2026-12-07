@@ -88,6 +88,22 @@ jobs:
             throw "sdkmanager failed with exit code $LASTEXITCODE"
           }
 
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:\VulkanSDK')) {
+            winget install --id KhronosGroup.VulkanSDK --exact --silent `
+              --accept-package-agreements --accept-source-agreements
+            $installExit = $LASTEXITCODE
+          }
+          $vulkan = Get-ChildItem 'C:\VulkanSDK' -Directory |
+            Sort-Object Name |
+            Select-Object -Last 1
+          if ($null -eq $vulkan) {
+            throw "Vulkan SDK installation failed (winget exit code $installExit)"
+          }
+          "VULKAN_SDK=$($vulkan.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
       - name: Cache Gradle
         uses: actions/cache@v4
         with:
