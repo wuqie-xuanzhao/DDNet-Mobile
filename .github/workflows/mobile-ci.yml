@@ -42,7 +42,8 @@ jobs:
             echo "Plain-text signing password found in build-profile.json5"
             exit 1
           fi
-          if find . -path ./.git -prune -o \( -name '*.jks' -o -name '*.keystore' \) -print | grep -q .; then
+          keystores="$(find . -path ./.git -prune -o \( -name '*.jks' -o -name '*.keystore' \) -print -quit)"
+          if [ -n "$keystores" ]; then
             echo "Keystore file must not be committed"
             exit 1
           fi
