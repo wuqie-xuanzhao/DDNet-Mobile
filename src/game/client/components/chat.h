@@ -16,8 +16,8 @@
 #include <game/client/lineinput.h>
 #include <game/client/render.h>
 
-#include <vector>
 #include <string>
+#include <vector>
 
 constexpr auto SAVES_FILE = "ddnet-saves.txt";
 
@@ -178,7 +178,7 @@ public:
 	void OnConsoleInit() override;
 	void OnStateChange(int NewState, int OldState) override;
 	void OnRender() override;
-	void OnPrepareLines(float y);
+	void OnPrepareLines(float y, float TopInset, float BottomInset, float AvailableWidth);
 	void Reset();
 	void OnRelease() override;
 	void OnMessage(int MsgType, void *pRawMsg) override;
@@ -214,15 +214,17 @@ public:
 	// It uses team or public chat depending on m_Mode.
 	void SendChatQueued(const char *pLine);
 #if defined(CONF_PLATFORM_ANDROID)
-	std::string MobileHistory() const;
-	void SendMobileChat(const char *pLine);
 	bool MobileHitChat(vec2 NormalizedPosition) const;
+	bool MobileHitInput(vec2 NormalizedPosition) const;
 	void MobileScrollChat(int Delta);
 
 private:
 	int m_MobileChatScroll = 0;
 	vec2 m_MobileChatMin = vec2(0, 0);
 	vec2 m_MobileChatMax = vec2(0, 0);
+	vec2 m_MobileInputMin = vec2(0, 0);
+	vec2 m_MobileInputMax = vec2(0, 0);
+	float m_MobileChatWrapWidth = 0.0f;
 #endif
 };
 #endif

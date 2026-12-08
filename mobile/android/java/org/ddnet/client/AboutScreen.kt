@@ -26,14 +26,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
-private const val RELEASES = "https://api.github.com/repos/wuqie-xuanzhao/DDNet-Mobile/releases/latest"
+private const val RELEASES_LATEST = "https://api.github.com/repos/wuqie-xuanzhao/DDNet-Mobile/releases/latest"
+private const val RELEASES_LIST = "https://api.github.com/repos/wuqie-xuanzhao/DDNet-Mobile/releases?per_page=30"
 private const val APK_NAME = "DDNet-mobile.apk"
+private const val CHANNEL_STABLE = "stable"
+private const val CHANNEL_PREVIEW = "preview"
 
 class UpdateFileProvider : FileProvider()
 
-internal data class AndroidRelease(val version: String, val apk: String, val sums: String, val mirror: String?)
+internal data class AndroidRelease(val version: String, val apk: String, val sums: String, val mirror: String?, val prerelease: Boolean)
 
 @Composable
 internal fun AboutScreen(onBack: () -> Unit) {
@@ -42,6 +46,7 @@ internal fun AboutScreen(onBack: () -> Unit) {
 	val app = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0) }
 	val preferences = remember(context) { context.getSharedPreferences("app_updates", Context.MODE_PRIVATE) }
 	var mirrorBase by remember { mutableStateOf(preferences.getString("mirror", "").orEmpty()) }
+	var channel by remember { mutableStateOf(preferences.getString("channel", CHANNEL_STABLE).orEmpty().ifBlank { CHANNEL_STABLE }) }
 	var mirrorDraft by rememberSaveable { mutableStateOf<String?>(null) }
 	var release by remember { mutableStateOf<AndroidRelease?>(null) }
 	var apk by remember { mutableStateOf<File?>(null) }
@@ -65,13 +70,16 @@ internal fun AboutScreen(onBack: () -> Unit) {
 			}
 		}
 	}
+	fun refresh() = run {
+		release = null
+		apk = null
+		val found = withContext(Dispatchers.IO) { findAndroidRelease(channel) }
+		if(found != null && compareReleaseVersions(found.version, app.versionName.orEmpty()) > 0) release = found
+		else status = if(found == null) "尚未发布可更新版本" else "当前已是最新版本"
+	}
 	BackHandler(onBack = onBack)
 	LaunchedEffect(Unit) {
-		run {
-			val found = withContext(Dispatchers.IO) { findAndroidRelease() }
-			if(compareReleaseVersions(found.version, app.versionName.orEmpty()) > 0) release = found
-			else status = "当前已是最新版本"
-		}
+		refresh()
 	}
 	mirrorDraft?.let { draft ->
 		val uri = Uri.parse(draft.trim())
@@ -98,19 +106,30 @@ internal fun AboutScreen(onBack: () -> Unit) {
 		}
 		Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
 			Text("DDraceNetwork 观战、回放与服务器管理")
-			Button(enabled = !busy, onClick = {
-				run {
-					release = null
-					apk = null
-					val found = withContext(Dispatchers.IO) { findAndroidRelease() }
-					if(compareReleaseVersions(found.version, app.versionName.orEmpty()) > 0) release = found
-					else status = "当前已是最新版本"
+			Text("更新通道")
+			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				for((value, label) in listOf(CHANNEL_STABLE to "正式版", CHANNEL_PREVIEW to "预览版")) {
+					FilterChip(
+						selected = channel == value,
+						onClick = {
+							if(channel != value) {
+								channel = value
+								preferences.edit().putString("channel", value).apply()
+								refresh()
+							}
+						},
+						label = { Text(label) },
+						enabled = !busy,
+					)
 				}
+			}
+			Button(enabled = !busy, onClick = {
+				refresh()
 			}) { Text("检查更新") }
 			TextButton(enabled = !busy, onClick = { mirrorDraft = mirrorBase }) { Text("更新镜像") }
 			val update = release
 			if(update != null) {
-				Text("可更新至 ${update.version}")
+				Text("可更新至 ${update.version}${if(update.prerelease) "（预览版）" else ""}")
 				val mirror = mirrorBase.takeIf(String::isNotBlank)?.let { "$it/${update.apk}" } ?: update.mirror
 				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 					for((label, source) in listOfNotNull("GitHub" to update.apk, mirror?.let { "镜像" to it })) {
@@ -158,9 +177,10 @@ private fun releaseConnection(raw: String): HttpURLConnection {
 	}
 }
 
-private fun releaseText(url: String, limit: Int): String {
+private fun releaseTextOrNull(url: String, limit: Int): String? {
 	val connection = releaseConnection(url)
 	try {
+		if(connection.responseCode == HttpURLConnection.HTTP_NOT_FOUND) return null
 		check(connection.responseCode == 200) { "更新源返回 HTTP ${connection.responseCode}" }
 		return connection.inputStream.bufferedReader().use { reader ->
 			val result = StringBuilder()
@@ -178,8 +198,26 @@ private fun releaseText(url: String, limit: Int): String {
 	}
 }
 
-private fun findAndroidRelease(): AndroidRelease {
-	val json = JSONObject(releaseText(RELEASES, 512 * 1024))
+private fun findAndroidRelease(channel: String): AndroidRelease? {
+	val json = if(channel == CHANNEL_PREVIEW) {
+		val text = releaseTextOrNull(RELEASES_LIST, 512 * 1024) ?: return null
+		val releases = JSONArray(text)
+		(0 until releases.length()).mapNotNull { index ->
+			runCatching { releases.getJSONObject(index) }.getOrNull()
+		}.filter { !it.optBoolean("draft") }
+			.filter { release ->
+				val assets = release.optJSONArray("assets") ?: return@filter false
+				val names = (0 until assets.length()).mapNotNull { index ->
+					runCatching { assets.getJSONObject(index).optString("name") }.getOrNull()
+				}
+				APK_NAME in names && "SHA256SUMS.txt" in names
+			}
+			.maxWithOrNull { left, right -> compareReleaseVersions(left.optString("tag_name"), right.optString("tag_name")) }
+			?: return null
+	} else {
+		val text = releaseTextOrNull(RELEASES_LATEST, 512 * 1024) ?: return null
+		JSONObject(text)
+	}
 	val assets = json.getJSONArray("assets")
 	val byName = (0 until assets.length()).map { assets.getJSONObject(it) }.associateBy { it.getString("name") }
 	val apk = byName[APK_NAME] ?: error("此版本未发布通用 APK")
@@ -188,7 +226,8 @@ private fun findAndroidRelease(): AndroidRelease {
 	require(version.removePrefix("v").matches(Regex("[0-9]+(?:\\.[0-9]+){1,3}"))) { "无法识别发布版本 $version" }
 	val mirror = apk.optString("mirror_download_url").ifBlank { json.optString("mirror_download_url") }
 		.takeIf { it.startsWith("https://") }
-	return AndroidRelease(version, apk.getString("browser_download_url"), sums.getString("browser_download_url"), mirror)
+	return AndroidRelease(version, apk.getString("browser_download_url"), sums.getString("browser_download_url"), mirror,
+		json.optBoolean("prerelease"))
 }
 
 private fun compareReleaseVersions(a: String, b: String): Int {
@@ -208,18 +247,20 @@ internal suspend fun checkStartupRelease(context: Context): AndroidRelease? = wi
 	if(now - prefs.getLong("startup_check", 0L) in 0L until 24L * 60 * 60 * 1000) return@withContext null
 	prefs.edit().putLong("startup_check", now).apply()
 	val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+	val channel = prefs.getString("channel", CHANNEL_STABLE).orEmpty().ifBlank { CHANNEL_STABLE }
 	val release = try {
-		findAndroidRelease()
+		findAndroidRelease(channel)
 	} catch(exception: Exception) {
 		return@withContext null
-	}
+	} ?: return@withContext null
 	release.takeIf { compareReleaseVersions(it.version, version) > 0 }
 }
 
 private suspend fun downloadAndroidRelease(
 	context: Context, update: AndroidRelease, source: String, versionCode: Long, onProgress: (Float) -> Unit,
 ): File = withContext(Dispatchers.IO) {
-	val expected = releaseText(update.sums, 65536).lineSequence().map { it.trim().split(Regex("\\s+"), limit = 2) }
+	val expected = (releaseTextOrNull(update.sums, 65536) ?: error("更新校验文件返回 404"))
+		.lineSequence().map { it.trim().split(Regex("\\s+"), limit = 2) }
 		.firstOrNull { it.size == 2 && it[1].trimStart('*').removePrefix("./") == APK_NAME }
 		?.first()?.lowercase()?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
 		?: error("发布校验文件里没有 APK 的 SHA-256")

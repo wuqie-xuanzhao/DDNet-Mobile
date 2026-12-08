@@ -3,6 +3,8 @@
 
 #include "chat.h"
 #if defined(CONF_PLATFORM_ANDROID)
+#include <android/android_main.h>
+
 #include <mobile/spectator/mobile_menu.h>
 #endif
 
@@ -31,6 +33,7 @@
 #include <game/localization.h>
 
 #include <algorithm>
+#include <limits>
 
 char CChat::ms_aDisplayText[MAX_CHAT_LENGTH] = "";
 
@@ -928,7 +931,7 @@ void CChat::AddLine(int ClientId, int Team, const char *pLine)
 	}
 }
 
-void CChat::OnPrepareLines(float y)
+void CChat::OnPrepareLines(float y, float TopInset, float BottomInset, float AvailableWidth)
 {
 	float x = 5.0f;
 	float FontSize = this->FontSize();
@@ -956,9 +959,10 @@ void CChat::OnPrepareLines(float y)
 	}
 
 	int64_t Now = time();
-	float LineWidth = (IsScoreBoardOpen ? std::max(85.0f, FontSize * 85.0f / 6.0f) : g_Config.m_ClChatWidth) - (RealMsgPaddingX * 1.5f) - RealMsgPaddingTee;
+	const float ChatWidth = IsScoreBoardOpen ? std::max(85.0f, FontSize * 85.0f / 6.0f) : g_Config.m_ClChatWidth;
+	float LineWidth = std::min(ChatWidth, AvailableWidth) - (RealMsgPaddingX * 1.5f) - RealMsgPaddingTee;
 
-	float HeightLimit = IsScoreBoardOpen ? 180.0f : (m_PrevShowChat ? 50.0f : 200.0f);
+	float HeightLimit = std::max(TopInset, (IsScoreBoardOpen ? 180.0f : (m_PrevShowChat ? 50.0f : 200.0f)) - BottomInset);
 	float Begin = x;
 	float TextBegin = Begin + RealMsgPaddingX / 2.0f;
 	int OffsetType = IsScoreBoardOpen ? 1 : 0;
@@ -1168,6 +1172,8 @@ void CChat::OnRender()
 #if defined(CONF_PLATFORM_ANDROID)
 	m_MobileChatMin = vec2(0, 0);
 	m_MobileChatMax = vec2(0, 0);
+	m_MobileInputMin = vec2(0, 0);
+	m_MobileInputMax = vec2(0, 0);
 #endif
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
@@ -1196,16 +1202,42 @@ void CChat::OnRender()
 	const float Width = Height * Graphics()->ScreenAspect();
 	Graphics()->MapScreenToSize(Width, Height);
 
-	float x = 5.0f;
-	float y = 300.0f - 20.0f * FontSize() / 6.0f;
+	constexpr float Margin = 5.0f;
+	float LeftInset = 0.0f;
+	float TopInset = 0.0f;
+	float BottomInset = 0.0f;
+	float AvailableWidth = std::numeric_limits<float>::max();
+#if defined(CONF_PLATFORM_ANDROID)
+	const auto Insets = AndroidWindowInsets();
+	LeftInset = Insets.m_Left * Width;
+	TopInset = Insets.m_Top * Height + Margin;
+	BottomInset = Insets.m_Bottom * Height;
+	AvailableWidth = Width * (1.0f - Insets.m_Right) - LeftInset - 2.0f * Margin;
+	const float InputHeight = 3.0f * FontSize() + 4.0f;
+	if(AvailableWidth < 40.0f || Height - BottomInset - TopInset < InputHeight)
+		return;
+#endif
+	float x = Margin + LeftInset;
+	float y = Height - BottomInset - 20.0f * FontSize() / 6.0f;
 	float ScaledFontSize = FontSize() * (8.0f / 6.0f);
 	if(m_Mode != MODE_NONE)
 	{
+#if defined(CONF_PLATFORM_ANDROID)
+		const float InputTop = Height - BottomInset - Margin - InputHeight;
+		y = InputTop + 2.0f;
+		m_MobileInputMin = vec2((x - 2.0f) / Width, InputTop / Height);
+		m_MobileInputMax = vec2((x + AvailableWidth + 2.0f) / Width, (InputTop + InputHeight) / Height);
+#endif
 		// render chat input
 		CTextCursor InputCursor;
 		InputCursor.SetPosition(vec2(x, y));
 		InputCursor.m_FontSize = ScaledFontSize;
+#if defined(CONF_PLATFORM_ANDROID)
+		InputCursor.m_LineWidth = AvailableWidth;
+		Graphics()->DrawRect(x - 2.0f, InputTop, AvailableWidth + 4.0f, InputHeight, ColorRGBA(0.0f, 0.0f, 0.0f, 0.72f), IGraphics::CORNER_ALL, 3.0f);
+#else
 		InputCursor.m_LineWidth = Width - 190.0f;
+#endif
 
 		if(m_Mode == MODE_ALL)
 			TextRender()->TextEx(&InputCursor, Localize("All"));
@@ -1273,7 +1305,17 @@ void CChat::OnRender()
 
 	y -= ScaledFontSize;
 
-	OnPrepareLines(y);
+#if defined(CONF_PLATFORM_ANDROID)
+	// The containers keep their original x origin and are translated at draw time.
+	// Rewrap only if the available width changes enough to affect chat lines.
+	const float WrapWidth = std::min(AvailableWidth, std::max((float)g_Config.m_ClChatWidth, FontSize() * 85.0f / 6.0f));
+	if(WrapWidth != m_MobileChatWrapWidth)
+	{
+		RebuildChat();
+		m_MobileChatWrapWidth = WrapWidth;
+	}
+#endif
+	OnPrepareLines(y, TopInset, BottomInset, AvailableWidth);
 
 	bool IsScoreBoardOpen = GameClient()->m_Scoreboard.IsActive() && (Graphics()->ScreenAspect() > 1.7f); // only assume scoreboard when screen ratio is widescreen(something around 16:9)
 	int Start = 0;
@@ -1281,11 +1323,11 @@ void CChat::OnRender()
 #if defined(CONF_PLATFORM_ANDROID)
 	Start = m_MobileChatScroll;
 	ShowHistory |= Start > 0;
-	m_MobileChatMax = vec2(std::min(1.0f, (x + g_Config.m_ClChatWidth) / Width), y / Height);
+	m_MobileChatMax = vec2((x + std::min(AvailableWidth, (float)g_Config.m_ClChatWidth)) / Width, y / Height);
 #endif
 
 	int64_t Now = time();
-	float HeightLimit = IsScoreBoardOpen ? 180.0f : (ShowHistory ? 50.0f : 200.0f);
+	float HeightLimit = std::max(TopInset, (IsScoreBoardOpen ? 180.0f : (ShowHistory ? 50.0f : 200.0f)) - BottomInset);
 	int OffsetType = IsScoreBoardOpen ? 1 : 0;
 
 	float RealMsgPaddingX = MessagePaddingX();
@@ -1322,8 +1364,13 @@ void CChat::OnRender()
 			Graphics()->TextureClear();
 			if(Line.m_QuadContainerIndex != -1)
 			{
-				Graphics()->SetColor(color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClChatBackgroundColor, true)).WithMultipliedAlpha(Blend));
-				Graphics()->RenderQuadContainerEx(Line.m_QuadContainerIndex, 0, -1, 0, ((y + RealMsgPaddingY / 2.0f) - Line.m_TextYOffset));
+				ColorRGBA Background = color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClChatBackgroundColor, true));
+#if defined(CONF_PLATFORM_ANDROID)
+				if(m_Mode != MODE_NONE)
+					Background = ColorRGBA(0.0f, 0.0f, 0.0f, 0.68f);
+#endif
+				Graphics()->SetColor(Background.WithMultipliedAlpha(Blend));
+				Graphics()->RenderQuadContainerEx(Line.m_QuadContainerIndex, 0, -1, LeftInset, ((y + RealMsgPaddingY / 2.0f) - Line.m_TextYOffset));
 			}
 		}
 
@@ -1348,7 +1395,7 @@ void CChat::OnRender()
 
 			const ColorRGBA TextColor = TextRender()->DefaultTextColor().WithMultipliedAlpha(Blend);
 			const ColorRGBA TextOutlineColor = TextRender()->DefaultTextOutlineColor().WithMultipliedAlpha(Blend);
-			TextRender()->RenderTextContainer(Line.m_TextContainerIndex, TextColor, TextOutlineColor, 0, (y + RealMsgPaddingY / 2.0f) - Line.m_TextYOffset);
+			TextRender()->RenderTextContainer(Line.m_TextContainerIndex, TextColor, TextOutlineColor, LeftInset, (y + RealMsgPaddingY / 2.0f) - Line.m_TextYOffset);
 		}
 	}
 }
@@ -1428,36 +1475,16 @@ void CChat::SendChatQueued(const char *pLine)
 }
 
 #if defined(CONF_PLATFORM_ANDROID)
-std::string CChat::MobileHistory() const
-{
-	std::string History;
-	for(int i = 1; i <= MAX_LINES; ++i)
-	{
-		const auto &Line = m_aLines[(m_CurrentLine + i) % MAX_LINES];
-		if(!Line.m_Initialized)
-			continue;
-		if(!History.empty())
-			History += '\n';
-		History += Line.m_aName;
-		if(Line.m_ClientId >= 0)
-			History += ": ";
-		History += Line.m_aText;
-	}
-	return History;
-}
-
-void CChat::SendMobileChat(const char *pLine)
-{
-	const int Mode = m_Mode;
-	m_Mode = MODE_ALL;
-	SendChatQueued(pLine);
-	m_Mode = Mode;
-}
-
 bool CChat::MobileHitChat(vec2 Position) const
 {
 	return m_MobileChatMin.y > 0.0f && Position.x >= m_MobileChatMin.x &&
 	       Position.x <= m_MobileChatMax.x && Position.y >= m_MobileChatMin.y && Position.y <= m_MobileChatMax.y;
+}
+
+bool CChat::MobileHitInput(vec2 Position) const
+{
+	return m_MobileInputMax.y > m_MobileInputMin.y && Position.x >= m_MobileInputMin.x &&
+	       Position.x <= m_MobileInputMax.x && Position.y >= m_MobileInputMin.y && Position.y <= m_MobileInputMax.y;
 }
 
 void CChat::MobileScrollChat(int Delta)

@@ -587,6 +587,10 @@ void CGameClient::OnConnected()
 {
 	m_SpectateOnJoinTeamRequested = false;
 	m_SpectateOnJoinFreeViewRequested = false;
+#if defined(CONF_PLATFORM_ANDROID)
+	m_MobileFollowCancelled = false;
+	m_MobileFollowNextRequest = 0;
+#endif
 	const char *pConnectCaption = DemoPlayer()->IsPlaying() ? Localize("Preparing demo playback") : Localize("Connected");
 	const char *pLoadMapContent = Localize("Initializing map logic");
 	// render loading before skip is calculated
@@ -788,7 +792,11 @@ void CGameClient::UpdatePositions()
 				m_SpectateOnJoinTeamRequested = true;
 			}
 		}
-		else if(!m_SpectateOnJoinFreeViewRequested)
+		else if(!m_SpectateOnJoinFreeViewRequested
+#if defined(CONF_PLATFORM_ANDROID)
+			|| (!m_MobileFollowCancelled && g_Config.m_ClSpectateFollow[0] != '\0' && time_get() >= m_MobileFollowNextRequest)
+#endif
+		)
 		{
 			int SpectatorId = SPEC_FREEVIEW;
 			if(g_Config.m_ClSpectateFollow[0] != '\0')
@@ -797,7 +805,7 @@ void CGameClient::UpdatePositions()
 				{
 					if(m_aClients[ClientId].m_Active && str_comp_nocase(m_aClients[ClientId].m_aName, g_Config.m_ClSpectateFollow) == 0
 #if defined(CONF_PLATFORM_ANDROID)
-						&& (AndroidSession().m_FollowClan.empty() || str_comp_nocase(m_aClients[ClientId].m_aClan, AndroidSession().m_FollowClan.c_str()) == 0)
+						&& !m_MobileFollowCancelled && m_aClients[ClientId].m_Team != TEAM_SPECTATORS && (AndroidSession().m_FollowClan.empty() || str_comp_nocase(m_aClients[ClientId].m_aClan, AndroidSession().m_FollowClan.c_str()) == 0)
 #endif
 					)
 					{
@@ -806,7 +814,13 @@ void CGameClient::UpdatePositions()
 					}
 				}
 			}
+#if defined(CONF_PLATFORM_ANDROID)
+			m_MobileFollowNextRequest = time_get() + time_freq();
+			if(!m_MobileFollowCancelled)
+				m_Spectator.Spectate(SpectatorId, true);
+#else
 			m_Spectator.Spectate(SpectatorId);
+#endif
 			m_SpectateOnJoinFreeViewRequested = true;
 		}
 	}
@@ -863,7 +877,7 @@ void CGameClient::OnRender()
 	{
 #if defined(CONF_PLATFORM_ANDROID)
 		if(QmMobileZenActive() && (pComponent == &m_Hud ||
-						pComponent == &m_Broadcast || pComponent == &m_Voting || pComponent == &m_InfoMessages))
+						  pComponent == &m_Broadcast || pComponent == &m_Voting || pComponent == &m_InfoMessages))
 			continue;
 #endif
 		pComponent->OnRender();

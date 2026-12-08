@@ -5,7 +5,7 @@
 - DDNet 手机观战端：竖屏大厅 + 横屏观战；1.0 发布目标为 Android 与 HarmonyOS NEXT，iOS 留到 C ABI 冻结后的 1.1。
 - 只改客户端，不改服务端协议；不打包、不启动服务端与编辑器，不引入 FFmpeg。
 - 官方 DDNet 服务器必须可直接连接；不要求服务端安装任何适配。
-- 大厅负责服务器、好友、社区、精简设置与竖屏 RCON 管理台；观战态只保留「继续 / 控制台 / RCON / 设置 / 断开」浮层。
+- Android 大厅提供服务器、好友、回放、管理和设置。社区筛选位于服务器页。观战菜单提供继续、服务器信息、RCON、设置和退出；聊天使用引擎输入框。
 
 ## 当前架构（以代码为准）
 
@@ -124,7 +124,7 @@ Android：
 - `LobbyModels.kt`：主服务器列表、DDStats、Ping、`SkinRepository`、`SpectatorNative`。
 - `LobbyStores.kt`：SharedPreferences 持久化（好友、玩家名 / 战队、皮肤来源、帧率等）。
 - `ClientActivity.java` / `ClientSession.java`：SDL 游戏 Activity 与 JNI 会话参数。
-- `SpectatorOverlay.kt`：游戏窗口上的横屏菜单、聊天台与快捷设置。
+- `SpectatorOverlay.kt`：游戏窗口上的横屏菜单、服务器信息与快捷设置。
 - `AdminWorkspace.kt`：竖屏 RCON 管理台（连接、鉴权、玩家列表、命令、日志）。
 
 HarmonyOS：
@@ -157,7 +157,7 @@ iOS：
 ## 关键不变量
 
 - 观战端不打包服务端：保持 `SERVER=OFF`，不恢复 `ServerService`。
-- 帧率只使用设备支持值，不提供「无限制」；Android 使用 `Surface.setFrameRate(FIXED_SOURCE, ALWAYS)`。
+- Android 屏幕刷新率使用设备支持值并通过 `Surface.setFrameRate(FIXED_SOURCE, ALWAYS)` 请求。`gfx_refresh_rate` 是独立渲染上限，0 表示不限帧，垂直同步单独配置。
 - Android 保持 `LobbyActivity` + `ClientActivity` 两个 Activity、两个进程，不合并。
 - HarmonyOS 1.0 保持 `EntryAbility` + `GameAbility` 两个 Ability：SDL3 OHOS 后端在 `SDL_main` 返回后直接 `exit(rc)`，单 Ability 会导致退出游戏即杀大厅。
 - 断线或主动退出必须回到大厅；HUD `MENU`、返回键、游戏内菜单按钮只能走原生浮层，禁止 `CMenus` / `CEditor`。
@@ -202,6 +202,15 @@ iOS：
 > 产品：DDNet Mobile 1.0（对外不写 MVP），作者 DYL。原生规范：Android Material 3、HarmonyOS Design、iOS（1.1）Apple HIG。
 > 参考客户端：`E:\Coding\DDNet\QmClient`（公开仓库 `https://github.com/wxj881027/QmClient`）。更新参考 Kazumi。资源商店 ddrace.cn（有公开 API）。
 
+### Android 真机反馈后续
+
+- [x] 服务器列表内切换收藏、最近观战、延迟及人数与延迟排序。底部筛选面板、国服短名、官方地图星级缓存与回顶已接入。
+- [x] 大厅设置分组与二级页面，语言及图形后端使用下拉。Debug 大厅显示切页后一秒内的窗口帧数、P95 和超预算帧。
+- [x] Android ESC 界面复用大厅 M3 主题，支持点击外部继续观战。引擎聊天保留；快捷设置可独立调整渲染上限和垂直同步。
+- [ ] 真机复验横屏挖孔、IME 收起再唤起、计分板与旁观选择器手感、GLES/Vulkan 下的帧率设置和大厅切页耗时。
+
+反馈及下一轮验证见 `docs/Android-真机反馈与改版.md`。
+
 ### 0. 参考与外部接口
 
 - [x] 参考客户端固定为 `E:\Coding\DDNet\QmClient`（`https://github.com/wxj881027/QmClient`）；皮肤/工坊重点看 `src/game/client/components/menus_settings_assets.cpp`、`settings_resource_jobs.*`、`assets_resource_registry.*`。
@@ -228,7 +237,7 @@ iOS：
 
 以下勾选标记 Android 源码已接通的子项。跨平台子项、构建和设备验收保留单独状态。
 
-- [x] Android 删除独立「社区」Tab；社区筛选并入服务器页顶部 chip。
+- [x] Android 删除独立「社区」Tab；社区筛选在服务器页底部面板。
 - [x] Android 服务器卡片点击直接进服，行内操作保留收藏。
 - [x] Android 底部 Tab 为服务器 / 好友 / 回放 / 管理 / 设置。
 - [x] Android 观战内的 HUD 菜单按钮和返回键打开原生 ESC 菜单，菜单内提供管理台入口。
@@ -245,14 +254,14 @@ iOS：
 - [ ] 顶部按名字/ID 全局搜索（参考 QmClient）；结果显示是否已添加，并给一键添加按钮。
 - [x] Android 好友头像无外框，绘制时先使用内置 `default`。
 - [x] Android 好友离线资料走 DDStats，在线时保存皮肤和配色。
-- [ ] 一键跟随进服（锁定该好友视角）、置顶、点 ID 复制。
+- [x] Android 一键进入好友所在服务器，连续查找目标并跟随，手动切换视角取消自动跟随。支持置顶与复制 ID。
 - [x] Android 清除好友入口位于好友页。
 
 ### D. 回放
 
 - [x] Android 回放列表展示自动录制与已导入的 demo，右上角提供 `+`。
-- [ ] 系统文件关联：Android intent-filter、鸿蒙 skills 注册 `.demo`，可从群文件直接打开导入。
-- [ ] 仅回放，不做视频渲染导出；回放态隐藏投票与管理台入口。
+- [x] Android 注册 `.demo` 文件关联并导入。鸿蒙文件关联留待鸿蒙阶段。
+- [x] Android 支持回放及原始 `.demo` 文件导出，回放态隐藏投票与管理台入口。
 - [x] Android 回放控制条提供方向键显隐、倍速、±5 秒、暂停、进度、关闭与玩家视角选择。
 - [x] Android 自动录制开关和保留上限，默认 20 个。
 
@@ -260,10 +269,11 @@ iOS：
 
 - [x] Android 独立竖屏 RCON 页使用 `IP:Port` 和密码，沿用 C ABI `RconSession`。
 - [x] Android 保存常用管理服务器的别名、地址和可选的本地加密密码，已保存密码的项目可一键登录。
-- [ ] 纯管理态：玩家列表（ID/名字/队伍）、踢出/封禁/禁言/移入观战、原始命令、服务器输出、断线重连。
+- [x] Android 纯管理态提供玩家 ID 和名字、踢出/封禁/禁言/移入观战、原始命令、服务器输出及手动重试。
+- [ ] 纯管理态队伍数据与重连体验：官方 `status` 输出没有队伍字段。已保存密码的服务器可从列表重新登录，临时连接重试需重新输入密码。
 - [x] Android 管理列表从 RCON `status` 取玩家 ID 和姓名，头像走 DDStats 和皮肤缓存。
 - [x] Android 「查看实时画面」进入横屏观战，管理浮层复用大厅的 RCON 连接。
-- [ ] 聊天记录复用竖屏聊天台。技术约束：RCON 不提供聊天历史，聊天必须来自游戏连接；纯管理态要看聊天，需后台静默观战连接（待定，1.0 不默认开启）。
+- [ ] 纯管理态聊天待定。RCON 不提供聊天历史；已有实时画面时通过游戏窗口聊天。
 - [x] Android 鉴权成功后清除密码输入，只有用户选择保存时才写入密文。
 
 ### F. 设置
@@ -284,9 +294,9 @@ iOS：
 - [ ] 全横屏 SafeArea：避开挖孔与底部手势条。
 - [x] Android 移除视角轮盘，单指滑动自由视角，双指捏合缩放。
 - [x] Android 聊天框识别从消息区域开始的滚动手势。
-- [ ] 悬浮快捷按钮 → 原生**横屏**浮层：显示 FPS、一键静音、聊天显隐、禅模式（隐藏全部 HUD，仅保留低透明度触控按钮防锁死）。
-- [x] Android 原生 ESC 菜单提供继续观战、返回大厅、聊天台、快捷设置、管理台与关于。
-- [ ] 聊天台：全屏对话式页面，完整历史 + 竖屏输入发送（横屏也允许）；历史由 C++ 环形缓冲 + 桥接暴露。
+- [x] Android 横屏 ESC 菜单内的观战设置提供 FPS、静音、聊天显隐及禅模式。禅模式保留菜单入口。
+- [x] Android 原生 ESC 菜单提供继续观战、返回大厅、服务器信息、快捷设置和管理台。
+- [x] Android 保留引擎内聊天与发送输入框，键盘收起后可在同一聊天状态再次呼出。
 - [ ] 快捷设置：横屏浮层，不断线即时生效（仅图形后端需重启）。
 - [x] Android 横屏观战和回放常亮，返回大厅释放。
 - [x] Android 观战中的管理台从 ESC 菜单进入。
@@ -306,7 +316,7 @@ iOS：
 
 ### J. 配置映射（实现时核对）
 
-- 显示：`gfx_refresh_rate`、`gfx_vsync`、`gfx_backend`、`cl_showfps`。
+- 显示：`gfx_screen_refresh_rate`、`gfx_refresh_rate`、`gfx_vsync`、`gfx_backend`、`cl_showfps`。
 - 观战画面：`cl_nameplates`、`cl_nameplates_clan`、`cl_show_guide`、`cl_show_others`（0/1/2）、`cl_show_chat`、`cl_show_killfeed`、`gfx_high_detail`。
 - 回放：`cl_auto_demo_record`、`cl_auto_demo_max`。
 - 声音：`snd_volume_global`、`snd_volume_ambient`、`snd_volume_effect`、`snd_volume_ui`；`snd_nonactive_mute` 写死 1。
@@ -319,5 +329,5 @@ iOS：
 - [x] Android M3 回放：自动录制、导入、文件关联、控制条。
 - [ ] M4 好友：全局搜索、Hero 卡、默认皮肤、复制 ID。
 - [ ] M5 设置 + 资源/音效工坊 + 存储清理。
-- [ ] M6 ESC/HUD：聊天台、横屏快捷设置、禅模式、WakeLock。
+- [ ] M6 ESC/HUD：引擎聊天、横屏快捷设置、禅模式、WakeLock 与真机窗口验收。
 - [ ] M7 更新与发布：镜像、签名、真机门禁。

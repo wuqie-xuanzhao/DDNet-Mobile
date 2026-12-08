@@ -13,7 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun StorageScreen(onBack: () -> Unit) {
+internal fun StorageScreen(onBack: () -> Unit, onClearPings: () -> Unit) {
 	val context = LocalContext.current
 	val user = context.getExternalFilesDir(null)?.resolve("user")
 	val groups = remember(context, user) {
@@ -58,6 +58,7 @@ internal fun StorageScreen(onBack: () -> Unit) {
 				},
 			)
 		}
+		TextButton(onClick = onClearPings, modifier = Modifier.padding(horizontal = 16.dp)) { Text("清除 Ping 缓存") }
 		if(error.isNotEmpty()) Text(error, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
 		TextButton(enabled = clearing == null && usage.values.any { it > 0 }, onClick = { confirm = "" },
 			modifier = Modifier.padding(horizontal = 16.dp)) { Text("清理全部") }

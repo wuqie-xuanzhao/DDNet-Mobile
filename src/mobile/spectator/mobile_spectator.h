@@ -114,6 +114,9 @@ public:
 	void OnWindowResize() override { m_Touch.Cancel(); }
 	void OnStateChange(int NewState, int OldState) override { OnReset(); }
 	bool OnTouchState(std::vector<IInput::CTouchFingerState> &vFingers) override;
+#if defined(CONF_PLATFORM_ANDROID)
+	bool OnInput(const IInput::CEvent &Event) override;
+#endif
 	void OnRender() override;
 	bool MobileVoteBarVisible() const;
 };

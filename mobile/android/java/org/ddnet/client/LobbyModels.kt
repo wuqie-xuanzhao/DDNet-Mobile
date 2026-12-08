@@ -1,5 +1,6 @@
 package org.ddnet.client
 
+import androidx.compose.runtime.Immutable
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -25,8 +26,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.Collections
 import kotlin.math.roundToInt
 
+@Immutable
 data class ServerClient(
 	val name: String,
 	val clan: String,
@@ -38,6 +41,7 @@ data class ServerClient(
 	val colorFeet: Int? = null,
 )
 
+@Immutable
 data class ServerInfo(
 	val address: String,
 	val name: String,
@@ -49,6 +53,7 @@ data class ServerInfo(
 	val maxPlayers: Int,
 	val clients: List<ServerClient>,
 	val connectAddress: String = address,
+	val mapDifficulty: MapDifficulty? = null,
 )
 
 data class FriendPresence(
@@ -98,8 +103,8 @@ object LobbyRepository {
 		"other" to "其他社区",
 	)
 
-	suspend fun load(): LobbySnapshot = withContext(Dispatchers.IO) {
-		parse(fetch())
+	suspend fun load(context: Context): LobbySnapshot = withContext(Dispatchers.IO) {
+		parse(fetch(), MapDifficultyCatalog.cached(context))
 	}
 
 	private fun fetch(): String {
@@ -119,7 +124,7 @@ object LobbyRepository {
 		}
 	}
 
-	private fun parse(body: String): LobbySnapshot {
+	private fun parse(body: String, difficulties: MapDifficultyCatalog): LobbySnapshot {
 		val root = JSONObject(body)
 		val names = LinkedHashMap<String, String>()
 		val communityArray = root.optJSONArray("communities") ?: JSONArray()
@@ -144,16 +149,18 @@ object LobbyRepository {
 			if(name.isEmpty()) continue
 			val endpoint = pickAddress(item.optJSONArray("addresses")) ?: continue
 			val address = endpoint.address
-			val communityId = item.optString("community").trim().ifEmpty {
+			val reportedCommunity = item.optString("community").trim()
+			val communityId = reportedCommunity.ifEmpty {
 				inferCommunity(name, info.optString("game_type"))
 			}
 			val players = if(info.isNull("num_players")) clientsCount(info) else info.optInt("num_players", 0)
 			val maxPlayers = info.optInt("max_players", info.optInt("max_clients", 0))
 			val clients = readClients(info)
+			val mapName = info.optJSONObject("map")?.optString("name")?.trim().orEmpty()
 			servers += ServerInfo(
 				address = address,
 				name = name,
-				mapName = info.optJSONObject("map")?.optString("name")?.trim().orEmpty(),
+				mapName = mapName,
 				gameType = info.optString("game_type").trim(),
 				communityId = communityId,
 				location = item.optString("location").trim(),
@@ -161,6 +168,7 @@ object LobbyRepository {
 				maxPlayers = maxPlayers.coerceAtLeast(0),
 				clients = clients,
 				connectAddress = endpoint.connectAddress,
+				mapDifficulty = if(reportedCommunity == "ddnet") difficulties.find(mapName, name) else null,
 			)
 			counts[communityId] = (counts[communityId] ?: 0) + 1
 			online[communityId] = (online[communityId] ?: 0) + players.coerceAtLeast(0)
@@ -193,7 +201,7 @@ object LobbyRepository {
 				colorFeet = skin?.takeIf { !it.isNull("color_feet") }?.optInt("color_feet"),
 			)
 		}
-		return result
+		return Collections.unmodifiableList(result)
 	}
 
 	private fun clientsCount(info: JSONObject): Int = info.optJSONArray("clients")?.length() ?: 0

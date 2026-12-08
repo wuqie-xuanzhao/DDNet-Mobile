@@ -17,8 +17,18 @@
 #include <cstdint>
 #include <cstring>
 #include <iterator>
+#include <mutex>
 #include <string>
 #include <vector>
+
+static std::mutex gs_AndroidWindowInsetsMutex;
+static CAndroidWindowInsets gs_AndroidWindowInsets;
+
+CAndroidWindowInsets AndroidWindowInsets()
+{
+	const std::lock_guard Lock(gs_AndroidWindowInsetsMutex);
+	return gs_AndroidWindowInsets;
+}
 
 static bool UnpackAsset(const char *pFilename)
 {
@@ -357,6 +367,12 @@ static std::string CopyUtf8(JNIEnv *pEnv, jbyteArray Value, jsize MaxLength = MA
 
 #define DDNET_CLIENT_JNI_IMPL(Package, Method) Java_##Package##_ClientActivity_##Method
 #define DDNET_CLIENT_JNI(Package, Method) DDNET_CLIENT_JNI_IMPL(Package, Method)
+
+extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSetWindowInsets)(JNIEnv *pEnv, jclass cls, jfloat Left, jfloat Top, jfloat Right, jfloat Bottom)
+{
+	const std::lock_guard Lock(gs_AndroidWindowInsetsMutex);
+	gs_AndroidWindowInsets = {Left, Top, Right, Bottom};
+}
 #define DDNET_SPECTATOR_JNI_IMPL(Package, Method) Java_##Package##_SpectatorNative_##Method
 #define DDNET_SPECTATOR_JNI(Package, Method) DDNET_SPECTATOR_JNI_IMPL(Package, Method)
 
@@ -370,11 +386,12 @@ extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nat
 		CopyUtf8(pEnv, Demo), CopyUtf8(pEnv, PlayerName), CopyUtf8(pEnv, PlayerClan),
 		CopyUtf8(pEnv, SkinUrl), CopyUtf8(pEnv, LanguageFile, 255), FrameRate, SkinSource, AutoSpectate == JNI_TRUE, HideHud == JNI_TRUE,
 		Vsync == JNI_TRUE, CopyUtf8(pEnv, Backend, 16), {}};
-	if(GameOptions && pEnv->GetArrayLength(GameOptions) == 14)
+	if(GameOptions && pEnv->GetArrayLength(GameOptions) > 0)
 	{
-		jint aOptions[14];
-		pEnv->GetIntArrayRegion(GameOptions, 0, std::size(aOptions), aOptions);
-		gs_AndroidSession.m_vGameOptions.assign(std::begin(aOptions), std::end(aOptions));
+		const jsize NumOptions = std::min<jsize>(pEnv->GetArrayLength(GameOptions), 32);
+		jint aOptions[32];
+		pEnv->GetIntArrayRegion(GameOptions, 0, NumOptions, aOptions);
+		gs_AndroidSession.m_vGameOptions.assign(aOptions, aOptions + NumOptions);
 	}
 }
 
@@ -543,28 +560,32 @@ extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nat
 	QmMobileMenuEnqueueAction(static_cast<int>(Action));
 }
 
+extern "C" JNIEXPORT jint JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeRenderFps)(JNIEnv *pEnv, jclass cls)
+{
+	return QmMobileRenderFps();
+}
+
+extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSetRenderFps)(JNIEnv *pEnv, jclass cls, jint Fps)
+{
+	QmMobileSetRenderFps(Fps);
+}
+
 extern "C" JNIEXPORT jint JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeQuickSettings)(
 	JNIEnv *pEnv, jclass Class)
 {
 	return QmMobileQuickSettingsSnapshot();
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeChatHistory)(
-	JNIEnv *pEnv, jclass Class)
-{
-	return BytesFromString(pEnv, QmMobileChatSnapshot());
-}
-
-extern "C" JNIEXPORT jboolean JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSendChat)(
-	JNIEnv *pEnv, jclass Class, jbyteArray Message)
-{
-	return QmMobileChatEnqueue(CopyUtf8(pEnv, Message, 255)) ? JNI_TRUE : JNI_FALSE;
-}
-
 extern "C" JNIEXPORT jbyteArray JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuServerAddress)(
 	JNIEnv *pEnv, jclass Class)
 {
 	return BytesFromString(pEnv, QmMobileMenuServerAddressSnapshot());
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuServerInfo)(
+	JNIEnv *pEnv, jclass Class)
+{
+	return BytesFromString(pEnv, QmMobileMenuServerInfoSnapshot());
 }
 
 extern "C" JNIEXPORT jboolean JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuHideHud)(

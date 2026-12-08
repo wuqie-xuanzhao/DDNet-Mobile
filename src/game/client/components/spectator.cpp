@@ -5,6 +5,10 @@
 
 #include "camera.h"
 
+#if defined(CONF_PLATFORM_ANDROID)
+#include <android/android_main.h>
+#endif
+
 #include <engine/graphics.h>
 #include <engine/shared/config.h>
 #include <engine/textrender.h>
@@ -316,6 +320,16 @@ void CSpectator::OnRender()
 		ObjWidth = 600.0f;
 	}
 
+	vec2 ProjectionOffset(0.0f, 0.0f);
+#if defined(CONF_PLATFORM_ANDROID)
+	const auto Insets = AndroidWindowInsets();
+	const float SafeWidth = std::max(0.01f, 1.0f - Insets.m_Left - Insets.m_Right);
+	const float SafeHeight = std::max(0.01f, 1.0f - Insets.m_Top - Insets.m_Bottom);
+	Height = std::max(680.0f / SafeHeight, (ObjWidth * 2.0f + 40.0f) / (Graphics()->ScreenAspect() * SafeWidth));
+	Width = Height * Graphics()->ScreenAspect();
+	ProjectionOffset = vec2(Width * (Insets.m_Left - Insets.m_Right), Height * (Insets.m_Top - Insets.m_Bottom)) / 2.0f;
+#endif
+
 	const vec2 ScreenSize = vec2(Width, Height);
 	const vec2 ScreenCenter = ScreenSize / 2.0f;
 	CUIRect SpectatorRect = {Width / 2.0f - ObjWidth, Height / 2.0f - 300.0f, ObjWidth * 2.0f, 600.0f};
@@ -326,7 +340,7 @@ void CSpectator::OnRender()
 	Ui()->UpdateTouchState(m_TouchState);
 	if(m_TouchState.m_AnyPressed)
 	{
-		const vec2 TouchPos = (m_TouchState.m_PrimaryPosition - vec2(0.5f, 0.5f)) * ScreenSize;
+		const vec2 TouchPos = (m_TouchState.m_PrimaryPosition - vec2(0.5f, 0.5f)) * ScreenSize - ProjectionOffset;
 		if(SpectatorMouseRect.Inside(ScreenCenter + TouchPos))
 		{
 			m_SelectorMouse = TouchPos;
@@ -334,7 +348,7 @@ void CSpectator::OnRender()
 	}
 	else if(WasTouchPressed)
 	{
-		const vec2 TouchPos = (m_TouchState.m_PrimaryPosition - vec2(0.5f, 0.5f)) * ScreenSize;
+		const vec2 TouchPos = (m_TouchState.m_PrimaryPosition - vec2(0.5f, 0.5f)) * ScreenSize - ProjectionOffset;
 		if(!SpectatorRect.Inside(ScreenCenter + TouchPos))
 		{
 			OnRelease();
@@ -342,7 +356,7 @@ void CSpectator::OnRender()
 		}
 	}
 
-	Graphics()->MapScreenToSize(Width, Height);
+	Graphics()->MapScreen(CScreenRect(-ProjectionOffset.x, -ProjectionOffset.y, Width, Height));
 
 	SpectatorRect.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.3f), IGraphics::CORNER_ALL, 20.0f);
 
@@ -629,8 +643,12 @@ void CSpectator::OpenMobileDemoPicker()
 }
 #endif
 
-void CSpectator::Spectate(int SpectatorId)
+void CSpectator::Spectate(int SpectatorId, bool Automatic)
 {
+#if defined(CONF_PLATFORM_ANDROID)
+	if(!Automatic && Client()->State() == IClient::STATE_ONLINE && g_Config.m_ClSpectateFollow[0] != '\0')
+		GameClient()->m_MobileFollowCancelled = true;
+#endif
 	if(Client()->State() == IClient::STATE_DEMOPLAYBACK)
 	{
 		GameClient()->m_DemoSpecId = std::clamp(SpectatorId, (int)SPEC_FOLLOW, MAX_CLIENTS - 1);

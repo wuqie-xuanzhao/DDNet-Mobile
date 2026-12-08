@@ -43,6 +43,8 @@ enum class GamePreference(val label: String, val default: Int, val range: IntRan
 	AmbientVolume("环境音量", 100, 0..100),
 	EffectsVolume("音效音量", 100, 0..100),
 	UiVolume("界面音量", 100, 0..100),
+	ShowMotd("显示服务器 MOTD", 1, 0..1),
+	RenderFps("渲染帧率上限", 0, 0..1000),
 }
 
 internal fun Map<GamePreference, Int>.gameValue(option: GamePreference): Int =

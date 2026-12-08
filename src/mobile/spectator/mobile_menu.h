@@ -22,17 +22,19 @@ void QmMobileMenuClearActions();
 
 // Game-thread only: refresh the state consumed by the native overlay.
 void QmMobileMenuUpdateSnapshot(const char *pServerAddress, bool HideHud, bool Vsync);
+void QmMobileMenuUpdateServerInfo(const char *pServerInfo);
 
 // Thread-safe snapshots for JNI. These never touch GameClient() or Client().
 bool QmMobileMenuHideHudSnapshot();
 bool QmMobileMenuVsyncSnapshot();
 std::string QmMobileMenuServerAddressSnapshot();
+std::string QmMobileMenuServerInfoSnapshot();
 
 #if defined(CONF_PLATFORM_ANDROID)
 int QmMobileQuickSettingsSnapshot();
 bool QmMobileZenActive();
-std::string QmMobileChatSnapshot();
-bool QmMobileChatEnqueue(std::string Message);
+int QmMobileRenderFps();
+void QmMobileSetRenderFps(int Fps);
 #endif
 
 #endif

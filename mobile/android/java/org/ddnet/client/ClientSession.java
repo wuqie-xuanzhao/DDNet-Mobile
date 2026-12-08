@@ -20,6 +20,9 @@ final class ClientSession {
 	static final String BACKEND = "session.backend";
 	static final String GAME_OPTIONS = "session.gameOptions";
 	static final String ADMIN_TOKEN = "session.adminToken";
+	public static final String THEME_MODE = "ddnet.themeMode";
+	public static final String DYNAMIC_COLOR = "ddnet.dynamicColor";
+	public static final String ACCENT_COLOR = "ddnet.accentColor";
 
 	static Intent intent(Context context, String server, String name, String clan, String demo,
 		int frameRate, boolean autoSpectate, boolean hideHud,

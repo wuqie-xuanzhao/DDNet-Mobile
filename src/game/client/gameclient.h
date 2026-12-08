@@ -330,6 +330,10 @@ public:
 	bool m_NewPredictedTick;
 	bool m_SpectateOnJoinTeamRequested = false;
 	bool m_SpectateOnJoinFreeViewRequested = false;
+#if defined(CONF_PLATFORM_ANDROID)
+	bool m_MobileFollowCancelled = false;
+	int64_t m_MobileFollowNextRequest = 0;
+#endif
 	int m_aFlagDropTick[2];
 
 	enum

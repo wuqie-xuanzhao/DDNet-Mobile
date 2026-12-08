@@ -67,7 +67,7 @@ scripts/                build and acceptance scripts
 - Spectating: landscape rendering, drag/pinch camera, scoreboard, votes, entity layer, chat, native ESC menu.
 - Demos: auto-record folder, manual import, control bar (pause, seek, speed, close).
 - RCON: `IP:Port` + console password, player list, kick/ban/mute/move-to-spectators, commands and log, reconnect.
-- Settings: identity, theme, frame rate/vsync, language, skin source, spectator visuals, auto-record.
+- Settings: grouped pages for identity, appearance, language, display refresh rate, render FPS cap, VSync, skins, spectator visuals and recording.
 
 ## Roadmap
 

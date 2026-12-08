@@ -2,6 +2,10 @@
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 #include "scoreboard.h"
 
+#if defined(CONF_PLATFORM_ANDROID)
+#include <android/android_main.h>
+#endif
+
 #include <base/dbg.h>
 #include <base/time.h>
 
@@ -545,6 +549,12 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 	}
 
 	const float ScoreOffset = Scoreboard.x + MARGIN;
+#if defined(CONF_PLATFORM_ANDROID)
+	// Dense boards retain their original row heights. Larger rows have room for larger text.
+	if(NumPlayers <= 16)
+		FontSize += 2.0f;
+#endif
+
 	const float ScoreLength = TextRender()->TextWidth(FontSize, UseTime ? "00:00:00" : "99999");
 	const float TeeOffset = ScoreOffset + ScoreLength + MARGIN;
 	const float TeeLength = 60.0f * TeeSizeMod;
@@ -897,13 +907,30 @@ void CScoreboard::RenderRecordingNotification(float x)
 	Ui()->DoLabel(&Rect, aBuf, FontSize, TEXTALIGN_ML);
 }
 
+namespace
+{
+	CUIRect ScoreboardPanel(const CUIRect &Screen, bool Compact)
+	{
+#if defined(CONF_PLATFORM_ANDROID)
+		const auto Insets = AndroidWindowInsets();
+		const float SafeWidth = Screen.w * (1.0f - Insets.m_Left - Insets.m_Right);
+		const float Width = std::max(0.0f, std::min(Compact ? 520.0f : 850.0f, SafeWidth - 48.0f));
+		const float X = Screen.w * Insets.m_Left + (SafeWidth - Width) / 2.0f;
+		const float Y = std::clamp(75.0f, Insets.m_Top * Screen.h, std::max(Insets.m_Top * Screen.h, (1.0f - Insets.m_Bottom) * Screen.h - 490.0f));
+#else
+		const float Width = Compact ? 385.0f : 750.0f;
+		const float X = (Screen.w - Width) / 2.0f;
+		const float Y = 75.0f;
+#endif
+		return {X, Y, Width, 490.0f};
+	}
+}
+
 bool CScoreboard::MobilePanelContains(vec2 Position)
 {
 	const CUIRect Screen = *Ui()->Screen();
 	const bool Compact = !GameClient()->IsTeamPlay() && GameClient()->m_Snap.m_aTeamSize[TEAM_RED] <= 16;
-	const float Width = Compact ? 385.0f : 750.0f;
-	const CUIRect Panel{(Screen.w - Width) / 2.0f, 75.0f, Width, 490.0f};
-	return Panel.Inside(Position * Screen.Size());
+	return ScoreboardPanel(Screen, Compact).Inside(Position * Screen.Size());
 }
 
 void CScoreboard::OnRender()
@@ -939,11 +966,10 @@ void CScoreboard::OnRender()
 	const auto &aTeamSize = GameClient()->m_Snap.m_aTeamSize;
 	const int NumPlayers = Teams ? std::max(aTeamSize[TEAM_RED], aTeamSize[TEAM_BLUE]) : aTeamSize[TEAM_RED];
 
-	const float ScoreboardSmallWidth = 375.0f + 10.0f;
-	const float ScoreboardWidth = !Teams && NumPlayers <= 16 ? ScoreboardSmallWidth : 750.0f;
 	const float TitleHeight = 30.0f;
 
-	CUIRect Scoreboard = {(Screen.w - ScoreboardWidth) / 2.0f, 75.0f, ScoreboardWidth, 355.0f + TitleHeight};
+	CUIRect Scoreboard = ScoreboardPanel(Screen, !Teams && NumPlayers <= 16);
+	Scoreboard.h = 355.0f + TitleHeight;
 	CScoreboardRenderState RenderState{};
 
 	if(Teams)
@@ -1077,7 +1103,9 @@ void CScoreboard::OnRender()
 		}
 	}
 
-	CUIRect Spectators = {(Screen.w - ScoreboardSmallWidth) / 2.0f, Scoreboard.y + Scoreboard.h + 5.0f, ScoreboardSmallWidth, 100.0f};
+	CUIRect Spectators = ScoreboardPanel(Screen, true);
+	Spectators.y = Scoreboard.y + Scoreboard.h + 5.0f;
+	Spectators.h = 100.0f;
 	if(pGameInfoObj && (pGameInfoObj->m_ScoreLimit || pGameInfoObj->m_TimeLimit || (pGameInfoObj->m_RoundNum && pGameInfoObj->m_RoundCurrent)))
 	{
 		CUIRect Goals;

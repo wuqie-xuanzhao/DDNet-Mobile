@@ -5,12 +5,12 @@ import android.content.*;
 import android.content.pm.ActivityInfo;
 import android.os.*;
 import android.view.Surface;
+import android.view.View;
 import android.view.SurfaceHolder;
 import android.view.WindowManager;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
-
 import org.libsdl.app.SDLActivity;
 import java.nio.charset.StandardCharsets;
 
@@ -47,18 +47,18 @@ public class ClientActivity extends SDLActivity {
 
 		super.onCreate(savedInstanceState);
 		getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-		if(mLayout != null) {
-			ViewCompat.setOnApplyWindowInsetsListener(mLayout, (view, insets) -> {
-				Insets safe = insets.getInsetsIgnoringVisibility(
-					WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
-				view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
-				return insets;
-			});
-			ViewCompat.requestApplyInsets(mLayout);
+		getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+		if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+			WindowManager.LayoutParams layout = getWindow().getAttributes();
+			layout.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+				? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+				: WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+			getWindow().setAttributes(layout);
 		}
 		if(mSurface != null && getIntent().getStringExtra(ClientSession.SERVER) != null)
 			handler.postDelayed(connectionTimeout, 15000);
 		requestHighRefreshRate();
+		installWindowInsets();
 		if(mSurface != null) {
 			mSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
 				public void surfaceCreated(SurfaceHolder holder) { requestHighRefreshRate(); }
@@ -66,6 +66,43 @@ public class ClientActivity extends SDLActivity {
 				public void surfaceDestroyed(SurfaceHolder holder) {}
 			});
 		}
+	}
+
+	private void installWindowInsets() {
+		if(mSurface == null || mLayout == null) return;
+		ViewCompat.setOnApplyWindowInsetsListener(mLayout, (view, insets) -> {
+			publishWindowInsets(insets);
+			return insets;
+		});
+		mSurface.addOnLayoutChangeListener((view, l, t, r, b, oldLeft, oldTop, oldRight, oldBottom) -> {
+			WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(mLayout);
+			if(insets != null) publishWindowInsets(insets);
+		});
+		ViewCompat.requestApplyInsets(mLayout);
+	}
+
+	private void publishWindowInsets(WindowInsetsCompat insets) {
+		int width = mSurface.getWidth();
+		int height = mSurface.getHeight();
+		if(width <= 0 || height <= 0) return;
+		View decor = getWindow().getDecorView();
+		Insets safe = insets.getInsets(WindowInsetsCompat.Type.displayCutout()
+			| WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.ime());
+		int[] surface = new int[2];
+		int[] window = new int[2];
+		mSurface.getLocationInWindow(surface);
+		decor.getLocationInWindow(window);
+		int x = surface[0] - window[0];
+		int y = surface[1] - window[1];
+		nativeSetWindowInsets(
+			insetFraction(safe.left - x, width),
+			insetFraction(safe.top - y, height),
+			insetFraction(x + width - (decor.getWidth() - safe.right), width),
+			insetFraction(y + height - (decor.getHeight() - safe.bottom), height));
+	}
+
+	private static float insetFraction(int pixels, int size) {
+		return Math.max(0, Math.min(pixels, size)) / (float)size;
 	}
 
 	private void requestHighRefreshRate() {
@@ -101,11 +138,13 @@ public class ClientActivity extends SDLActivity {
 		byte[] languageFile, byte[] backend, int[] gameOptions);
 	public static native void nativeSpectatorMenuAction(int action);
 	public static native byte[] nativeSpectatorMenuServerAddress();
+	public static native byte[] nativeSpectatorMenuServerInfo();
 	public static native boolean nativeSpectatorMenuHideHud();
 	public static native boolean nativeSpectatorMenuVsync();
 	public static native int nativeQuickSettings();
-	public static native byte[] nativeChatHistory();
-	public static native boolean nativeSendChat(byte[] message);
+	public static native int nativeRenderFps();
+	public static native void nativeSetRenderFps(int fps);
+	private static native void nativeSetWindowInsets(float left, float top, float right, float bottom);
 
 	@Override
 	protected void main() {
@@ -209,7 +248,7 @@ public class ClientActivity extends SDLActivity {
 			if(isFinishing() || isDestroyed() || endingSession || spectatorOverlay != null || mLayout == null) {
 				return;
 			}
-			spectatorOverlay = new SpectatorOverlay(this, mLayout, frameRate, this::closeSpectatorOverlay);
+			spectatorOverlay = new SpectatorOverlay(this, mLayout, this::closeSpectatorOverlay);
 		});
 	}
 

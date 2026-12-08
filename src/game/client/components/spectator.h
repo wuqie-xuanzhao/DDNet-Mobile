@@ -50,7 +50,7 @@ public:
 	void OnRelease() override;
 	void OnReset() override;
 
-	void Spectate(int SpectatorId);
+	void Spectate(int SpectatorId, bool Automatic = false);
 	void SpectateNext(bool Reverse);
 	void SpectateClosest();
 #if defined(CONF_PLATFORM_ANDROID)

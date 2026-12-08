@@ -283,6 +283,7 @@ $dataSource = Join-Path $targets[$selected[0]].BuildDir 'data'
 $dataTarget = "$apkDir/assets/asset_integrity_files/data"
 New-Item -ItemType Directory -Force -Path $dataTarget | Out-Null
 Copy-Item (Join-Path $dataSource '*') $dataTarget -Recurse -Force
+Copy-Item 'mobile/android/map-difficulty.json' (Join-Path $dataTarget 'ddnet-map-difficulty.json') -Force
 $legacyTouchLayout = Join-Path $dataTarget 'touch_controls_spectator.json'
 if(Test-Path -LiteralPath $legacyTouchLayout) {
 	Remove-Item -LiteralPath $legacyTouchLayout -Force

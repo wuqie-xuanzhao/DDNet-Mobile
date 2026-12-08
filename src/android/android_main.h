@@ -30,6 +30,16 @@ struct CAndroidSession
 
 const CAndroidSession &AndroidSession();
 
+struct CAndroidWindowInsets
+{
+	float m_Left = 0.0f;
+	float m_Top = 0.0f;
+	float m_Right = 0.0f;
+	float m_Bottom = 0.0f;
+};
+
+CAndroidWindowInsets AndroidWindowInsets();
+
 /**
  * @defgroup Android Android
  *

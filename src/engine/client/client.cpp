@@ -129,6 +129,7 @@ CClient::CClient() :
 		SnapshotStorage.Init();
 	mem_zero(m_aDemorecSnapshotHolders, sizeof(m_aDemorecSnapshotHolders));
 	m_CurrentServerInfo = {};
+	m_CurrentServerInfo.m_LatencyIsEstimated = true;
 	mem_zero(&m_Checksum, sizeof(m_Checksum));
 	for(auto &GameTime : m_aGameTime)
 		GameTime.Init(0);
@@ -793,6 +794,7 @@ void CClient::DisconnectWithReason(const char *pReason)
 
 	// clear the current server info
 	m_CurrentServerInfo = {};
+	m_CurrentServerInfo.m_LatencyIsEstimated = true;
 
 	// clear snapshots
 	m_aapSnapshots[0][SNAP_CURRENT] = nullptr;
@@ -909,12 +911,17 @@ const CServerInfo &CClient::ServerInfo() const
 void CClient::ServerInfoRequest()
 {
 	m_CurrentServerInfo = {};
+	m_CurrentServerInfo.m_LatencyIsEstimated = true;
 	m_CurrentServerInfoRequestTime = 0;
 }
 
 void CClient::SetCurrentServerInfo(const CServerInfo &ServerInfo)
 {
+	const int PreviousLatency = m_CurrentServerInfo.m_Latency;
+	const bool PreviousLatencyIsEstimated = m_CurrentServerInfo.m_LatencyIsEstimated;
 	m_CurrentServerInfo = ServerInfo;
+	m_CurrentServerInfo.m_Latency = PreviousLatency;
+	m_CurrentServerInfo.m_LatencyIsEstimated = PreviousLatencyIsEstimated;
 	m_CurrentServerInfoRequestTime = -1;
 	str_copy(m_CurrentServerInfo.m_aMap, GameClient()->Map()->BaseName());
 	m_CurrentServerInfo.m_MapCrc = GameClient()->Map()->Crc();
@@ -1599,6 +1606,8 @@ void CClient::ProcessServerInfo(int RawType, NETADDR *pFrom, const void *pData, 
 			if(ValidPong)
 			{
 				int LatencyMs = (time_get() - m_CurrentServerCurrentPingTime) * 1000 / time_freq();
+				m_CurrentServerInfo.m_Latency = LatencyMs;
+				m_CurrentServerInfo.m_LatencyIsEstimated = false;
 				m_ServerBrowser.SetCurrentServerPing(ServerAddress(), LatencyMs);
 				m_CurrentServerPingInfoType = SavedType;
 				m_CurrentServerCurrentPingTime = -1;
@@ -1965,6 +1974,8 @@ void CClient::ProcessServerPacket(CNetChunk *pPacket, int Conn, bool Dummy)
 			if(m_ServerCapabilities.m_PingEx && m_CurrentServerCurrentPingTime >= 0 && *pId == m_CurrentServerPingUuid)
 			{
 				int LatencyMs = (time_get() - m_CurrentServerCurrentPingTime) * 1000 / time_freq();
+				m_CurrentServerInfo.m_Latency = LatencyMs;
+				m_CurrentServerInfo.m_LatencyIsEstimated = false;
 				m_ServerBrowser.SetCurrentServerPing(ServerAddress(), LatencyMs);
 				m_CurrentServerCurrentPingTime = -1;
 
@@ -4193,6 +4204,7 @@ const char *CClient::DemoPlayer_Play(const char *pFilename, int StorageType)
 
 	// setup current server info
 	m_CurrentServerInfo = {};
+	m_CurrentServerInfo.m_LatencyIsEstimated = true;
 	str_copy(m_CurrentServerInfo.m_aMap, pMapInfo->m_aName);
 	m_CurrentServerInfo.m_MapCrc = pMapInfo->m_Crc;
 	m_CurrentServerInfo.m_MapSize = pMapInfo->m_Size;
@@ -5281,8 +5293,8 @@ int main(int argc, const char **argv)
 	g_Config.m_GfxFullscreen = 1;
 	g_Config.m_ClShowWelcome = 0;
 	str_copy(g_Config.m_ClLanguagefile, Session.m_LanguageFile.c_str(), sizeof(g_Config.m_ClLanguagefile));
-	g_Config.m_ClRefreshRate = Session.m_FrameRate;
-	g_Config.m_GfxRefreshRate = Session.m_FrameRate;
+	g_Config.m_ClRefreshRate = 0;
+	g_Config.m_GfxRefreshRate = 0;
 	if(Session.m_FrameRate > 0)
 		g_Config.m_GfxScreenRefreshRate = Session.m_FrameRate;
 	g_Config.m_GfxVsync = Session.m_Vsync;
@@ -5297,7 +5309,7 @@ int main(int argc, const char **argv)
 	str_copy(g_Config.m_ClAssetExtras, pStorage->FileExists("assets/extras/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
 	if(Session.m_Backend == "GLES" || Session.m_Backend == "Vulkan")
 		str_copy(g_Config.m_GfxBackend, Session.m_Backend.c_str());
-	if(Session.m_vGameOptions.size() == 14)
+	if(Session.m_vGameOptions.size() >= 14)
 	{
 		const auto &vOptions = Session.m_vGameOptions;
 		g_Config.m_ClShowfps = vOptions[0] != 0;
@@ -5305,7 +5317,8 @@ int main(int argc, const char **argv)
 		g_Config.m_ClNamePlatesClan = vOptions[2] != 0;
 		g_Config.m_ClShowHookCollOther = vOptions[3] != 0;
 		g_Config.m_ClShowOthers = vOptions[4] == 0 ? 2 : 1;
-		g_Config.m_ClShowOthersAlpha = vOptions[4] == 0 ? 0 : vOptions[4] == 1 ? 100 : 40;
+		g_Config.m_ClShowOthersAlpha = vOptions[4] == 0 ? 0 : vOptions[4] == 1 ? 100 :
+											 40;
 		g_Config.m_ClShowChat = vOptions[5] != 0;
 		g_Config.m_ClShowKillMessages = vOptions[6] != 0;
 		g_Config.m_GfxHighDetail = vOptions[7] != 0;
@@ -5315,6 +5328,10 @@ int main(int argc, const char **argv)
 		g_Config.m_SndMapVolume = std::clamp(vOptions[11], 0, 100);
 		g_Config.m_SndGameVolume = std::clamp(vOptions[12], 0, 100);
 		g_Config.m_SndChatVolume = std::clamp(vOptions[13], 0, 100);
+		if(vOptions.size() >= 15)
+			g_Config.m_ClMotdTime = vOptions[14] != 0 ? 10 : 0;
+		if(vOptions.size() >= 16)
+			g_Config.m_GfxRefreshRate = std::clamp(vOptions[15], 0, 1000);
 	}
 	str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
 	str_copy(g_Config.m_PlayerName, Session.m_PlayerName.c_str());

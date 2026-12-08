@@ -121,6 +121,20 @@ namespace qm_mobile_spectator
 		SLayout Result{};
 		Result.m_JoystickActive = JoystickActive;
 		Result.m_Joystick = {18.0f, Screen.y - 142.0f, 104.0f, 104.0f};
+#if defined(CONF_PLATFORM_ANDROID)
+		// Shared by drawing and touch dispatch. Keep room for the bottom gesture area.
+		constexpr float ButtonWidth = 58.0f;
+		constexpr float ButtonHeight = 50.0f;
+		constexpr float Gap = 7.0f;
+		constexpr float RightMargin = 22.0f;
+		const float FirstColumn = Screen.x - RightMargin - 3.0f * ButtonWidth - 2.0f * Gap;
+		for(int i = PREVIOUS; i <= NEXT; ++i)
+			Result.m_aButtons[i] = {FirstColumn + (i % 3) * (ButtonWidth + Gap), Screen.y - 137.0f, ButtonWidth, ButtonHeight};
+		for(int i = NEAREST_TEE; i <= ENTITY_LAYER; ++i)
+			Result.m_aButtons[i] = {FirstColumn + (i - NEAREST_TEE) * (ButtonWidth + Gap), Screen.y - 80.0f, ButtonWidth, ButtonHeight};
+		Result.m_aButtons[MENU] = {Screen.x - RightMargin - ButtonWidth, 16.0f, ButtonWidth, ButtonHeight};
+		Result.m_aButtons[CHAT] = {Screen.x - RightMargin - 2.0f * ButtonWidth - Gap, 16.0f, ButtonWidth, ButtonHeight};
+#else
 		// 右下 3x2：上一人/选择/下一人，最近 Tee/计分板/实体层。
 		for(int i = PREVIOUS; i <= NEXT; ++i)
 			Result.m_aButtons[i] = {Screen.x - 180.0f + (i % 3) * 54.0f, Screen.y - 118.0f, 48.0f, 38.0f};
@@ -135,6 +149,7 @@ namespace qm_mobile_spectator
 			Result.m_aButtons[PAUSE] = {Screen.x - 162.0f, 16.0f, 44.0f, 34.0f};
 			Result.m_aButtons[CLOSE_DEMO] = {Screen.x - 262.0f, 16.0f, 44.0f, 34.0f};
 		}
+#endif
 		const float IslandWidth = std::min(Screen.x * 0.5f, 360.0f);
 		Result.m_Island = {(Screen.x - IslandWidth) * 0.5f, Screen.y - 46.0f, IslandWidth, 32.0f};
 		return Result;
