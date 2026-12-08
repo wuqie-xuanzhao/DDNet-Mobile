@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-	[ValidateSet('x86_64', 'armeabi-v7a', 'arm64-v8a', 'all')]
+	[ValidateSet('x86_64', 'armeabi-v7a', 'arm64-v8a', 'arm', 'all')]
 	[string]$Abi = 'all',
 	[ValidateSet('Debug', 'RelWithDebInfo', 'Release')]
 	[string]$BuildType = 'RelWithDebInfo',
@@ -16,7 +16,9 @@ Set-Location $root
 $apkKind = if($Release) { 'release' } else { 'debug' }
 $gradleTask = if($Release) { 'assembleRelease' } else { 'assembleDebug' }
 $apkKey = if($Abi -eq 'all') { 'universal' } else { $Abi }
-$final = "build-android/DDNet-mobile-$apkKey-$apkKind.apk"
+$apkSuffix = if($Abi -eq 'arm') { '' } else { "-$apkKey" }
+$kindSuffix = if($Release) { '' } else { '-debug' }
+$final = "build-android/DDNet-mobile$apkSuffix$kindSuffix.apk"
 
 if($Release -and $BuildType -eq 'Debug') {
 	throw "-Release cannot be combined with -BuildType Debug."
@@ -162,7 +164,11 @@ $targets = @{
 	}
 }
 
-$selected = @(if($Abi -eq 'all') { @('x86_64', 'armeabi-v7a', 'arm64-v8a') } else { @($Abi) })
+$selected = @(switch($Abi) {
+	'all' { @('x86_64', 'armeabi-v7a', 'arm64-v8a') }
+	'arm' { @('armeabi-v7a', 'arm64-v8a') }
+	default { @($Abi) }
+})
 $abiFilters = (($selected | ForEach-Object { $targets[$_].Abi }) -join ',')
 
 foreach($name in $selected) {

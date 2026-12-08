@@ -28,8 +28,15 @@ jobs:
         include:
           - abi: armeabi-v7a
             rust: armv7-linux-androideabi
+            files: DDNet-mobile-armeabi-v7a*.apk
           - abi: arm64-v8a
             rust: aarch64-linux-android
+            files: DDNet-mobile-arm64-v8a*.apk
+          - abi: arm
+            rust: armv7-linux-androideabi aarch64-linux-android
+            files: |
+              DDNet-mobile.apk
+              DDNet-mobile-debug.apk
     env:
       HAS_SIGNING: ${{ inputs.signed == true && secrets.DDNET_KEYSTORE_BASE64 != '' && secrets.DDNET_KEYSTORE_PASSWORD != '' && secrets.DDNET_KEY_ALIAS != '' && 'true' || 'false' }}
     steps:
@@ -135,5 +142,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: DDNet-mobile-${{ matrix.abi }}
-          path: build-android/DDNet-mobile-${{ matrix.abi }}-*.apk
+          path: build-android/${{ matrix.files }}
           if-no-files-found: error

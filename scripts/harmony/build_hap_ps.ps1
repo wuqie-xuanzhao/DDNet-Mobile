@@ -198,7 +198,7 @@ if(-not (Test-Path -LiteralPath $hap)) {
 
 $outDir = Join-Path $root 'build-harmony'
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-$final = Join-Path $outDir "DDNet-mobile-$versionName-harmony.hap"
+$final = Join-Path $outDir 'DDNet-mobile-harmony.hap'
 Copy-Item -LiteralPath $hap -Destination $final -Force
 $size = [math]::Round((Get-Item $final).Length / 1MB, 1)
 Write-Host "HAP: $final ($size MB)"

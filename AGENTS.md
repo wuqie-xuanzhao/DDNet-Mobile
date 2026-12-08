@@ -51,7 +51,8 @@
 .\scripts\android\build_apk_ps.ps1 -Abi arm64-v8a
 ```
 
-- 产物：`build-android\DDNet-mobile-arm64-v8a-debug.apk`；`-Abi armeabi-v7a` 产出独立的 32 位包，`all` 依次构建 `x86_64`、`armeabi-v7a`、`arm64-v8a`。
+- 产物：`build-android\DDNet-mobile-arm64-v8a-debug.apk`；`-Abi armeabi-v7a` 产出独立的 32 位包，`-Abi arm` 产出 32+64 位通用包（`DDNet-mobile-debug.apk`），`all` 依次构建 `x86_64`、`armeabi-v7a`、`arm64-v8a`。
+- Release 产物不带 `-release` 后缀：`DDNet-mobile.apk`（通用）、`DDNet-mobile-arm64-v8a.apk`、`DDNet-mobile-armeabi-v7a.apk`；release 名称里不再拼版本号，版本只由 tag 与 `versionCode` 决定。
 - 每个 APK 只包含自己的 ABI（脚本通过 `DDNET_ABI_FILTERS` 过滤 Compose AAR 里的原生库），armv7 包不能装到 arm64 设备上。
 - Release 签名需要 `DDNET_KEYSTORE` / `DDNET_KEYSTORE_PASSWORD` / `DDNET_KEY_ALIAS`（可选 `DDNET_KEY_PASSWORD`）；缺失时脚本直接报错，不回退 debug 签名。
 - 不要设置 `GRADLE_HOME` 指向 8.x；脚本默认使用自带的 9.3.1。
@@ -87,7 +88,7 @@ $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
 - `HarmonyOS` job 仅在仓库变量 `HARMONY_CI=true` 且注册了带 `harmony` 标签的自托管 Windows runner 时运行。
 - tag 构建必须提供 release 签名：`DDNET_KEYSTORE_BASE64` / `DDNET_KEYSTORE_PASSWORD` / `DDNET_KEY_ALIAS`（可选 `DDNET_KEY_PASSWORD`），缺失直接失败，不会回退 debug 签名。
 - 鸿蒙签名：`HARMONY_STORE_BASE64` / `HARMONY_STORE_PASSWORD` / `HARMONY_KEY_ALIAS` / `HARMONY_CERT_BASE64` / `HARMONY_PROFILE_BASE64`（可选 `HARMONY_KEY_PASSWORD`）；iOS 签名：`IOS_CERT_BASE64` / `IOS_CERT_PASSWORD` / `IOS_PROVISIONING_PROFILE_BASE64` / `IOS_DEVELOPMENT_TEAM`，缺失时 iOS 只产出未签名 `.app` 压缩包。
-- release 资产固定包含两个 ABI 的 APK，并在存在时附带 `.hap` / `.ipa` 与 `SHA256SUMS.txt`。
+- release 资产固定包含通用 APK 与两个 ABI 的 APK（`DDNet-mobile.apk` / `DDNet-mobile-arm64-v8a.apk` / `DDNet-mobile-armeabi-v7a.apk`），并在存在时附带 `DDNet-mobile-harmony.hap` / `DDNet-mobile-ios.ipa` 与 `SHA256SUMS.txt`；正文下载表由 `release.yml` 生成。
 - workflow 改动后跑 `go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/mobile-ci.yml`；自定义 runner 标签写在 `.github/actionlint.yaml`。
 
 ## 验证环境
