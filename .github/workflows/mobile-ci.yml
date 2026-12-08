@@ -295,22 +295,21 @@ jobs:
           if [ "$GITHUB_REF_TYPE" != "tag" ]; then version="0.0.0-dev"; fi
           app="build-ios-device/Release-iphoneos/DDNet.app"
           test -d "$app"
+          ipa="DDNet-mobile-${version}-ios.ipa"
           if [ "${HAS_IOS_SIGNING}" = "true" ]; then
             codesign --verify --deep --strict "$app"
-            mkdir -p Payload
-            cp -R "$app" Payload/
-            zip -qry "DDNet-mobile-${version}-ios.ipa" Payload
           else
-            echo "::warning::No iOS signing secrets configured; shipping an unsigned .app archive, not an installable IPA."
-            zip -qry "DDNet-mobile-${version}-ios-unsigned.zip" "$app"
+            ipa="DDNet-mobile-${version}-ios-unsigned.ipa"
+            echo "::warning::No iOS signing secrets configured; the IPA payload is unsigned and needs re-signing before install."
           fi
+          mkdir -p Payload
+          cp -R "$app" Payload/
+          zip -qry "$ipa" Payload
 
       - uses: actions/upload-artifact@v4
         with:
           name: DDNet-mobile-ios
-          path: |
-            DDNet-mobile-*-ios.ipa
-            DDNet-mobile-*-ios-unsigned.zip
+          path: DDNet-mobile-*-ios*.ipa
           if-no-files-found: error
 
   release:
