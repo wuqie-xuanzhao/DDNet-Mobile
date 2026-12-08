@@ -1,0 +1,72 @@
+name: Android setup
+description: Install the JDK, Android SDK/NDK, Vulkan SDK, Rust targets and Gradle cache used by the APK jobs.
+
+inputs:
+  rust-target:
+    description: Space separated rustup targets required by the ABI
+    required: true
+  cache-abi:
+    description: ABI name used to scope the Gradle cache
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+
+    - name: Install Android SDK packages
+      shell: pwsh
+      run: |
+        $sdkmanager = Join-Path $env:ANDROID_HOME 'cmdline-tools/latest/bin/sdkmanager.bat'
+        if (-not (Test-Path $sdkmanager)) {
+          throw "sdkmanager not found at $sdkmanager"
+        }
+        & $sdkmanager --install 'platforms;android-37.0' 'build-tools;36.1.0' 'ndk;27.3.13750724'
+        if ($LASTEXITCODE -ne 0) {
+          throw "sdkmanager failed with exit code $LASTEXITCODE"
+        }
+
+    - name: Install Vulkan SDK
+      shell: pwsh
+      run: |
+        if (-not (Test-Path 'C:\VulkanSDK')) {
+          winget install --id KhronosGroup.VulkanSDK --exact --silent `
+            --accept-package-agreements --accept-source-agreements
+          $installExit = $LASTEXITCODE
+        }
+        $vulkan = Get-ChildItem 'C:\VulkanSDK' -Directory |
+          Sort-Object Name |
+          Select-Object -Last 1
+        if ($null -eq $vulkan) {
+          throw "Vulkan SDK installation failed (winget exit code $installExit)"
+        }
+        "VULKAN_SDK=$($vulkan.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+        "$($vulkan.FullName)\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+    - name: Install Rust Android tooling
+      shell: pwsh
+      run: |
+        rustup target add ${{ inputs.rust-target }}
+        if ($LASTEXITCODE -ne 0) {
+          throw "rustup target add failed with exit code $LASTEXITCODE"
+        }
+        if (-not (Get-Command cargo-ndk -ErrorAction SilentlyContinue)) {
+          cargo install cargo-ndk --locked
+          if ($LASTEXITCODE -ne 0) {
+            throw "cargo install cargo-ndk failed with exit code $LASTEXITCODE"
+          }
+        }
+
+    - name: Cache Gradle
+      uses: actions/cache@v4
+      with:
+        path: |
+          build-android/tools/gradle-9.3.1
+          ~/.gradle/caches
+          ~/.gradle/wrapper
+          ~/.cargo/bin
+          ~/.cargo/registry
+        key: android-${{ runner.os }}-${{ inputs.cache-abi }}-9.3.1-${{ hashFiles('mobile/android/build.gradle', 'mobile/android/gradle/wrapper/gradle-wrapper.properties') }}

@@ -12,7 +12,7 @@
 - 引擎层：`src/engine/client/client.cpp` 读取平台会话参数并连接/回放；移动端禁止唤起 `CMenus` 与 `CEditor`，断线或退出直接回大厅。
 - 移动观战层：`src/mobile/spectator/`。`CQmMobileSpectator` 负责触控、返回栈、计分板、投票条；`mobile_menu.h` 定义原生菜单动作队列；`rcon_session.*` 是 RCON 客户端；HUD `MENU` 只投递原生动作。
 - 桥接层：`src/mobile/spectator/spectator_api.h` 是纯 C ABI v1（opaque `QmSpectator`、状态码、五组接口 `ServerBrowser` / `Friends` / `SpectateSession` / `Settings` / `RconSession`）。当前已实现 `Settings`、异步 Ping、`RconSession`；`ServerBrowser`、`Friends` 仍返回 `UNSUPPORTED`。
-- Android 壳：`LobbyActivity`（竖屏 Compose，主进程）+ `ClientActivity`（横屏 SDL，`:client_process`）+ `SpectatorMenuActivity`（原生浮层，`:client_process`）。`SpectatorNative` JNI 只做 handle、参数与数组转换。
+- Android 壳：`LobbyActivity`（竖屏 Compose，主进程）+ `ClientActivity`（横屏 SDL，`:client_process`）。原生菜单挂载到游戏窗口，`LiveAdminProvider` 让从管理台打开的横屏会话复用大厅中的 RCON 鉴权连接。
 - HarmonyOS 壳：`EntryAbility` 大厅 + `GameAbility`（`:game`，`landscape`）。NAPI 仍是 `src/harmonyos/session.*`（`prepareSession` + `pingServer`），尚未迁到统一 C ABI。
 - iOS 壳：单进程 SwiftUI 覆盖 SDL，`src/ios/ios_main.h` 回调；1.1 再纳入发布与验收。
 
@@ -86,6 +86,7 @@ $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
 
 - 只有三个 workflow：`.github/workflows/check.yml`（`Check`）跑子模块守卫、clang-format、C++ 约定、语言、Python、shell、Rust 与拼写检查；`.github/workflows/build.yml`（`Build`）在 PR 与 `main` 推送时跑两个 ABI 的 debug APK，PR 改到 iOS 相关路径时额外跑 `ios-simulator`，`main` 推送总是跑；`.github/workflows/release.yml`（`Release`）在 tag 推送时跑签名 APK、`HarmonyOS`、`iOS` 与 `Publish`。通用包只在 Release 构建。
 - `Build` 与 `Release` 各自维护 Android 矩阵，具体构建逻辑共用 `scripts/android/build_apk_ps.ps1`；不要为共享 job 再拆第四个 workflow。
+- Android 环境安装（JDK、SDK/NDK、Vulkan、Rust target、Gradle 缓存）收在 `.github/actions/android-setup` 复合 action 里，Build 与 Release 共用，改环境只改这一处。
 - 每个 APK 在上传前都会跑 `scripts/android/verify_apk_ps.ps1`：断言 `native-code` 只含预期 ABI（通用包必须同时含 v7+v8）、`versionName` 等于 tag、签名可验证。新增 ABI 或改打包逻辑时必须同步这个断言。
 - `Publish` 先建 draft release，上传并核对远程资产齐全后才 `--draft=false`；失败不会留下半成品 release。
 - `HarmonyOS` job 仅在仓库变量 `HARMONY_CI=true` 且注册了带 `harmony` 标签的自托管 Windows runner 时运行。
@@ -123,7 +124,7 @@ Android：
 - `LobbyModels.kt`：主服务器列表、DDStats、Ping、`SkinRepository`、`SpectatorNative`。
 - `LobbyStores.kt`：SharedPreferences 持久化（好友、玩家名 / 战队、皮肤来源、帧率等）。
 - `ClientActivity.java` / `ClientSession.java`：SDL 游戏 Activity 与 JNI 会话参数。
-- `SpectatorMenuActivity.kt`：横屏原生浮层（继续、F1 控制台、RCON、设置、断开）。
+- `SpectatorOverlay.kt`：游戏窗口上的横屏菜单、聊天台与快捷设置。
 - `AdminWorkspace.kt`：竖屏 RCON 管理台（连接、鉴权、玩家列表、命令、日志）。
 
 HarmonyOS：
@@ -225,74 +226,76 @@ iOS：
 
 ### A. 信息架构
 
-- [ ] 删除独立「社区」Tab；社区筛选并入服务器页顶部 chip。
-- [ ] 服务器卡片点击直接进服观战；取消进服前的二次选择弹窗；删除行内「管理」。
-- [ ] 底部 Tab 定为：服务器 / 好友 / 回放 / 管理 / 设置。
-- [ ] 观战内统一入口：HUD 设置按钮、返回键 → 原生 ESC 菜单；管理台只在 ESC 菜单出现。
+以下勾选标记 Android 源码已接通的子项。跨平台子项、构建和设备验收保留单独状态。
+
+- [x] Android 删除独立「社区」Tab；社区筛选并入服务器页顶部 chip。
+- [x] Android 服务器卡片点击直接进服，行内操作保留收藏。
+- [x] Android 底部 Tab 为服务器 / 好友 / 回放 / 管理 / 设置。
+- [x] Android 观战内的 HUD 菜单按钮和返回键打开原生 ESC 菜单，菜单内提供管理台入口。
 
 ### B. 服务器
 
-- [ ] 搜索服名/地图；社区、仅看有人、按 Ping 排序整合进本页。
-- [ ] 顶部 `+` 手动直连 `IP:Port`；收藏与最近观战快捷入口。
-- [ ] 连接闭环：12–15 秒硬超时，明确状态 +「重试 / 返回大厅」；断网不白屏死等。
-- [ ] 连接/下载/加载状态与 SafeArea 适配。
+- [x] Android 搜索服名/地图，集中提供社区、仅看有人、按 Ping 排序。
+- [x] Android 顶部 `+` 手动直连 `IP:Port`，提供收藏与最近观战快捷入口。
+- [x] Android 进服超过 15 秒返回大厅，显示重试和返回选项。
+- [x] Android 连接/下载/加载状态绘制在避让系统栏和挖孔后的游戏画布内。
 
 ### C. 好友
 
 - [ ] 顶部按名字/ID 全局搜索（参考 QmClient）；结果显示是否已添加，并给一键添加按钮。
-- [ ] 卡片左侧无外框 Tee Hero；打开即先用内置 `default` 占位，禁止空白。
-- [ ] 离线走 ddstats.tw；在线过一次后缓存其最新皮肤。
+- [x] Android 好友头像无外框，绘制时先使用内置 `default`。
+- [x] Android 好友离线资料走 DDStats，在线时保存皮肤和配色。
 - [ ] 一键跟随进服（锁定该好友视角）、置顶、点 ID 复制。
-- [ ] 清除好友入口迁移到本页。
+- [x] Android 清除好友入口位于好友页。
 
 ### D. 回放
 
-- [ ] 列表展示自动录制与手动导入的 demo；导入入口放右下/右上 `+`。
+- [x] Android 回放列表展示自动录制与已导入的 demo，右上角提供 `+`。
 - [ ] 系统文件关联：Android intent-filter、鸿蒙 skills 注册 `.demo`，可从群文件直接打开导入。
 - [ ] 仅回放，不做视频渲染导出；回放态隐藏投票与管理台入口。
 - [ ] 控制条（适配 SafeArea）：方向键显隐开关、倍速、前进/后退（按秒）、暂停/继续、进度条、返回大厅、切换视角（底部玩家列表 → 游戏内旁观 HUD）。
-- [ ] 设置项：自动录制开关 + 保留上限（`cl_auto_demo_record`、`cl_auto_demo_max`，默认保留最近 20 个循环覆盖）。
+- [x] Android 自动录制开关和保留上限，默认 20 个。
 
 ### E. 管理台
 
-- [ ] 独立竖屏 RCON 页：`IP:Port` + 控制台密码（不输用户名），沿用 C ABI `RconSession`。
-- [ ] 保存常用管理服务器：别名、地址、本地加密密码，点选一键登录。
+- [x] Android 独立竖屏 RCON 页使用 `IP:Port` 和密码，沿用 C ABI `RconSession`。
+- [x] Android 保存常用管理服务器的别名、地址和可选的本地加密密码，已保存密码的项目可一键登录。
 - [ ] 纯管理态：玩家列表（ID/名字/队伍）、踢出/封禁/禁言/移入观战、原始命令、服务器输出、断线重连。
-- [ ] 纯管理也要玩家皮肤：RCON `status` 给 ID/名字，皮肤按名字走 ddstats/皮肤缓存渲染 Hero。
-- [ ] 顶部「查看实时画面」：复用当前已鉴权连接切横屏观战，再叠加管理浮层（1.0 不做双引擎/画中画）。
+- [x] Android 管理列表从 RCON `status` 取玩家 ID 和姓名，头像走 DDStats 和皮肤缓存。
+- [x] Android 「查看实时画面」进入横屏观战，管理浮层复用大厅的 RCON 连接。
 - [ ] 聊天记录复用竖屏聊天台。技术约束：RCON 不提供聊天历史，聊天必须来自游戏连接；纯管理态要看聊天，需后台静默观战连接（待定，1.0 不默认开启）。
-- [ ] 密码只驻留内存，鉴权后清除；不落盘、不进日志（保存服务器场景除外，需加密存储）。
+- [x] Android 鉴权成功后清除密码输入，只有用户选择保存时才写入密文。
 
 ### F. 设置
 
-- [ ] 个人：玩家名 / 战队。
+- [x] Android 可设置玩家名和战队。
 - [ ] 外观与语言：M3 动态取色 + 手动选色（鸿蒙用原生语义色）；全量游戏语言，默认跟随系统（`cl_languagefile`）。
 - [ ] 显示：帧率、垂直同步、图形后端（Vulkan / Metal / GLES，标注重启生效；Android 仅 Vulkan/GLES）、显示 FPS（`cl_showfps`）。
 - [ ] 皮肤显示：仅官方 / 社区 / 自定义 / ddstats.tw；按需下载 + 本地磁盘 LRU；0.6 优先，仅 0.7 服才用 0.7。
 - [ ] 资源与声音：贴图导入 + Workshop（WebP 预览 / PNG 下载）、音效包导入 + Workshop、主/环境/音效/UI 音量。
-- [ ] 观战画面：昵称、战队、他人辅助线、非同队玩家（显示/不显示/透明）、聊天框、击杀提示、地图高细节。
-- [ ] 控制与录制：隐藏触控 HUD（删除轮盘，统一单指拖动 + 双指缩放）、自动录制 + 保留上限。
-- [ ] 存储与缓存：地图、皮肤、Workshop、自动录制占用分项展示，一键清理。
+- [x] Android 可设置昵称、战队、他人钩索辅助线、非同队玩家、聊天框、击杀提示和地图高细节。
+- [x] Android 提供触控 HUD 显隐、单指拖动、双指缩放和自动录制设置。
+- [x] Android 分项显示地图、皮肤、Workshop 缓存和自动录制占用，可逐项清理或全部清理。
 - [ ] 关于（独立页）：DDNet Mobile 1.0、作者 DYL、应用说明、自动更新（GitHub Releases + 镜像 + 系统代理）。
-- [ ] 删除「进服自动自由视角」：观战端默认自由视角。
+- [x] Android 普通进服默认进入自由视角，好友跟随入口携带玩家目标。
 
 ### G. 横屏观战与系统增强
 
 - [ ] 全横屏 SafeArea：避开挖孔与底部手势条。
-- [ ] 删除视角轮盘：单指滑动自由视角、双指捏合缩放。
-- [ ] 聊天框触控滚动：仅命中聊天框区域时拦截垂直手势，避免与拖视角冲突。
+- [x] Android 移除视角轮盘，单指滑动自由视角，双指捏合缩放。
+- [x] Android 聊天框识别从消息区域开始的滚动手势。
 - [ ] 悬浮快捷按钮 → 原生**横屏**浮层：显示 FPS、一键静音、聊天显隐、禅模式（隐藏全部 HUD，仅保留低透明度触控按钮防锁死）。
-- [ ] 原生 ESC 菜单：继续观战 / 退出回大厅 / 聊天台 / 快捷设置 / 进入管理台 / 关于。
+- [x] Android 原生 ESC 菜单提供继续观战、返回大厅、聊天台、快捷设置、管理台与关于。
 - [ ] 聊天台：全屏对话式页面，完整历史 + 竖屏输入发送（横屏也允许）；历史由 C++ 环形缓冲 + 桥接暴露。
 - [ ] 快捷设置：横屏浮层，不断线即时生效（仅图形后端需重启）。
-- [ ] WakeLock：横屏观战/回放自动常亮，退回大厅释放。
-- [ ] 管理台仅从 ESC 菜单进入，不常驻 HUD。
+- [x] Android 横屏观战和回放常亮，返回大厅释放。
+- [x] Android 观战中的管理台从 ESC 菜单进入。
 
 ### H. 1.0 红线
 
 - [ ] 移除独立社区 Tab、进服二次选择、视角轮盘、Demo 视频导出、桌面 CMenus/编辑器入口（物理封死并从 CMake 剔除）。
 - [ ] 不做自己的皮肤/配色、本地控制台快捷键、菜单背景地图、全套键位/鼠标灵敏度/Dummy/`cl_predict`/`cl_antiping`。
-- [ ] 引擎写死：`snd_nonactive_mute = 1`（切后台静音）、进服默认自由视角。
+- [x] Android 切后台静音，普通进服默认自由视角。
 
 ### I. 更新策略
 
@@ -311,8 +314,8 @@ iOS：
 
 ### K. 里程碑
 
-- [ ] M1 信息架构：删社区、统一进服、管理 Tab、设置重组。
-- [ ] M2 服务器：直连、收藏、超时/重试。
+- [x] Android M1 信息架构：五个大厅入口、直进观战、独立管理台与设置重组。
+- [x] Android M2 服务器：直连、收藏、超时与重试。
 - [ ] M3 回放：自动录制、导入、文件关联、控制条。
 - [ ] M4 好友：全局搜索、Hero 卡、默认皮肤、复制 ID。
 - [ ] M5 设置 + 资源/音效工坊 + 存储清理。

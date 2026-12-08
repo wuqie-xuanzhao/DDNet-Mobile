@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
@@ -57,64 +60,10 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: actions/setup-java@v4
+      - uses: ./.github/actions/android-setup
         with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Install Android SDK packages
-        shell: pwsh
-        run: |
-          $sdkmanager = Join-Path $env:ANDROID_HOME 'cmdline-tools/latest/bin/sdkmanager.bat'
-          if (-not (Test-Path $sdkmanager)) {
-            throw "sdkmanager not found at $sdkmanager"
-          }
-          & $sdkmanager --install 'platforms;android-37.0' 'build-tools;36.1.0' 'ndk;27.3.13750724'
-          if ($LASTEXITCODE -ne 0) {
-            throw "sdkmanager failed with exit code $LASTEXITCODE"
-          }
-
-      - name: Install Vulkan SDK
-        shell: pwsh
-        run: |
-          if (-not (Test-Path 'C:\VulkanSDK')) {
-            winget install --id KhronosGroup.VulkanSDK --exact --silent `
-              --accept-package-agreements --accept-source-agreements
-            $installExit = $LASTEXITCODE
-          }
-          $vulkan = Get-ChildItem 'C:\VulkanSDK' -Directory |
-            Sort-Object Name |
-            Select-Object -Last 1
-          if ($null -eq $vulkan) {
-            throw "Vulkan SDK installation failed (winget exit code $installExit)"
-          }
-          "VULKAN_SDK=$($vulkan.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "$($vulkan.FullName)\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append
-
-      - name: Install Rust Android tooling
-        shell: pwsh
-        run: |
-          rustup target add ${{ matrix.rust }}
-          if ($LASTEXITCODE -ne 0) {
-            throw "rustup target add failed with exit code $LASTEXITCODE"
-          }
-          if (-not (Get-Command cargo-ndk -ErrorAction SilentlyContinue)) {
-            cargo install cargo-ndk --locked
-            if ($LASTEXITCODE -ne 0) {
-              throw "cargo install cargo-ndk failed with exit code $LASTEXITCODE"
-            }
-          }
-
-      - name: Cache Gradle
-        uses: actions/cache@v4
-        with:
-          path: |
-            build-android/tools/gradle-9.3.1
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-            ~/.cargo/bin
-            ~/.cargo/registry
-          key: android-${{ runner.os }}-${{ matrix.abi }}-9.3.1-${{ hashFiles('mobile/android/build.gradle', 'mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+          rust-target: ${{ matrix.rust }}
+          cache-abi: ${{ matrix.abi }}
 
       - name: Build ${{ matrix.abi }} APK
         shell: pwsh
@@ -126,10 +75,19 @@ jobs:
         run: |
           .\scripts\android\verify_apk_ps.ps1 -Apk "build-android/${{ matrix.files }}" -Abi '${{ matrix.abi }}'
 
+      - name: Summarize
+        shell: pwsh
+        run: |
+          $apk = Get-Item "build-android/${{ matrix.files }}"
+          "### Android / ${{ matrix.abi }}" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "- APK: $($apk.Name) ($([math]::Round($apk.Length / 1MB, 1)) MB)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "- SHA-256: $((Get-FileHash $apk -Algorithm SHA256).Hash.ToLower())" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
       - uses: actions/upload-artifact@v4
         with:
           name: DDNet-mobile-${{ matrix.abi }}
           path: build-android/${{ matrix.files }}
+          retention-days: 7
           if-no-files-found: error
 
   ios-simulator:
@@ -175,4 +133,5 @@ jobs:
             ios-lobby.png
             ios-console.log
             ios-stderr.log
+          retention-days: 7
           if-no-files-found: error
