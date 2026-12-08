@@ -27,54 +27,54 @@
 namespace
 {
 
-constexpr const char *SERVER_LIST_URL = "https://master1.ddnet.org/ddnet/15/servers.json";
-constexpr size_t MAX_RESPONSE_SIZE = 32U * 1024U * 1024U;
-constexpr int MAX_ATTEMPTS = 2;
-constexpr int RETRY_DELAY_MS = 500;
+	constexpr const char *SERVER_LIST_URL = "https://master1.ddnet.org/ddnet/15/servers.json";
+	constexpr size_t MAX_RESPONSE_SIZE = 32U * 1024U * 1024U;
+	constexpr int MAX_ATTEMPTS = 2;
+	constexpr int RETRY_DELAY_MS = 500;
 
 #if !defined(CONF_PLATFORM_EMSCRIPTEN)
-std::once_flag s_CurlInitOnce;
-CURLcode s_CurlInitResult = CURLE_OK;
+	std::once_flag s_CurlInitOnce;
+	CURLcode s_CurlInitResult = CURLE_OK;
 
-bool EnsureCurlInit()
-{
-	std::call_once(s_CurlInitOnce, []() {
-		s_CurlInitResult = curl_global_init(CURL_GLOBAL_DEFAULT);
-	});
-	// Never call curl_global_cleanup here: the engine process may still be
-	// using its own IEngineHttp/CHttpCurl instance.
-	return s_CurlInitResult == CURLE_OK;
-}
-
-struct SCurlBody
-{
-	std::string m_Data;
-	bool m_TooLarge = false;
-};
-
-struct SCurlTransferState
-{
-	const std::atomic<bool> *m_pCancel;
-};
-
-size_t CurlWriteCallback(char *pData, size_t Size, size_t Count, void *pUser)
-{
-	SCurlBody *pBody = static_cast<SCurlBody *>(pUser);
-	const size_t Total = Size * Count;
-	if(Total > MAX_RESPONSE_SIZE || pBody->m_Data.size() > MAX_RESPONSE_SIZE - Total)
+	bool EnsureCurlInit()
 	{
-		pBody->m_TooLarge = true;
-		return 0;
+		std::call_once(s_CurlInitOnce, []() {
+			s_CurlInitResult = curl_global_init(CURL_GLOBAL_DEFAULT);
+		});
+		// Never call curl_global_cleanup here: the engine process may still be
+		// using its own IEngineHttp/CHttpCurl instance.
+		return s_CurlInitResult == CURLE_OK;
 	}
-	pBody->m_Data.append(pData, Total);
-	return Total;
-}
 
-int CurlProgressCallback(void *pUser, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
-{
-	const SCurlTransferState *pState = static_cast<const SCurlTransferState *>(pUser);
-	return pState->m_pCancel->load(std::memory_order_acquire) ? 1 : 0;
-}
+	struct SCurlBody
+	{
+		std::string m_Data;
+		bool m_TooLarge = false;
+	};
+
+	struct SCurlTransferState
+	{
+		const std::atomic<bool> *m_pCancel;
+	};
+
+	size_t CurlWriteCallback(char *pData, size_t Size, size_t Count, void *pUser)
+	{
+		SCurlBody *pBody = static_cast<SCurlBody *>(pUser);
+		const size_t Total = Size * Count;
+		if(Total > MAX_RESPONSE_SIZE || pBody->m_Data.size() > MAX_RESPONSE_SIZE - Total)
+		{
+			pBody->m_TooLarge = true;
+			return 0;
+		}
+		pBody->m_Data.append(pData, Total);
+		return Total;
+	}
+
+	int CurlProgressCallback(void *pUser, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+	{
+		const SCurlTransferState *pState = static_cast<const SCurlTransferState *>(pUser);
+		return pState->m_pCancel->load(std::memory_order_acquire) ? 1 : 0;
+	}
 #endif
 
 } // namespace

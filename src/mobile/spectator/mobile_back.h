@@ -1,5 +1,5 @@
-#ifndef GAME_CLIENT_COMPONENTS_QMCLIENT_MOBILE_BACK_H
-#define GAME_CLIENT_COMPONENTS_QMCLIENT_MOBILE_BACK_H
+#ifndef MOBILE_SPECTATOR_MOBILE_BACK_H
+#define MOBILE_SPECTATOR_MOBILE_BACK_H
 
 // 手机端返回栈：按“最上面一层先关”的顺序决定这一次返回该做什么。
 // 单独抽出来是为了能直接用真值表测，不必启动客户端。

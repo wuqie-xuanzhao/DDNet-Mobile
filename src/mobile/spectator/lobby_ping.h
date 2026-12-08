@@ -2,6 +2,7 @@
 #define MOBILE_SPECTATOR_LOBBY_PING_H
 
 #include <base/net.h>
+
 #include <engine/shared/masterserver.h>
 
 #include <arpa/inet.h>

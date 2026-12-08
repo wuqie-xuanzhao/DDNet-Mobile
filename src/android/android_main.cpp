@@ -8,11 +8,10 @@
 
 #include <engine/shared/linereader.h>
 
-#include <mobile/spectator/mobile_menu.h>
-#include <mobile/spectator/spectator_api.h>
-
 #include <SDL3/SDL.h>
 #include <jni.h>
+#include <mobile/spectator/mobile_menu.h>
+#include <mobile/spectator/spectator_api.h>
 
 #include <algorithm>
 #include <cstdint>

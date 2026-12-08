@@ -32,6 +32,11 @@ C_HEADER_SET = {
 }
 C_HEADER_INCLUDE_PATTERN = re.compile(rf"#include\s+<({'|'.join(C_HEADER_SET)})\.h>")
 
+# Public C ABI headers must stay valid C and therefore keep the C headers.
+C_HEADER_EXCEPTIONS = {
+	Path("src/mobile/spectator/spectator_api.h"),
+}
+
 
 def get_cpp_header(c_header: str):
 	if c_header == "complex":
@@ -40,6 +45,8 @@ def get_cpp_header(c_header: str):
 
 
 def check_standard_headers_file(filename: Path):
+	if filename in C_HEADER_EXCEPTIONS:
+		return 0
 	errors = False
 	with open(filename, encoding="utf-8") as f:
 		content = f.read()

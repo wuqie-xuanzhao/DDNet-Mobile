@@ -8,23 +8,23 @@
 namespace
 {
 
-QmSpectator *Handle(void *pHandle)
-{
-	return static_cast<QmSpectator *>(pHandle);
-}
+	QmSpectator *Handle(void *pHandle)
+	{
+		return static_cast<QmSpectator *>(pHandle);
+	}
 
-void CopyOut(const char *pSource, char *pOut, int Capacity)
-{
-	if(pOut == nullptr || Capacity <= 0)
-		return;
-	const size_t Length = std::min(std::strlen(pSource), static_cast<size_t>(Capacity - 1));
-	std::memcpy(pOut, pSource, Length);
-	pOut[Length] = '\0';
-}
+	void CopyOut(const char *pSource, char *pOut, int Capacity)
+	{
+		if(pOut == nullptr || Capacity <= 0)
+			return;
+		const size_t Length = std::min(std::strlen(pSource), static_cast<size_t>(Capacity - 1));
+		std::memcpy(pOut, pSource, Length);
+		pOut[Length] = '\0';
+	}
 
-// The C ABI fills caller-provided storage. Keep one buffer per UI thread so
-// Swift can read the player list without allocating C memory itself.
-thread_local std::vector<QmSpectatorRconPlayer> s_Players;
+	// The C ABI fills caller-provided storage. Keep one buffer per UI thread so
+	// Swift can read the player list without allocating C memory itself.
+	thread_local std::vector<QmSpectatorRconPlayer> s_Players;
 
 } // namespace
 

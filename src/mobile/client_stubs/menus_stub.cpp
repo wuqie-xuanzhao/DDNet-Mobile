@@ -1,8 +1,9 @@
-#include <game/client/components/menus.h>
-
 #include <base/log.h>
 #include <base/time.h>
+
 #include <engine/client.h>
+
+#include <game/client/components/menus.h>
 #include <game/client/gameclient.h>
 
 #include <utility>

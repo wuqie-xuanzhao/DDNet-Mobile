@@ -7,7 +7,6 @@
 #include "mobile_touch_rules.h"
 #include "mobile_vote_bar.h"
 
-
 #include <base/str.h>
 #include <base/time.h>
 
@@ -26,12 +25,11 @@
 #include <engine/shared/config.h>
 #include <engine/textrender.h>
 
-
 #include <game/client/gameclient.h>
 #include <game/localization.h>
 
-#include <deque>
 #include <cmath>
+#include <deque>
 #include <iterator>
 #include <limits>
 #include <mutex>
@@ -42,97 +40,97 @@ using namespace qm_mobile_spectator;
 
 namespace ui_token::color
 {
-constexpr ColorRGBA SURFACE_GLASS{0.08f, 0.09f, 0.12f, 0.70f};
-constexpr ColorRGBA SURFACE_OVERLAY{0.0f, 0.0f, 0.0f, 0.40f};
-constexpr ColorRGBA TINT_HUD_BAR{1.0f, 1.0f, 1.0f, 0.10f};
-constexpr ColorRGBA TEXT_SECONDARY{1.0f, 1.0f, 1.0f, 0.72f};
-constexpr ColorRGBA SUCCESS{0.42f, 0.85f, 0.52f, 1.0f};
-constexpr ColorRGBA DANGER{0.95f, 0.41f, 0.38f, 1.0f};
-constexpr ColorRGBA NEUTRAL_BLACK{0.0f, 0.0f, 0.0f, 1.0f};
-constexpr ColorRGBA NEUTRAL_WHITE{1.0f, 1.0f, 1.0f, 1.0f};
+	constexpr ColorRGBA SURFACE_GLASS{0.08f, 0.09f, 0.12f, 0.70f};
+	constexpr ColorRGBA SURFACE_OVERLAY{0.0f, 0.0f, 0.0f, 0.40f};
+	constexpr ColorRGBA TINT_HUD_BAR{1.0f, 1.0f, 1.0f, 0.10f};
+	constexpr ColorRGBA TEXT_SECONDARY{1.0f, 1.0f, 1.0f, 0.72f};
+	constexpr ColorRGBA SUCCESS{0.42f, 0.85f, 0.52f, 1.0f};
+	constexpr ColorRGBA DANGER{0.95f, 0.41f, 0.38f, 1.0f};
+	constexpr ColorRGBA NEUTRAL_BLACK{0.0f, 0.0f, 0.0f, 1.0f};
+	constexpr ColorRGBA NEUTRAL_WHITE{1.0f, 1.0f, 1.0f, 1.0f};
 }
 
 namespace
 {
-constexpr size_t QM_MOBILE_MENU_MAX_PENDING_ACTIONS = 16;
+	constexpr size_t QM_MOBILE_MENU_MAX_PENDING_ACTIONS = 16;
 
-std::mutex s_MobileMenuMutex;
-std::deque<int> s_MobileMenuActions;
-bool s_MobileMenuHideHud = false;
-bool s_MobileMenuVsync = false;
-std::string s_MobileMenuServerAddress;
+	std::mutex s_MobileMenuMutex;
+	std::deque<int> s_MobileMenuActions;
+	bool s_MobileMenuHideHud = false;
+	bool s_MobileMenuVsync = false;
+	std::string s_MobileMenuServerAddress;
 
-std::mutex s_MobileDemoMutex;
-std::deque<std::pair<int, float>> s_MobileDemoActions;
-SQmMobileDemoSnapshot s_MobileDemoSnapshot;
+	std::mutex s_MobileDemoMutex;
+	std::deque<std::pair<int, float>> s_MobileDemoActions;
+	SQmMobileDemoSnapshot s_MobileDemoSnapshot;
 
-std::mutex s_MobileStatusMutex;
-SQmMobileGameStatus s_MobileGameStatus;
+	std::mutex s_MobileStatusMutex;
+	SQmMobileGameStatus s_MobileGameStatus;
 
-bool IsMenuActionValid(int Action)
-{
-	return Action == QM_MOBILE_MENU_ACTION_TOGGLE_CONSOLE ||
-	       Action == QM_MOBILE_MENU_ACTION_DISCONNECT ||
-	       Action == QM_MOBILE_MENU_ACTION_TOGGLE_HIDE_HUD ||
-	       Action == QM_MOBILE_MENU_ACTION_TOGGLE_VSYNC;
-}
+	bool IsMenuActionValid(int Action)
+	{
+		return Action == QM_MOBILE_MENU_ACTION_TOGGLE_CONSOLE ||
+		       Action == QM_MOBILE_MENU_ACTION_DISCONNECT ||
+		       Action == QM_MOBILE_MENU_ACTION_TOGGLE_HIDE_HUD ||
+		       Action == QM_MOBILE_MENU_ACTION_TOGGLE_VSYNC;
+	}
 
-bool IsDemoActionValid(int Action)
-{
-	return Action == QM_MOBILE_DEMO_ACTION_TOGGLE_PAUSE ||
-	       Action == QM_MOBILE_DEMO_ACTION_SEEK_PERCENT ||
-	       Action == QM_MOBILE_DEMO_ACTION_ADJUST_SPEED ||
-	       Action == QM_MOBILE_DEMO_ACTION_CLOSE;
-}
+	bool IsDemoActionValid(int Action)
+	{
+		return Action == QM_MOBILE_DEMO_ACTION_TOGGLE_PAUSE ||
+		       Action == QM_MOBILE_DEMO_ACTION_SEEK_PERCENT ||
+		       Action == QM_MOBILE_DEMO_ACTION_ADJUST_SPEED ||
+		       Action == QM_MOBILE_DEMO_ACTION_CLOSE;
+	}
 
 #if defined(CONF_PLATFORM_ANDROID)
-void FormatDemoTime(double Seconds, char *pBuf, size_t Size)
-{
-	if(!std::isfinite(Seconds) || Seconds < 0.0)
+	void FormatDemoTime(double Seconds, char *pBuf, size_t Size)
 	{
-		str_copy(pBuf, "--:--", Size);
-		return;
-	}
-	const int Total = static_cast<int>(Seconds);
-	str_format(pBuf, Size, "%d:%02d", Total / 60, Total % 60);
-}
-
-void FormatDemoSpeed(float Speed, char *pBuf, size_t Size)
-{
-	if(!std::isfinite(Speed) || Speed <= 0.0f)
-	{
-		str_copy(pBuf, "--", Size);
-		return;
-	}
-	str_format(pBuf, Size, "%gx", static_cast<double>(Speed));
-}
-
-int NextDemoSpeedSteps(float Speed)
-{
-	constexpr int s_aCycle[] = {2, 4, 6, 7, 9, 11, 13}; // 0.5x, 1x, 1.5x, 2x, 4x, 8x, 16x
-	int CurrentIndex = DEMO_SPEED_INDEX_DEFAULT;
-	float BestDistance = std::numeric_limits<float>::max();
-	for(int i = 0; i < static_cast<int>(std::size(DEMO_SPEEDS)); ++i)
-	{
-		const float Distance = std::fabs(DEMO_SPEEDS[i] - Speed);
-		if(Distance < BestDistance)
+		if(!std::isfinite(Seconds) || Seconds < 0.0)
 		{
-			BestDistance = Distance;
-			CurrentIndex = i;
+			str_copy(pBuf, "--:--", Size);
+			return;
 		}
+		const int Total = static_cast<int>(Seconds);
+		str_format(pBuf, Size, "%d:%02d", Total / 60, Total % 60);
 	}
 
-	int NextIndex = s_aCycle[0];
-	for(size_t i = 0; i < std::size(s_aCycle); ++i)
+	void FormatDemoSpeed(float Speed, char *pBuf, size_t Size)
 	{
-		if(s_aCycle[i] == CurrentIndex)
+		if(!std::isfinite(Speed) || Speed <= 0.0f)
 		{
-			NextIndex = s_aCycle[(i + 1) % std::size(s_aCycle)];
-			break;
+			str_copy(pBuf, "--", Size);
+			return;
 		}
+		str_format(pBuf, Size, "%gx", static_cast<double>(Speed));
 	}
-	return NextIndex - CurrentIndex;
-}
+
+	int NextDemoSpeedSteps(float Speed)
+	{
+		constexpr int s_aCycle[] = {2, 4, 6, 7, 9, 11, 13}; // 0.5x, 1x, 1.5x, 2x, 4x, 8x, 16x
+		int CurrentIndex = DEMO_SPEED_INDEX_DEFAULT;
+		float BestDistance = std::numeric_limits<float>::max();
+		for(int i = 0; i < static_cast<int>(std::size(DEMO_SPEEDS)); ++i)
+		{
+			const float Distance = std::fabs(DEMO_SPEEDS[i] - Speed);
+			if(Distance < BestDistance)
+			{
+				BestDistance = Distance;
+				CurrentIndex = i;
+			}
+		}
+
+		int NextIndex = s_aCycle[0];
+		for(size_t i = 0; i < std::size(s_aCycle); ++i)
+		{
+			if(s_aCycle[i] == CurrentIndex)
+			{
+				NextIndex = s_aCycle[(i + 1) % std::size(s_aCycle)];
+				break;
+			}
+		}
+		return NextIndex - CurrentIndex;
+	}
 #endif
 }
 
@@ -741,7 +739,6 @@ void CQmMobileSpectator::ShowToast(const char *pText)
 
 void CQmMobileSpectator::DrawButtonSurface(const CUIRect &Rect, const ColorRGBA &Color, float Rounding)
 {
-
 	Rect.Draw(Color, IGraphics::CORNER_ALL, Rounding);
 }
 
@@ -774,7 +771,6 @@ void CQmMobileSpectator::RenderIsland(const vec2 &Screen)
 	IslandProps.m_MaxWidth = Nominal.w - 16.0f;
 	CUIRect Label = Nominal;
 	Ui()->DoLabel(&Label, aBuf, IslandFontSize, TEXTALIGN_MC, IslandProps);
-
 
 	m_IslandRect = Nominal;
 }
@@ -879,7 +875,6 @@ bool CQmMobileSpectator::ScoreboardOnlyControls() const
 
 bool CQmMobileSpectator::FreeViewActive() const
 {
-
 	if(GameClient()->m_MultiViewActivated)
 		return false;
 	if(Client()->State() == IClient::STATE_DEMOPLAYBACK)

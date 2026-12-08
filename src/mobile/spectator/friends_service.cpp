@@ -9,14 +9,14 @@
 namespace
 {
 
-constexpr size_t MAX_FRIEND_NAME = sizeof(((QmSpectatorFriendInfo *)nullptr)->name);
-constexpr size_t MAX_FRIEND_CLAN = sizeof(((QmSpectatorFriendInfo *)nullptr)->clan);
-constexpr size_t MAX_FRIENDS = 1024;
+	constexpr size_t MAX_FRIEND_NAME = sizeof(((QmSpectatorFriendInfo *)nullptr)->name);
+	constexpr size_t MAX_FRIEND_CLAN = sizeof(((QmSpectatorFriendInfo *)nullptr)->clan);
+	constexpr size_t MAX_FRIENDS = 1024;
 
-bool ValidateFriendKey(const std::string &Name, const std::string &Clan)
-{
-	return !(Name.empty() && Clan.empty()) && Name.size() < MAX_FRIEND_NAME && Clan.size() < MAX_FRIEND_CLAN;
-}
+	bool ValidateFriendKey(const std::string &Name, const std::string &Clan)
+	{
+		return !(Name.empty() && Clan.empty()) && Name.size() < MAX_FRIEND_NAME && Clan.size() < MAX_FRIEND_CLAN;
+	}
 
 } // namespace
 

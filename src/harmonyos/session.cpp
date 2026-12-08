@@ -1,13 +1,15 @@
 #include "session.h"
 
 #include <base/io.h>
+
 #include <engine/shared/protocol.h>
+
 #include <mobile/spectator/mobile_demo.h>
 #include <mobile/spectator/mobile_menu.h>
 #include <mobile/spectator/mobile_status.h>
 #include <mobile/spectator/spectator_api.h>
-
 #include <napi/native_api.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -20,8 +22,6 @@
 #include <thread>
 #include <utility>
 #include <vector>
-
-#include <unistd.h>
 
 static CHarmonySession gs_Session;
 static bool gs_SessionEndRequested = false;
@@ -243,8 +243,8 @@ static napi_value RconSnapshot(napi_env Env, napi_callback_info Info)
 	Snapshot.struct_size = sizeof(Snapshot);
 	QmSpectator *pHandle = RconSpectator();
 	const QmSpectatorStatus Status = pHandle != nullptr ?
-		qm_spectator_rcon_session_snapshot(pHandle, &Snapshot) :
-		QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+						 qm_spectator_rcon_session_snapshot(pHandle, &Snapshot) :
+						 QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	napi_value Object;
 	napi_create_object(Env, &Object);
 	napi_value Value;
@@ -353,8 +353,8 @@ static napi_value RconPlayersComplete(napi_env Env, napi_callback_info Info)
 	QmSpectatorRconPlayersSnapshot Snapshot{};
 	Snapshot.struct_size = sizeof(Snapshot);
 	const bool Complete = pHandle != nullptr &&
-		qm_spectator_rcon_session_players_snapshot(pHandle, &Snapshot) == QM_SPECTATOR_STATUS_OK &&
-		Snapshot.complete != 0;
+			      qm_spectator_rcon_session_players_snapshot(pHandle, &Snapshot) == QM_SPECTATOR_STATUS_OK &&
+			      Snapshot.complete != 0;
 	napi_value Result;
 	napi_get_boolean(Env, Complete, &Result);
 	return Result;
@@ -501,14 +501,12 @@ static napi_value PingServer(napi_env Env, napi_callback_info Info)
 		napi_create_string_utf8(Env, "LobbyPing", NAPI_AUTO_LENGTH, &Name) != napi_ok ||
 		napi_create_async_work(Env, nullptr, Name, [](napi_env, void *pData) {
 			auto *pRequest = static_cast<CLobbyPingWork *>(pData);
-			pRequest->m_Ping = RunLobbyPing(pRequest->m_pSpectator, pRequest->m_aAddress);
-		}, [](napi_env CallbackEnv, napi_status Status, void *pData) {
+			pRequest->m_Ping = RunLobbyPing(pRequest->m_pSpectator, pRequest->m_aAddress); }, [](napi_env CallbackEnv, napi_status Status, void *pData) {
 			std::unique_ptr<CLobbyPingWork> pRequest(static_cast<CLobbyPingWork *>(pData));
 			napi_value Result;
 			napi_create_int32(CallbackEnv, Status == napi_ok ? pRequest->m_Ping : -1, &Result);
 			napi_resolve_deferred(CallbackEnv, pRequest->m_Deferred, Result);
-			napi_delete_async_work(CallbackEnv, pRequest->m_Work);
-		}, pWork.get(), &pWork->m_Work) != napi_ok)
+			napi_delete_async_work(CallbackEnv, pRequest->m_Work); }, pWork.get(), &pWork->m_Work) != napi_ok)
 	{
 		napi_throw_error(Env, nullptr, "Could not create ping request");
 		return nullptr;
