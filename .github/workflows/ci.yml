@@ -1,0 +1,186 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Whitespace and conflict check
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="origin/${{ github.base_ref || 'main' }}"
+          if ! git rev-parse --verify "$base" >/dev/null 2>&1; then
+            base="HEAD~1"
+          fi
+          git diff --check "$base"...HEAD
+
+      - name: Secret guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -nE "storePassword[[:space:]]*['\"][^'\"]+|keyPassword[[:space:]]*['\"][^'\"]+" \
+              mobile/harmonyos/lobby/build-profile.json5; then
+            echo "Plain-text signing password found in build-profile.json5"
+            exit 1
+          fi
+          keystores="$(find . -path ./.git -prune -o \( -name '*.jks' -o -name '*.keystore' \) -print -quit)"
+          if [ -n "$keystores" ]; then
+            echo "Keystore file must not be committed"
+            exit 1
+          fi
+          p12="$(find . -path ./.git -prune -o -path ./ddnet-libs -prune -o -name '*.p12' -print -quit)"
+          if [ -n "$p12" ]; then
+            echo "Signing material must not be committed"
+            exit 1
+          fi
+
+      - name: Required mobile files
+        shell: bash
+        run: |
+          set -euo pipefail
+          for path in \
+            src/mobile/spectator/spectator_api.h \
+            src/mobile/spectator/mobile_spectator.cpp \
+            mobile/android/java/org/ddnet/client/SpectatorMenuActivity.kt \
+            mobile/harmonyos/lobby/entry/src/main/ets/pages/Game.ets \
+            mobile/ios/lobby/LobbyApp.swift; do
+            test -f "$path" || { echo "missing $path"; exit 1; }
+          done
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install check tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "ruff>=0.16,<0.17"
+          sudo apt-get update -y
+          sudo apt-get install -y shellcheck
+          tools="$RUNNER_TEMP/style-tools"
+          mkdir -p "$tools"
+          wget -q -O "$tools/clang-format" \
+            https://github.com/muttleyxd/clang-tools-static-binaries/releases/download/master-796e77c/clang-format-20_linux-amd64
+          (cd "$tools" && grep ' clang-format$' "$GITHUB_WORKSPACE/.github/style-tools.sha256" | sha256sum -c)
+          chmod +x "$tools/clang-format"
+          echo "$tools" >> "$GITHUB_PATH"
+
+      - name: Check code style (clang-format)
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang-format --version
+          python3 scripts/fix_style.py --dry-run
+
+      - name: Check C++ conventions
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/check_identifiers.py
+          python3 scripts/check_header_guards.py
+          python3 scripts/check_unused_header_files.py
+          python3 scripts/check_standard_headers.py
+          python3 scripts/tidy_alphabetical.py --dry-run
+          python3 scripts/check_config_variables.py
+
+      - name: Check log error format
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -Eqr '(msg|Print).*\(.*"[Ee]rror:' src/; then
+            echo "Expected log errors to be in this format 'ERROR: error message'"
+            grep -Er '(msg|Print).*\(.*"[Ee]rror:' src/
+            exit 1
+          fi
+
+      - name: Check languages
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/languages/validate.py
+
+      - name: Check Python style
+        shell: bash
+        run: |
+          set -euo pipefail
+          ruff format --check
+          ruff check
+
+      - name: Check shell scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          shellcheck --version
+          git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
+
+  android:
+    name: Android
+    uses: ./.github/workflows/android-build.yml
+    with:
+      signed: false
+    secrets: inherit
+
+  ios-simulator:
+    name: iOS simulator
+    if: github.event_name != 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build iOS simulator app
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          rustup target add aarch64-apple-ios-sim
+          bash scripts/ios/cmake_ios.sh sim-arm64 DDNet org.ddnet.client Debug build-ios-sim
+
+      - name: Launch mobile app
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if "iPhone" in d["name"]))')
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" build-ios-sim/Debug-iphonesimulator/DDNet.app
+          xcrun simctl launch --stdout="$PWD/ios-console.log" --stderr="$PWD/ios-stderr.log" "$udid" org.ddnet.client
+          for _ in {1..60}; do
+            if grep -q "Native lobby is visible" ios-console.log 2>/dev/null; then break; fi
+            sleep 2
+          done
+          grep -q "Native lobby is visible" ios-console.log
+          xcrun simctl io "$udid" screenshot ios-lobby.png
+          xcrun simctl terminate "$udid" org.ddnet.client
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DDNet-iOS-Simulator
+          path: |
+            build-ios-sim/Debug-iphonesimulator/DDNet.app
+            ios-lobby.png
+            ios-console.log
+            ios-stderr.log
+          if-no-files-found: error

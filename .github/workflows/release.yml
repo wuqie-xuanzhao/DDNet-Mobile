@@ -1,0 +1,195 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    name: Android
+    uses: ./.github/workflows/android-build.yml
+    with:
+      signed: true
+    secrets: inherit
+
+  harmony:
+    name: HarmonyOS
+    if: vars.HARMONY_CI == 'true'
+    runs-on: [self-hosted, windows, x64, harmony]
+    timeout-minutes: 180
+    env:
+      HAS_HARMONY_SIGNING: ${{ secrets.HARMONY_STORE_BASE64 != '' && secrets.HARMONY_STORE_PASSWORD != '' && secrets.HARMONY_KEY_ALIAS != '' && secrets.HARMONY_CERT_BASE64 != '' && secrets.HARMONY_PROFILE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Prepare signing material
+        if: env.HAS_HARMONY_SIGNING == 'true'
+        shell: pwsh
+        env:
+          HARMONY_STORE_BASE64: ${{ secrets.HARMONY_STORE_BASE64 }}
+          HARMONY_STORE_PASSWORD: ${{ secrets.HARMONY_STORE_PASSWORD }}
+          HARMONY_KEY_ALIAS: ${{ secrets.HARMONY_KEY_ALIAS }}
+          HARMONY_KEY_PASSWORD: ${{ secrets.HARMONY_KEY_PASSWORD }}
+          HARMONY_CERT_BASE64: ${{ secrets.HARMONY_CERT_BASE64 }}
+          HARMONY_PROFILE_BASE64: ${{ secrets.HARMONY_PROFILE_BASE64 }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'ddnet-harmony-signing'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $files = [ordered]@{
+            'HARMONY_STORE_FILE' = @('store.p12', $env:HARMONY_STORE_BASE64)
+            'HARMONY_CERT_FILE' = @('cert.cer', $env:HARMONY_CERT_BASE64)
+            'HARMONY_PROFILE_FILE' = @('profile.p7b', $env:HARMONY_PROFILE_BASE64)
+          }
+          foreach ($name in $files.Keys) {
+            $file = Join-Path $dir $files[$name][0]
+            [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String(($files[$name][1] -replace '\s', '')))
+            "$name=$file" | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
+          "HARMONY_STORE_PASSWORD=$env:HARMONY_STORE_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "HARMONY_KEY_ALIAS=$env:HARMONY_KEY_ALIAS" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if (-not [string]::IsNullOrWhiteSpace($env:HARMONY_KEY_PASSWORD)) {
+            "HARMONY_KEY_PASSWORD=$env:HARMONY_KEY_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
+
+      - name: Build HAP
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME.StartsWith('v')) {
+            $versionName = $env:GITHUB_REF_NAME.Substring(1)
+            $env:DDNET_VERSION_NAME = $versionName
+            "DDNET_VERSION_NAME=$versionName" | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
+          $arguments = @{ BuildMode = 'release' }
+          if ($env:HAS_HARMONY_SIGNING -ne 'true') {
+            $arguments.SkipSigning = $true
+          }
+          .\scripts\harmony\build_hap_ps.ps1 @arguments
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DDNet-mobile-harmony
+          path: build-harmony/*.hap
+          if-no-files-found: error
+
+  ios:
+    name: iOS
+    runs-on: macos-26
+    timeout-minutes: 180
+    env:
+      HAS_IOS_SIGNING: ${{ secrets.IOS_CERT_BASE64 != '' && secrets.IOS_CERT_PASSWORD != '' && secrets.IOS_PROVISIONING_PROFILE_BASE64 != '' && secrets.IOS_DEVELOPMENT_TEAM != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Rust iOS target
+        run: rustup target add aarch64-apple-ios
+
+      - name: Import signing identity
+        if: env.HAS_IOS_SIGNING == 'true'
+        env:
+          IOS_CERT_BASE64: ${{ secrets.IOS_CERT_BASE64 }}
+          IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/signing"
+          mkdir -p "$work" "$HOME/Library/MobileDevice/Provisioning Profiles"
+          keychain="$work/ddnet.keychain-db"
+          keychain_password="$(uuidgen)"
+          printf '%s' "$IOS_CERT_BASE64" | base64 --decode > "$work/cert.p12"
+          printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$work/profile.mobileprovision"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$work/cert.p12" -k "$keychain" -P "$IOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain"
+          mapfile -t existing_keychains < <(security list-keychains -d user | tr -d '"')
+          security list-keychains -d user -s "$keychain" "${existing_keychains[@]}"
+          cp "$work/profile.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/ddnet.mobileprovision"
+
+      - name: Build iOS device app
+        env:
+          IOS_DEVELOPMENT_TEAM: ${{ secrets.IOS_DEVELOPMENT_TEAM }}
+        run: |
+          set -euo pipefail
+          bash scripts/ios/cmake_ios.sh device DDNet org.ddnet.client Release build-ios-device
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then version="0.0.0-dev"; fi
+          app="build-ios-device/Release-iphoneos/DDNet.app"
+          test -d "$app"
+          ipa="DDNet-mobile-${version}-ios.ipa"
+          if [ "${HAS_IOS_SIGNING}" = "true" ]; then
+            codesign --verify --deep --strict "$app"
+          else
+            ipa="DDNet-mobile-${version}-ios-unsigned.ipa"
+            echo "::warning::No iOS signing secrets configured; the IPA payload is unsigned and needs re-signing before install."
+          fi
+          mkdir -p Payload
+          cp -R "$app" Payload/
+          zip -qry "$ipa" Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DDNet-mobile-ios
+          path: DDNet-mobile-*-ios*.ipa
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    if: always() && startsWith(github.ref, 'refs/tags/v')
+    needs: [android, harmony, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if [ "${{ needs.android.result }}" != "success" ]; then
+            echo "Android build did not succeed"
+            exit 1
+          fi
+          if [ "${{ needs.harmony.result }}" = "failure" ]; then
+            echo "HarmonyOS build failed"
+            exit 1
+          fi
+          if [ "${{ needs.ios.result }}" = "failure" ]; then
+            echo "iOS build failed"
+            exit 1
+          fi
+          test "$(find dist -maxdepth 1 -name '*.apk' | wc -l)" -eq 2
+          (cd dist && sha256sum ./* > SHA256SUMS.txt)
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            prerelease=()
+            case "$tag" in *-*) prerelease=(--prerelease) ;; esac
+            gh release create "$tag" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "DDNet Mobile $tag" \
+              --generate-notes "${prerelease[@]}"
+          fi

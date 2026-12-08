@@ -28,7 +28,7 @@
 ## 工作树与分支
 
 - 工作树：`E:\Coding\DDNet\DDNet-Mobile`
-- 分支：`mobile-mvp`
+- 分支：`main`（默认分支；PR 必须经 `Check` 与两个 ABI 的 Android 构建）
 - `origin` 是独立公开仓库（非 fork）；`upstream` 指向官方 DDNet，只读，不直接 push，也不向上游提交 PR。
 - 子模块 `ddnet-libs` 指向 `https://github.com/wuqie-xuanzhao/ddnet-mobile-libs`（独立公开镜像，非 fork）；子模块内 `upstream` 保留 `https://github.com/ddnet/ddnet-libs` 只读地址。
 - 不新建工作树；改动、构建、提交都留在本工作树。
@@ -83,7 +83,8 @@ $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
 
 ### 发布与 CI
 
-- `.github/workflows/mobile-ci.yml` 是唯一的移动端 workflow：PR 只跑 `validate`；分支推送跑 `android-armeabi-v7a` / `android-arm64-v8a` 矩阵与 `ios-simulator`；tag 推送额外跑 `ios-device` 与 `preview-release`；`harmony-hap` 仅在仓库变量 `HARMONY_CI=true` 且注册了带 `harmony` 标签的自托管 Windows runner 时运行。
+- 工作流分两层：`.github/workflows/ci.yml`（`CI`）在 PR 与 `main` 推送时跑 `Check` + 两个 ABI 的 Android 构建，`main` 推送额外跑 `ios-simulator`；`.github/workflows/release.yml`（`Release`）在 tag 推送时跑签名 APK、`HarmonyOS`、`iOS` 与 `Publish`；Android 构建体抽在可复用的 `.github/workflows/android-build.yml`。
+- `HarmonyOS` job 仅在仓库变量 `HARMONY_CI=true` 且注册了带 `harmony` 标签的自托管 Windows runner 时运行。
 - tag 构建必须提供 release 签名：`DDNET_KEYSTORE_BASE64` / `DDNET_KEYSTORE_PASSWORD` / `DDNET_KEY_ALIAS`（可选 `DDNET_KEY_PASSWORD`），缺失直接失败，不会回退 debug 签名。
 - 鸿蒙签名：`HARMONY_STORE_BASE64` / `HARMONY_STORE_PASSWORD` / `HARMONY_KEY_ALIAS` / `HARMONY_CERT_BASE64` / `HARMONY_PROFILE_BASE64`（可选 `HARMONY_KEY_PASSWORD`）；iOS 签名：`IOS_CERT_BASE64` / `IOS_CERT_PASSWORD` / `IOS_PROVISIONING_PROFILE_BASE64` / `IOS_DEVELOPMENT_TEAM`，缺失时 iOS 只产出未签名 `.app` 压缩包。
 - release 资产固定包含两个 ABI 的 APK，并在存在时附带 `.hap` / `.ipa` 与 `SHA256SUMS.txt`。

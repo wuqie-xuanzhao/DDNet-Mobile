@@ -1,0 +1,139 @@
+name: Android build
+
+on:
+  workflow_call:
+    inputs:
+      signed:
+        description: Build release APKs with the configured signing key
+        type: boolean
+        default: false
+    secrets:
+      DDNET_KEYSTORE_BASE64:
+        required: false
+      DDNET_KEYSTORE_PASSWORD:
+        required: false
+      DDNET_KEY_ALIAS:
+        required: false
+      DDNET_KEY_PASSWORD:
+        required: false
+
+jobs:
+  apk:
+    name: ${{ matrix.abi }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: armeabi-v7a
+            rust: armv7-linux-androideabi
+          - abi: arm64-v8a
+            rust: aarch64-linux-android
+    env:
+      HAS_SIGNING: ${{ inputs.signed == true && secrets.DDNET_KEYSTORE_BASE64 != '' && secrets.DDNET_KEYSTORE_PASSWORD != '' && secrets.DDNET_KEY_ALIAS != '' && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android SDK packages
+        shell: pwsh
+        run: |
+          $sdkmanager = Join-Path $env:ANDROID_HOME 'cmdline-tools/latest/bin/sdkmanager.bat'
+          if (-not (Test-Path $sdkmanager)) {
+            throw "sdkmanager not found at $sdkmanager"
+          }
+          & $sdkmanager --install 'platforms;android-37.0' 'build-tools;36.1.0' 'ndk;27.3.13750724'
+          if ($LASTEXITCODE -ne 0) {
+            throw "sdkmanager failed with exit code $LASTEXITCODE"
+          }
+
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:\VulkanSDK')) {
+            winget install --id KhronosGroup.VulkanSDK --exact --silent `
+              --accept-package-agreements --accept-source-agreements
+            $installExit = $LASTEXITCODE
+          }
+          $vulkan = Get-ChildItem 'C:\VulkanSDK' -Directory |
+            Sort-Object Name |
+            Select-Object -Last 1
+          if ($null -eq $vulkan) {
+            throw "Vulkan SDK installation failed (winget exit code $installExit)"
+          }
+          "VULKAN_SDK=$($vulkan.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$($vulkan.FullName)\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Install Rust Android tooling
+        shell: pwsh
+        run: |
+          rustup target add ${{ matrix.rust }}
+          if ($LASTEXITCODE -ne 0) {
+            throw "rustup target add failed with exit code $LASTEXITCODE"
+          }
+          if (-not (Get-Command cargo-ndk -ErrorAction SilentlyContinue)) {
+            cargo install cargo-ndk --locked
+            if ($LASTEXITCODE -ne 0) {
+              throw "cargo install cargo-ndk failed with exit code $LASTEXITCODE"
+            }
+          }
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            build-android/tools/gradle-9.3.1
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.cargo/bin
+            ~/.cargo/registry
+          key: android-${{ runner.os }}-${{ matrix.abi }}-9.3.1-${{ hashFiles('mobile/android/build.gradle', 'mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+
+      - name: Prepare release signing
+        if: env.HAS_SIGNING == 'true'
+        shell: pwsh
+        env:
+          DDNET_KEYSTORE_BASE64: ${{ secrets.DDNET_KEYSTORE_BASE64 }}
+          DDNET_KEYSTORE_PASSWORD: ${{ secrets.DDNET_KEYSTORE_PASSWORD }}
+          DDNET_KEY_ALIAS: ${{ secrets.DDNET_KEY_ALIAS }}
+          DDNET_KEY_PASSWORD: ${{ secrets.DDNET_KEY_PASSWORD }}
+        run: |
+          $keystore = Join-Path $env:RUNNER_TEMP 'ddnet-release.jks'
+          $bytes = [Convert]::FromBase64String(($env:DDNET_KEYSTORE_BASE64 -replace '\s', ''))
+          [IO.File]::WriteAllBytes($keystore, $bytes)
+          "DDNET_KEYSTORE=$keystore" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "DDNET_KEYSTORE_PASSWORD=$env:DDNET_KEYSTORE_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "DDNET_KEY_ALIAS=$env:DDNET_KEY_ALIAS" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if (-not [string]::IsNullOrWhiteSpace($env:DDNET_KEY_PASSWORD)) {
+            "DDNET_KEY_PASSWORD=$env:DDNET_KEY_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
+
+      - name: Build ${{ matrix.abi }} APK
+        shell: pwsh
+        run: |
+          if ('${{ inputs.signed }}' -eq 'true' -and $env:HAS_SIGNING -ne 'true') {
+            throw "Signed builds require DDNET_KEYSTORE_BASE64, DDNET_KEYSTORE_PASSWORD and DDNET_KEY_ALIAS secrets."
+          }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME.StartsWith('v')) {
+            $versionName = $env:GITHUB_REF_NAME.Substring(1)
+            $env:DDNET_VERSION_NAME = $versionName
+            "DDNET_VERSION_NAME=$versionName" | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
+          $arguments = @{ Abi = '${{ matrix.abi }}'; BuildType = 'RelWithDebInfo' }
+          if ($env:HAS_SIGNING -eq 'true') {
+            $arguments.Release = $true
+          }
+          .\scripts\android\build_apk_ps.ps1 @arguments
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DDNet-mobile-${{ matrix.abi }}
+          path: build-android/DDNet-mobile-${{ matrix.abi }}-*.apk
+          if-no-files-found: error
