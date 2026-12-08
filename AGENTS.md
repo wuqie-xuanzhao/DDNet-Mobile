@@ -81,6 +81,14 @@ $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
 - 只在 macOS 上构建：`scripts/ios/cmake_ios.sh <device|sim-arm64|sim-x86_64> <App> <bundle-id> <Debug|Release> <build-dir>`。
 - 当前 Windows 工作树不能构建或验收 iOS；不要把 Android / 鸿蒙结果当成 iOS 验证。
 
+### 发布与 CI
+
+- `.github/workflows/mobile-ci.yml`：PR 只跑 `validate`；分支推送跑 `android-armeabi-v7a` / `android-arm64-v8a` 矩阵；tag 推送额外跑 `ios-device` 与 `preview-release`；`harmony-hap` 仅在仓库变量 `HARMONY_CI=true` 且注册了带 `harmony` 标签的自托管 Windows runner 时运行。
+- tag 构建必须提供 release 签名：`DDNET_KEYSTORE_BASE64` / `DDNET_KEYSTORE_PASSWORD` / `DDNET_KEY_ALIAS`（可选 `DDNET_KEY_PASSWORD`），缺失直接失败，不会回退 debug 签名。
+- 鸿蒙签名：`HARMONY_STORE_BASE64` / `HARMONY_STORE_PASSWORD` / `HARMONY_KEY_ALIAS` / `HARMONY_CERT_BASE64` / `HARMONY_PROFILE_BASE64`（可选 `HARMONY_KEY_PASSWORD`）；iOS 签名：`IOS_CERT_BASE64` / `IOS_CERT_PASSWORD` / `IOS_PROVISIONING_PROFILE_BASE64` / `IOS_DEVELOPMENT_TEAM`，缺失时 iOS 只产出未签名 `.app` 压缩包。
+- release 资产固定包含两个 ABI 的 APK，并在存在时附带 `.hap` / `.ipa` 与 `SHA256SUMS.txt`。
+- workflow 改动后跑 `go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/mobile-ci.yml`；自定义 runner 标签写在 `.github/actionlint.yaml`。
+
 ## 验证环境
 
 - Android：模拟器 `emulator-5554`（x86_64），用 `-Abi x86_64` 构建与安装；模拟器结果不能等同于真实设备的手感与性能结论。
