@@ -1,25 +1,21 @@
-name: Android build
+name: Build
 
 on:
-  workflow_call:
-    inputs:
-      signed:
-        description: Build release APKs with the configured signing key
-        type: boolean
-        default: false
-    secrets:
-      DDNET_KEYSTORE_BASE64:
-        required: false
-      DDNET_KEYSTORE_PASSWORD:
-        required: false
-      DDNET_KEY_ALIAS:
-        required: false
-      DDNET_KEY_PASSWORD:
-        required: false
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  apk:
-    name: ${{ matrix.abi }}
+  android:
+    name: Android / ${{ matrix.abi }}
     runs-on: windows-latest
     timeout-minutes: 120
     strategy:
@@ -28,17 +24,13 @@ jobs:
         include:
           - abi: armeabi-v7a
             rust: armv7-linux-androideabi
-            files: DDNet-mobile-armeabi-v7a*.apk
+            files: DDNet-mobile-armeabi-v7a-debug.apk
           - abi: arm64-v8a
             rust: aarch64-linux-android
-            files: DDNet-mobile-arm64-v8a*.apk
+            files: DDNet-mobile-arm64-v8a-debug.apk
           - abi: arm
             rust: armv7-linux-androideabi aarch64-linux-android
-            files: |
-              DDNet-mobile.apk
-              DDNet-mobile-debug.apk
-    env:
-      HAS_SIGNING: ${{ inputs.signed == true && secrets.DDNET_KEYSTORE_BASE64 != '' && secrets.DDNET_KEYSTORE_PASSWORD != '' && secrets.DDNET_KEY_ALIAS != '' && 'true' || 'false' }}
+            files: DDNet-mobile-debug.apk
     steps:
       - uses: actions/checkout@v4
         with:
@@ -103,44 +95,57 @@ jobs:
             ~/.cargo/registry
           key: android-${{ runner.os }}-${{ matrix.abi }}-9.3.1-${{ hashFiles('mobile/android/build.gradle', 'mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
 
-      - name: Prepare release signing
-        if: env.HAS_SIGNING == 'true'
-        shell: pwsh
-        env:
-          DDNET_KEYSTORE_BASE64: ${{ secrets.DDNET_KEYSTORE_BASE64 }}
-          DDNET_KEYSTORE_PASSWORD: ${{ secrets.DDNET_KEYSTORE_PASSWORD }}
-          DDNET_KEY_ALIAS: ${{ secrets.DDNET_KEY_ALIAS }}
-          DDNET_KEY_PASSWORD: ${{ secrets.DDNET_KEY_PASSWORD }}
-        run: |
-          $keystore = Join-Path $env:RUNNER_TEMP 'ddnet-release.jks'
-          $bytes = [Convert]::FromBase64String(($env:DDNET_KEYSTORE_BASE64 -replace '\s', ''))
-          [IO.File]::WriteAllBytes($keystore, $bytes)
-          "DDNET_KEYSTORE=$keystore" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "DDNET_KEYSTORE_PASSWORD=$env:DDNET_KEYSTORE_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "DDNET_KEY_ALIAS=$env:DDNET_KEY_ALIAS" | Out-File -FilePath $env:GITHUB_ENV -Append
-          if (-not [string]::IsNullOrWhiteSpace($env:DDNET_KEY_PASSWORD)) {
-            "DDNET_KEY_PASSWORD=$env:DDNET_KEY_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Append
-          }
-
       - name: Build ${{ matrix.abi }} APK
         shell: pwsh
         run: |
-          if ('${{ inputs.signed }}' -eq 'true' -and $env:HAS_SIGNING -ne 'true') {
-            throw "Signed builds require DDNET_KEYSTORE_BASE64, DDNET_KEYSTORE_PASSWORD and DDNET_KEY_ALIAS secrets."
-          }
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME.StartsWith('v')) {
-            $versionName = $env:GITHUB_REF_NAME.Substring(1)
-            $env:DDNET_VERSION_NAME = $versionName
-            "DDNET_VERSION_NAME=$versionName" | Out-File -FilePath $env:GITHUB_ENV -Append
-          }
-          $arguments = @{ Abi = '${{ matrix.abi }}'; BuildType = 'RelWithDebInfo' }
-          if ($env:HAS_SIGNING -eq 'true') {
-            $arguments.Release = $true
-          }
-          .\scripts\android\build_apk_ps.ps1 @arguments
+          .\scripts\android\build_apk_ps.ps1 -Abi '${{ matrix.abi }}' -BuildType RelWithDebInfo
 
       - uses: actions/upload-artifact@v4
         with:
           name: DDNet-mobile-${{ matrix.abi }}
           path: build-android/${{ matrix.files }}
+          if-no-files-found: error
+
+  ios-simulator:
+    name: iOS simulator
+    if: github.event_name != 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build iOS simulator app
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          rustup target add aarch64-apple-ios-sim
+          bash scripts/ios/cmake_ios.sh sim-arm64 DDNet org.ddnet.client Debug build-ios-sim
+
+      - name: Launch mobile app
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if "iPhone" in d["name"]))')
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" build-ios-sim/Debug-iphonesimulator/DDNet.app
+          xcrun simctl launch --stdout="$PWD/ios-console.log" --stderr="$PWD/ios-stderr.log" "$udid" org.ddnet.client
+          for _ in {1..60}; do
+            if grep -q "Native lobby is visible" ios-console.log 2>/dev/null; then break; fi
+            sleep 2
+          done
+          grep -q "Native lobby is visible" ios-console.log
+          xcrun simctl io "$udid" screenshot ios-lobby.png
+          xcrun simctl terminate "$udid" org.ddnet.client
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DDNet-iOS-Simulator
+          path: |
+            build-ios-sim/Debug-iphonesimulator/DDNet.app
+            ios-lobby.png
+            ios-console.log
+            ios-stderr.log
           if-no-files-found: error
