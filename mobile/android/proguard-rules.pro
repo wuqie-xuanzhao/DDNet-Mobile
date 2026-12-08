@@ -24,6 +24,12 @@
 	*;
 }
 
+# JNI symbols are resolved by class + method name, so native declarations must
+# survive R8 obfuscation. This is the AGP-recommended rule for JNI entry points.
+-keepclasseswithmembernames,includedescriptorclasses class * {
+	native <methods>;
+}
+
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-	[ValidateSet('x86_64', 'arm64-v8a', 'all')]
+	[ValidateSet('x86_64', 'armeabi-v7a', 'arm64-v8a', 'all')]
 	[string]$Abi = 'all',
 	[ValidateSet('Debug', 'RelWithDebInfo', 'Release')]
 	[string]$BuildType = 'RelWithDebInfo',
@@ -148,6 +148,12 @@ $targets = @{
 		Cargo = 'x86_64-linux-android'
 		Neon = $false
 	}
+	'armeabi-v7a' = @{
+		BuildDir = 'build-android/armv7'
+		Abi = 'armeabi-v7a'
+		Cargo = 'armv7-linux-androideabi'
+		Neon = $false
+	}
 	'arm64-v8a' = @{
 		BuildDir = 'build-android/arm64'
 		Abi = 'arm64-v8a'
@@ -156,7 +162,8 @@ $targets = @{
 	}
 }
 
-$selected = @(if($Abi -eq 'all') { @('x86_64', 'arm64-v8a') } else { @($Abi) })
+$selected = @(if($Abi -eq 'all') { @('x86_64', 'armeabi-v7a', 'arm64-v8a') } else { @($Abi) })
+$abiFilters = (($selected | ForEach-Object { $targets[$_].Abi }) -join ',')
 
 foreach($name in $selected) {
 	$target = $targets[$name]
@@ -296,6 +303,7 @@ foreach($name in $selected) {
 
 Push-Location $apkDir
 try {
+	$env:DDNET_ABI_FILTERS = $abiFilters
 	Invoke-Checked 'python' @('../../scripts/android/generate_asset_integrity_index.py')
 	Invoke-Checked $gradleBat @('--no-daemon', $gradleTask)
 } finally {

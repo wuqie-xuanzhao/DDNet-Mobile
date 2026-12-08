@@ -72,6 +72,17 @@ if(NOT ZLIB_FOUND)
   set(ZLIB_INCLUDEDIR ${ZLIB_SRC_DIR})
   target_include_directories(zlib PRIVATE ${ZLIB_INCLUDEDIR})
 
+  # Prebuilt config packages (vcpkg CURL/freetype on HarmonyOS) reference the
+  # canonical ZLIB::ZLIB target. Link the bundled objects through an interface
+  # target so those configs resolve instead of failing at generate time.
+  if(NOT TARGET ZLIB::ZLIB)
+    add_library(ZLIB::ZLIB INTERFACE IMPORTED)
+    set_target_properties(ZLIB::ZLIB PROPERTIES
+      INTERFACE_LINK_LIBRARIES zlib
+      INTERFACE_INCLUDE_DIRECTORIES "${ZLIB_INCLUDEDIR}"
+    )
+  endif()
+
   set(ZLIB_DEP $<TARGET_OBJECTS:zlib>)
   set(ZLIB_INCLUDE_DIRS ${ZLIB_INCLUDEDIR})
   set(ZLIB_LIBRARIES)

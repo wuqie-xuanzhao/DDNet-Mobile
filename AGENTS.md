@@ -51,7 +51,9 @@
 .\scripts\android\build_apk_ps.ps1 -Abi arm64-v8a
 ```
 
-- 产物：`build-android\DDNet-mobile-arm64-v8a-debug.apk`
+- 产物：`build-android\DDNet-mobile-arm64-v8a-debug.apk`；`-Abi armeabi-v7a` 产出独立的 32 位包，`all` 依次构建 `x86_64`、`armeabi-v7a`、`arm64-v8a`。
+- 每个 APK 只包含自己的 ABI（脚本通过 `DDNET_ABI_FILTERS` 过滤 Compose AAR 里的原生库），armv7 包不能装到 arm64 设备上。
+- Release 签名需要 `DDNET_KEYSTORE` / `DDNET_KEYSTORE_PASSWORD` / `DDNET_KEY_ALIAS`（可选 `DDNET_KEY_PASSWORD`）；缺失时脚本直接报错，不回退 debug 签名。
 - 不要设置 `GRADLE_HOME` 指向 8.x；脚本默认使用自带的 9.3.1。
 - 脚本固定参数：`-DSERVER=OFF -DTOOLS=OFF -DVIDEORECORDER=OFF`，只构建 `game-client`。
 - APK 内会删除 `libDDNet-Server.so`、`maps/`、`maps7/`、`editor/`、`autoexec_server.cfg`，默认 `RelWithDebInfo` + `llvm-strip`。
@@ -66,11 +68,11 @@
 $env:DEVECO_SDK_HOME='D:\DevEco Studio\sdk'
 $env:JAVA_HOME='D:\DevEco Studio\jbr'
 $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
-Set-Location 'E:\Coding\DDNet\DDNet-Mobile\mobile\harmonyos\lobby'
-& 'D:\DevEco Studio\tools\hvigor\bin\hvigorw.bat' --mode module -p product=default -p module=entry@default assembleHap
+.\scripts\harmony\build_hap_ps.ps1 -BuildMode release
 ```
 
-- HAP：`mobile/harmonyos/lobby/entry/build/default/outputs/default/entry-default-signed.hap`
+- HAP：`build-harmony\DDNet-mobile-<version>-harmony.hap`（脚本从 `entry/build/default/outputs/default` 收集并改名）。
+- 脚本默认先构建 OHOS 引擎（`build-harmony/arm64`，`PREFER_BUNDLED_LIBS=OFF` 使用 `ddnet-libs/harmonyos/arm64-v8a` 的预编译库），再交给 hvigor 打包；签名从 `HARMONY_*` 环境变量注入，构建结束会还原 `build-profile.json5` 与 `AppScope/app.json5`。
 - 引擎产物由 CMake 目标 `harmony-stage-client` 复制到 `entry/libs/<arch>`；`data/` 同步到 `entry/src/main/resources/rawfile/engine/data` 并裁剪 `editor`、`maps`、`maps7`、`autoexec_server.cfg`。
 - 签名配置只放本地：`mobile/harmonyos/lobby/build-profile.json5` 当前工作区含明文证书路径与口令，禁止提交；提交前改成未跟踪的本地配置或环境注入。
 

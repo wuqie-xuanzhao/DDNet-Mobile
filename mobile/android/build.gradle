@@ -27,6 +27,11 @@ if(releaseRequested && !releaseStoreFile.isFile()) {
 	throw new GradleException("Release keystore not found: ${releaseStoreFile}. Set DDNET_KEYSTORE before running assembleRelease.")
 }
 
+// The build script stages exactly one ABI per APK run. Filtering here also drops
+// ABI-specific .so files that Compose/AndroidX ships inside AARs, so an
+// armeabi-v7a APK can never be installed on an arm64 device and fail at runtime.
+def abiFilterList = (System.getenv('DDNET_ABI_FILTERS') ?: '').split(',').collect { it.trim() }.findAll { it }
+
 java {
 	toolchain {
 		languageVersion.set(JavaLanguageVersion.of(21))
@@ -43,6 +48,11 @@ android {
 		targetSdkVersion 36
 		versionCode TW_VERSION_CODE
 		versionName "TW_VERSION_NAME"
+		if(!abiFilterList.isEmpty()) {
+			ndk {
+				abiFilters.addAll(abiFilterList)
+			}
+		}
 	}
 	signingConfigs {
 		release {

@@ -1,0 +1,204 @@
+[CmdletBinding()]
+param(
+	[ValidateSet('debug', 'release')]
+	[string]$BuildMode = 'release',
+	[string]$CMakePath = '',
+	[switch]$SkipEngine,
+	[switch]$SkipSigning,
+	[switch]$DryRun
+)
+
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+Set-Location $root
+
+$devecoHome = if($env:DEVECO_SDK_HOME) { $env:DEVECO_SDK_HOME } else { 'D:\DevEco Studio\sdk' }
+$javaHome = if($env:JAVA_HOME) { $env:JAVA_HOME } else { 'D:\DevEco Studio\jbr' }
+$hvigor = if($env:HVIGORW) { $env:HVIGORW } else { 'D:\DevEco Studio\tools\hvigor\bin\hvigorw.bat' }
+$toolchain = Join-Path $devecoHome 'default/openharmony/native/build/cmake/ohos.toolchain.cmake'
+$lobby = Join-Path $root 'mobile/harmonyos/lobby'
+$profilePath = Join-Path $lobby 'build-profile.json5'
+$appJsonPath = Join-Path $lobby 'AppScope/app.json5'
+$engineDir = Join-Path $root 'build-harmony/arm64'
+$stageDir = Join-Path $lobby 'entry/libs/arm64-v8a'
+
+if(-not (Test-Path -LiteralPath $toolchain)) {
+	throw "OpenHarmony CMake toolchain not found: $toolchain. Set DEVECO_SDK_HOME."
+}
+if(-not (Test-Path -LiteralPath $hvigor)) {
+	throw "hvigorw not found: $hvigor. Set HVIGORW."
+}
+
+$versionName = if($BuildMode -eq 'release') { '1.0.0' } else { '0.3.0-mvp' }
+if(-not [string]::IsNullOrWhiteSpace($env:DDNET_VERSION_NAME)) {
+	$versionName = $env:DDNET_VERSION_NAME.Trim()
+}
+$versionCode = [int](Get-Date -Format 'yyyyMMdd')
+if(-not [string]::IsNullOrWhiteSpace($env:DDNET_VERSION_CODE)) {
+	if(-not [int]::TryParse($env:DDNET_VERSION_CODE, [ref]$versionCode) -or $versionCode -le 0) {
+		throw "DDNET_VERSION_CODE must be a positive integer."
+	}
+}
+
+$signingVars = 'HARMONY_STORE_FILE', 'HARMONY_STORE_PASSWORD', 'HARMONY_KEY_ALIAS', 'HARMONY_CERT_FILE', 'HARMONY_PROFILE_FILE'
+$signing = @{}
+foreach($name in $signingVars) {
+	$value = [Environment]::GetEnvironmentVariable($name)
+	if(-not [string]::IsNullOrWhiteSpace($value)) {
+		$signing[$name] = $value
+	}
+}
+if(-not $signing.ContainsKey('HARMONY_KEY_PASSWORD')) {
+	$signing['HARMONY_KEY_PASSWORD'] = $signing['HARMONY_STORE_PASSWORD']
+}
+$signRequested = -not $SkipSigning -and $signing.Count -eq $signingVars.Count
+foreach($name in $signingVars) {
+	if($signRequested -and $name -like '*_FILE' -and -not (Test-Path -LiteralPath $signing[$name])) {
+		throw "$name does not point to an existing file: $($signing[$name])"
+	}
+}
+
+if($DryRun) {
+	Write-Host "Build mode: $BuildMode"
+	Write-Host "Version: $versionName ($versionCode)"
+	Write-Host "Engine build: $(-not $SkipEngine)"
+	Write-Host "Signing: $(if($signRequested) { 'local signing config injected from HARMONY_* variables' } else { 'unsigned HAP' })"
+	exit 0
+}
+
+$cmakeExe = $CMakePath
+if(-not $cmakeExe) {
+	$portableCMake = Join-Path $root 'build-android/tools/cmake-py/cmake/data/bin/cmake.exe'
+	$cmakeExe = if(Test-Path $portableCMake) { $portableCMake } else { 'cmake' }
+}
+
+function Invoke-Checked([string]$Exe, [string[]]$Arguments) {
+	& $Exe @Arguments
+	if($LASTEXITCODE -ne 0) {
+		throw "$Exe failed with exit code $LASTEXITCODE"
+	}
+}
+
+$env:DEVECO_SDK_HOME = $devecoHome
+$env:JAVA_HOME = $javaHome
+$env:Path = "$($javaHome)\bin;$($devecoHome)\default\openharmony\native\llvm\bin;$env:Path"
+
+if(-not $SkipEngine) {
+	$libPrefix = (Resolve-Path 'ddnet-libs/harmonyos/arm64-v8a').Path.Replace('\', '/')
+	New-Item -ItemType Directory -Force -Path $engineDir | Out-Null
+	Invoke-Checked $cmakeExe @(
+		'-S', '.',
+		'-B', $engineDir,
+		'-G', 'Ninja',
+		"-DCMAKE_TOOLCHAIN_FILE=$toolchain",
+		'-DOHOS_ARCH=arm64-v8a',
+		'-DOHOS_STL=c++_shared',
+		"-DCMAKE_BUILD_TYPE=$(if($BuildMode -eq 'release') { 'Release' } else { 'Debug' })",
+		"-DCMAKE_PREFIX_PATH=$libPrefix",
+		'-DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH',
+		'-DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH',
+		'-DPREFER_BUNDLED_LIBS=OFF',
+		'-DSERVER=OFF',
+		'-DTOOLS=OFF',
+		'-DVULKAN=OFF',
+		'-DVIDEORECORDER=OFF',
+		'-DIPO=OFF'
+	)
+	Invoke-Checked $cmakeExe @('--build', $engineDir, '--target', 'harmony-stage-client', '-j', "$([Environment]::ProcessorCount)")
+} elseif(-not (Test-Path (Join-Path $stageDir 'libmain.so'))) {
+	throw "entry/libs/arm64-v8a/libmain.so is missing. Run without -SkipEngine first."
+}
+
+$profileBackup = [IO.File]::ReadAllText($profilePath)
+$appBackup = [IO.File]::ReadAllText($appJsonPath)
+try {
+	if($signRequested) {
+		$storeFile = $signing['HARMONY_STORE_FILE'].Replace('\', '/')
+		$certFile = $signing['HARMONY_CERT_FILE'].Replace('\', '/')
+		$profileFile = $signing['HARMONY_PROFILE_FILE'].Replace('\', '/')
+		$profile = @"
+{
+  app: {
+    products: [
+      {
+        name: 'default',
+        signingConfig: 'ddnet',
+        compatibleSdkVersion: '5.0.4(16)',
+        targetSdkVersion: '5.0.4(16)',
+        runtimeOS: 'HarmonyOS',
+      },
+    ],
+    buildModeSet: [
+      {
+        name: 'debug',
+      },
+      {
+        name: 'release',
+      },
+    ],
+    signingConfigs: [
+      {
+        name: 'ddnet',
+        type: 'HarmonyOS',
+        material: {
+          certpath: '$certFile',
+          keyAlias: '$($signing['HARMONY_KEY_ALIAS'])',
+          keyPassword: '$($signing['HARMONY_KEY_PASSWORD'])',
+          profile: '$profileFile',
+          signAlg: 'SHA256withECDSA',
+          storeFile: '$storeFile',
+          storePassword: '$($signing['HARMONY_STORE_PASSWORD'])',
+        },
+      },
+    ],
+  },
+  modules: [
+    {
+      name: 'entry',
+      srcPath: './entry',
+      targets: [
+        {
+          name: 'default',
+          applyToProducts: [
+            'default',
+          ],
+        },
+      ],
+    },
+  ],
+}
+"@
+		[IO.File]::WriteAllText($profilePath, $profile)
+	}
+
+	$appJson = [IO.File]::ReadAllText($appJsonPath)
+	$appJson = [regex]::Replace($appJson, '"versionCode":\s*\d+', "`"versionCode`": $versionCode")
+	$appJson = [regex]::Replace($appJson, '"versionName":\s*"[^"]*"', "`"versionName`": `"$versionName`"")
+	[IO.File]::WriteAllText($appJsonPath, $appJson)
+
+	Push-Location $lobby
+	try {
+		Invoke-Checked $hvigor @('--mode', 'module', '-p', 'product=default', '-p', 'module=entry@default', '-p', "buildMode=$BuildMode", 'assembleHap')
+	} finally {
+		Pop-Location
+	}
+} finally {
+	[IO.File]::WriteAllText($profilePath, $profileBackup)
+	[IO.File]::WriteAllText($appJsonPath, $appBackup)
+}
+
+$outputDir = Join-Path $lobby 'entry/build/default/outputs/default'
+$hap = Join-Path $outputDir 'entry-default-signed.hap'
+if(-not (Test-Path -LiteralPath $hap)) {
+	$hap = Join-Path $outputDir 'entry-default-unsigned.hap'
+}
+if(-not (Test-Path -LiteralPath $hap)) {
+	throw "No HAP produced under $outputDir"
+}
+
+$outDir = Join-Path $root 'build-harmony'
+New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+$final = Join-Path $outDir "DDNet-mobile-$versionName-harmony.hap"
+Copy-Item -LiteralPath $hap -Destination $final -Force
+$size = [math]::Round((Get-Item $final).Length / 1MB, 1)
+Write-Host "HAP: $final ($size MB)"
