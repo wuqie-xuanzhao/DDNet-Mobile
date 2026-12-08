@@ -128,6 +128,11 @@ jobs:
           }
           .\scripts\android\build_apk_ps.ps1 -Abi '${{ matrix.abi }}' -BuildType RelWithDebInfo -Release
 
+      - name: Verify ${{ matrix.abi }} APK
+        shell: pwsh
+        run: |
+          .\scripts\android\verify_apk_ps.ps1 -Apk "build-android/${{ matrix.files }}" -Abi '${{ matrix.abi }}' -VersionName $env:DDNET_VERSION_NAME
+
       - uses: actions/upload-artifact@v4
         with:
           name: DDNet-mobile-${{ matrix.abi }}
@@ -295,6 +300,18 @@ jobs:
           fi
           test "$(find dist -maxdepth 1 -name '*.apk' | wc -l)" -eq 3
           (cd dist && sha256sum ./* > SHA256SUMS.txt)
+          expected=(
+            DDNet-mobile.apk
+            DDNet-mobile-arm64-v8a.apk
+            DDNet-mobile-armeabi-v7a.apk
+            SHA256SUMS.txt
+          )
+          for f in "${expected[@]}"; do
+            test -f "dist/$f" || { echo "missing $f"; exit 1; }
+          done
+          for f in DDNet-mobile-harmony.hap DDNet-mobile-ios.ipa DDNet-mobile-ios-unsigned.ipa; do
+            if [ -f "dist/$f" ]; then expected+=("$f"); fi
+          done
           base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag"
           row() {
             if [ -f "dist/$2" ]; then
@@ -317,14 +334,19 @@ jobs:
             echo
             echo '> HarmonyOS 包使用调试证书签名，仅能安装到证书 profile 覆盖的设备；iOS 未签名包需自行签名后安装。'
           } > notes.md
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/* --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
-          else
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             prerelease=()
             case "$tag" in *-*) prerelease=(--prerelease) ;; esac
-            gh release create "$tag" dist/* \
+            gh release create "$tag" \
               --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --verify-tag \
               --title "DDNet Mobile $tag" \
               --notes-file notes.md "${prerelease[@]}"
           fi
+          gh release upload "$tag" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          remote="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          for f in "${expected[@]}"; do
+            grep -qx "$f" <<< "$remote" || { echo "missing remote asset: $f"; exit 1; }
+          done
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file notes.md --draft=false

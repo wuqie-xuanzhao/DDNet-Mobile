@@ -14,6 +14,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      ios: ${{ steps.filter.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect iOS changes
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="origin/${{ github.base_ref || 'main' }}"
+          ios=false
+          changed="$(git diff --name-only "$base"...HEAD)"
+          if grep -Eq '^(mobile/ios/|src/ios/|scripts/ios/|CMakeLists.txt|data/)' <<< "$changed"; then
+            ios=true
+          fi
+          echo "ios=$ios" >> "$GITHUB_OUTPUT"
+
   android:
     name: Android / ${{ matrix.abi }}
     runs-on: windows-latest
@@ -28,9 +52,6 @@ jobs:
           - abi: arm64-v8a
             rust: aarch64-linux-android
             files: DDNet-mobile-arm64-v8a-debug.apk
-          - abi: arm
-            rust: armv7-linux-androideabi aarch64-linux-android
-            files: DDNet-mobile-debug.apk
     steps:
       - uses: actions/checkout@v4
         with:
@@ -100,6 +121,11 @@ jobs:
         run: |
           .\scripts\android\build_apk_ps.ps1 -Abi '${{ matrix.abi }}' -BuildType RelWithDebInfo
 
+      - name: Verify ${{ matrix.abi }} APK
+        shell: pwsh
+        run: |
+          .\scripts\android\verify_apk_ps.ps1 -Apk "build-android/${{ matrix.files }}" -Abi '${{ matrix.abi }}'
+
       - uses: actions/upload-artifact@v4
         with:
           name: DDNet-mobile-${{ matrix.abi }}
@@ -108,7 +134,8 @@ jobs:
 
   ios-simulator:
     name: iOS simulator
-    if: github.event_name != 'pull_request'
+    needs: changes
+    if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.ios == 'true')
     runs-on: macos-26
     timeout-minutes: 120
     steps:

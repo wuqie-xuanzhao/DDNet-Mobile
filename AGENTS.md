@@ -84,8 +84,10 @@ $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
 
 ### 发布与 CI
 
-- 只有三个 workflow：`.github/workflows/check.yml`（`Check`）跑 clang-format、C++ 约定、语言、Python、shell、Rust 与拼写检查；`.github/workflows/build.yml`（`Build`）在 PR 与 `main` 推送时跑通用包与两个 ABI 的 debug APK，`main` 推送额外跑 `ios-simulator`；`.github/workflows/release.yml`（`Release`）在 tag 推送时跑签名 APK、`HarmonyOS`、`iOS` 与 `Publish`。
+- 只有三个 workflow：`.github/workflows/check.yml`（`Check`）跑子模块守卫、clang-format、C++ 约定、语言、Python、shell、Rust 与拼写检查；`.github/workflows/build.yml`（`Build`）在 PR 与 `main` 推送时跑两个 ABI 的 debug APK，PR 改到 iOS 相关路径时额外跑 `ios-simulator`，`main` 推送总是跑；`.github/workflows/release.yml`（`Release`）在 tag 推送时跑签名 APK、`HarmonyOS`、`iOS` 与 `Publish`。通用包只在 Release 构建。
 - `Build` 与 `Release` 各自维护 Android 矩阵，具体构建逻辑共用 `scripts/android/build_apk_ps.ps1`；不要为共享 job 再拆第四个 workflow。
+- 每个 APK 在上传前都会跑 `scripts/android/verify_apk_ps.ps1`：断言 `native-code` 只含预期 ABI（通用包必须同时含 v7+v8）、`versionName` 等于 tag、签名可验证。新增 ABI 或改打包逻辑时必须同步这个断言。
+- `Publish` 先建 draft release，上传并核对远程资产齐全后才 `--draft=false`；失败不会留下半成品 release。
 - `HarmonyOS` job 仅在仓库变量 `HARMONY_CI=true` 且注册了带 `harmony` 标签的自托管 Windows runner 时运行。
 - tag 构建必须提供 release 签名：`DDNET_KEYSTORE_BASE64` / `DDNET_KEYSTORE_PASSWORD` / `DDNET_KEY_ALIAS`（可选 `DDNET_KEY_PASSWORD`），缺失直接失败，不会回退 debug 签名。
 - 鸿蒙签名：`HARMONY_STORE_BASE64` / `HARMONY_STORE_PASSWORD` / `HARMONY_KEY_ALIAS` / `HARMONY_CERT_BASE64` / `HARMONY_PROFILE_BASE64`（可选 `HARMONY_KEY_PASSWORD`）；iOS 签名：`IOS_CERT_BASE64` / `IOS_CERT_PASSWORD` / `IOS_PROVISIONING_PROFILE_BASE64` / `IOS_DEVELOPMENT_TEAM`，缺失时 iOS 只产出未签名 `.app` 压缩包。
