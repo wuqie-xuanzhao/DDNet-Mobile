@@ -32,6 +32,7 @@ jobs:
             files: DDNet-mobile.apk
     env:
       HAS_SIGNING: ${{ secrets.DDNET_KEYSTORE_BASE64 != '' && secrets.DDNET_KEYSTORE_PASSWORD != '' && secrets.DDNET_KEY_ALIAS != '' }}
+      SCCACHE_GHA_ENABLED: 'true'
     steps:
       - uses: actions/checkout@v4
         with:

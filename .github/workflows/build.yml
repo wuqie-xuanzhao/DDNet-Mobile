@@ -45,6 +45,8 @@ jobs:
     name: Android / ${{ matrix.abi }}
     runs-on: windows-latest
     timeout-minutes: 120
+    env:
+      SCCACHE_GHA_ENABLED: 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -70,12 +72,12 @@ jobs:
       - name: Build ${{ matrix.abi }} APK
         shell: pwsh
         run: |
-          $arguments = @('-Abi', '${{ matrix.abi }}', '-BuildType', 'RelWithDebInfo')
           if ('${{ matrix.lint }}' -eq 'true') {
             # Lint is a debug-only gate; release builds never enable it.
-            $arguments += '-Lint'
+            .\scripts\android\build_apk_ps.ps1 -Abi '${{ matrix.abi }}' -BuildType RelWithDebInfo -Lint
+          } else {
+            .\scripts\android\build_apk_ps.ps1 -Abi '${{ matrix.abi }}' -BuildType RelWithDebInfo
           }
-          .\scripts\android\build_apk_ps.ps1 @arguments
 
       - name: Verify ${{ matrix.abi }} APK
         shell: pwsh
