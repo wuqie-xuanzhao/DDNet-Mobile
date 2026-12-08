@@ -84,6 +84,12 @@ jobs:
             test -f "$path" || { echo "missing $path"; exit 1; }
           done
 
+      - name: Check workflows
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -154,12 +160,6 @@ jobs:
           set -euo pipefail
           shellcheck --version
           git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
-
-      - name: Check workflows
-        shell: bash
-        run: |
-          set -euo pipefail
-          docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
 
   rust:
     name: Rust
