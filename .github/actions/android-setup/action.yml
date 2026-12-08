@@ -17,6 +17,9 @@ runs:
         distribution: temurin
         java-version: '21'
 
+    - name: Install sccache
+      uses: mozilla-actions/sccache-action@v0.0.11
+
     - name: Install Android SDK packages
       shell: pwsh
       run: |

@@ -6,6 +6,7 @@ param(
 	[string]$BuildType = 'RelWithDebInfo',
 	[string]$CMakePath = '',
 	[switch]$Release,
+	[switch]$Lint,
 	[switch]$DryRun
 )
 
@@ -15,6 +16,10 @@ Set-Location $root
 
 $apkKind = if($Release) { 'release' } else { 'debug' }
 $gradleTask = if($Release) { 'assembleRelease' } else { 'assembleDebug' }
+$gradleTasks = @($gradleTask)
+if($Lint -and -not $Release) {
+	$gradleTasks += 'lintDebug'
+}
 $apkKey = if($Abi -eq 'all') { 'universal' } else { $Abi }
 $apkSuffix = if($Abi -eq 'arm') { '' } else { "-$apkKey" }
 $kindSuffix = if($Release) { '' } else { '-debug' }
@@ -62,7 +67,7 @@ if(-not [string]::IsNullOrWhiteSpace($versionNameOverride)) {
 if($DryRun) {
 	Write-Host 'Dry run: no build or signing will be performed.'
 	Write-Host "ABI: $Abi"
-	Write-Host "Gradle task: $gradleTask"
+	Write-Host "Gradle tasks: $($gradleTasks -join ', ')"
 	Write-Host "Version name: $versionName"
 	Write-Host "Version code: $versionCode"
 	Write-Host "Output: $final"
@@ -203,6 +208,10 @@ foreach($name in $selected) {
 		if($target.Neon) {
 			$arguments += '-DANDROID_ARM_NEON=ON'
 		}
+		if(Get-Command sccache -ErrorAction SilentlyContinue) {
+			$arguments += '-DCMAKE_C_COMPILER_LAUNCHER=sccache'
+			$arguments += '-DCMAKE_CXX_COMPILER_LAUNCHER=sccache'
+		}
 		Invoke-Checked $cmakeExe $arguments
 	Invoke-Checked $cmakeExe @('--build', $buildDir, '--target', 'game-client', '-j', "$([Environment]::ProcessorCount)")
 }
@@ -239,6 +248,7 @@ foreach($directory in $directories) {
 New-Item -ItemType Directory -Force -Path "$apkDir/src/main/res/mipmap" | Out-Null
 
 Copy-Item 'mobile/android/build.gradle', 'mobile/android/build.sh', 'mobile/android/gradle.properties', 'mobile/android/gradlew', 'mobile/android/gradlew.bat', 'mobile/android/proguard-rules.pro', 'mobile/android/settings.gradle' $apkDir -Force
+Copy-Item 'mobile/android/lint.xml' $apkDir -Force
 Copy-Item 'mobile/android/gradle/wrapper/*' "$apkDir/gradle/wrapper" -Force
 Copy-Item 'mobile/android/AndroidManifest.xml' "$apkDir/src/main/AndroidManifest.xml" -Force
 Copy-Item 'mobile/android/java/org' "$apkDir/src/main/java" -Recurse -Force
@@ -310,8 +320,11 @@ foreach($name in $selected) {
 Push-Location $apkDir
 try {
 	$env:DDNET_ABI_FILTERS = $abiFilters
+	if($Lint -and -not $Release) {
+		$env:DDNET_LINT_STRICT = 'true'
+	}
 	Invoke-Checked 'python' @('../../scripts/android/generate_asset_integrity_index.py')
-	Invoke-Checked $gradleBat @('--no-daemon', $gradleTask)
+	Invoke-Checked $gradleBat (@('--no-daemon') + $gradleTasks)
 } finally {
 	Pop-Location
 }

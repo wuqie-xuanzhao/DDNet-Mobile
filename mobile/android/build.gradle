@@ -94,8 +94,9 @@ android {
 			jniLibs.srcDirs = ['lib']
 		}
 	}
-	lintOptions {
-		abortOnError = false
+	lint {
+		// Lint is a debug/CI gate only; release builds must not be blocked by it.
+		abortOnError = System.getenv('DDNET_LINT_STRICT') == 'true'
 	}
 	dependencies {
 		implementation 'androidx.core:core:1.17.0'

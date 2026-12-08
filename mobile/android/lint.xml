@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+	<!-- SDL's Android glue is vendored; its Bluetooth/permission issues are not
+	     ours to fix and are excluded from the debug lint gate. -->
+	<issue id="MissingPermission">
+		<ignore path="src/main/java/org/libsdl/**" />
+	</issue>
+	<issue id="UnspecifiedRegisterReceiverFlag">
+		<ignore path="src/main/java/org/libsdl/**" />
+	</issue>
+	<!-- ClientActivity keeps the legacy onBackPressed hook because SDL drives the
+	     activity lifecycle; migrating to OnBackPressedDispatcher is tracked separately. -->
+	<issue id="GestureBackNavigation">
+		<ignore path="src/main/java/org/libsdl/**" />
+		<ignore path="src/main/java/org/ddnet/client/ClientActivity.java" />
+	</issue>
+	<!-- The attribute is ignored by the platform below API 27, so the minSdk 24
+	     warning is expected for this single style item. -->
+	<issue id="NewApi">
+		<ignore path="src/main/res/values/styles.xml" />
+	</issue>
+</lint>

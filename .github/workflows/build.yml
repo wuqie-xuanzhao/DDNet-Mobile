@@ -52,9 +52,11 @@ jobs:
           - abi: armeabi-v7a
             rust: armv7-linux-androideabi
             files: DDNet-mobile-armeabi-v7a-debug.apk
+            lint: false
           - abi: arm64-v8a
             rust: aarch64-linux-android
             files: DDNet-mobile-arm64-v8a-debug.apk
+            lint: true
     steps:
       - uses: actions/checkout@v4
         with:
@@ -68,7 +70,12 @@ jobs:
       - name: Build ${{ matrix.abi }} APK
         shell: pwsh
         run: |
-          .\scripts\android\build_apk_ps.ps1 -Abi '${{ matrix.abi }}' -BuildType RelWithDebInfo
+          $arguments = @('-Abi', '${{ matrix.abi }}', '-BuildType', 'RelWithDebInfo')
+          if ('${{ matrix.lint }}' -eq 'true') {
+            # Lint is a debug-only gate; release builds never enable it.
+            $arguments += '-Lint'
+          }
+          .\scripts\android\build_apk_ps.ps1 @arguments
 
       - name: Verify ${{ matrix.abi }} APK
         shell: pwsh
@@ -82,6 +89,16 @@ jobs:
           "### Android / ${{ matrix.abi }}" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
           "- APK: $($apk.Name) ($([math]::Round($apk.Length / 1MB, 1)) MB)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
           "- SHA-256: $((Get-FileHash $apk -Algorithm SHA256).Hash.ToLower())" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+      - name: sccache statistics
+        if: always()
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          '### sccache' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          sccache --show-stats | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
 
       - uses: actions/upload-artifact@v4
         with:
