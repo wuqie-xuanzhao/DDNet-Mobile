@@ -312,6 +312,52 @@ jobs:
           path: DDNet-mobile-*-ios*.ipa
           if-no-files-found: error
 
+  ios-simulator:
+    name: ios-simulator
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/'))
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build iOS simulator app
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          rustup target add aarch64-apple-ios-sim
+          bash scripts/ios/cmake_ios.sh sim-arm64 DDNet org.ddnet.client Debug build-ios-sim
+
+      - name: Launch mobile app
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if "iPhone" in d["name"]))')
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" build-ios-sim/Debug-iphonesimulator/DDNet.app
+          xcrun simctl launch --stdout="$PWD/ios-console.log" --stderr="$PWD/ios-stderr.log" "$udid" org.ddnet.client
+          for _ in {1..60}; do
+            if grep -q "Native lobby is visible" ios-console.log 2>/dev/null; then break; fi
+            sleep 2
+          done
+          grep -q "Native lobby is visible" ios-console.log
+          xcrun simctl io "$udid" screenshot ios-lobby.png
+          xcrun simctl terminate "$udid" org.ddnet.client
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DDNet-iOS-Simulator
+          path: |
+            build-ios-sim/Debug-iphonesimulator/DDNet.app
+            ios-lobby.png
+            ios-console.log
+            ios-stderr.log
+          if-no-files-found: error
+
   release:
     name: preview-release
     if: always() && startsWith(github.ref, 'refs/tags/v')

@@ -83,7 +83,7 @@ $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
 
 ### 发布与 CI
 
-- `.github/workflows/mobile-ci.yml`：PR 只跑 `validate`；分支推送跑 `android-armeabi-v7a` / `android-arm64-v8a` 矩阵；tag 推送额外跑 `ios-device` 与 `preview-release`；`harmony-hap` 仅在仓库变量 `HARMONY_CI=true` 且注册了带 `harmony` 标签的自托管 Windows runner 时运行。
+- `.github/workflows/mobile-ci.yml` 是唯一的移动端 workflow：PR 只跑 `validate`；分支推送跑 `android-armeabi-v7a` / `android-arm64-v8a` 矩阵与 `ios-simulator`；tag 推送额外跑 `ios-device` 与 `preview-release`；`harmony-hap` 仅在仓库变量 `HARMONY_CI=true` 且注册了带 `harmony` 标签的自托管 Windows runner 时运行。
 - tag 构建必须提供 release 签名：`DDNET_KEYSTORE_BASE64` / `DDNET_KEYSTORE_PASSWORD` / `DDNET_KEY_ALIAS`（可选 `DDNET_KEY_PASSWORD`），缺失直接失败，不会回退 debug 签名。
 - 鸿蒙签名：`HARMONY_STORE_BASE64` / `HARMONY_STORE_PASSWORD` / `HARMONY_KEY_ALIAS` / `HARMONY_CERT_BASE64` / `HARMONY_PROFILE_BASE64`（可选 `HARMONY_KEY_PASSWORD`）；iOS 签名：`IOS_CERT_BASE64` / `IOS_CERT_PASSWORD` / `IOS_PROVISIONING_PROFILE_BASE64` / `IOS_DEVELOPMENT_TEAM`，缺失时 iOS 只产出未签名 `.app` 压缩包。
 - release 资产固定包含两个 ABI 的 APK，并在存在时附带 `.hap` / `.ipa` 与 `SHA256SUMS.txt`。
