@@ -77,7 +77,8 @@ jobs:
           for path in \
             src/mobile/spectator/spectator_api.h \
             src/mobile/spectator/mobile_spectator.cpp \
-            mobile/android/java/org/ddnet/client/SpectatorMenuActivity.kt \
+            mobile/android/java/org/ddnet/client/LobbyActivity.kt \
+            mobile/android/java/org/ddnet/client/ClientActivity.java \
             mobile/harmonyos/lobby/entry/src/main/ets/pages/Game.ets \
             mobile/ios/lobby/LobbyApp.swift; do
             test -f "$path" || { echo "missing $path"; exit 1; }
