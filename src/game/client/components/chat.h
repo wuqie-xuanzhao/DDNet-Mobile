@@ -17,6 +17,7 @@
 #include <game/client/render.h>
 
 #include <vector>
+#include <string>
 
 constexpr auto SAVES_FILE = "ddnet-saves.txt";
 
@@ -212,5 +213,16 @@ public:
 	//
 	// It uses team or public chat depending on m_Mode.
 	void SendChatQueued(const char *pLine);
+#if defined(CONF_PLATFORM_ANDROID)
+	std::string MobileHistory() const;
+	void SendMobileChat(const char *pLine);
+	bool MobileHitChat(vec2 NormalizedPosition) const;
+	void MobileScrollChat(int Delta);
+
+private:
+	int m_MobileChatScroll = 0;
+	vec2 m_MobileChatMin = vec2(0, 0);
+	vec2 m_MobileChatMax = vec2(0, 0);
+#endif
 };
 #endif

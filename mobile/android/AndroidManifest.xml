@@ -40,6 +40,7 @@
 	<uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
 	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
 	<uses-permission android:name="android.permission.INTERNET" />
+	<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
 	<!-- usesCleartextTraffic because unencrypted UDP packets -->
 	<application
@@ -52,6 +53,17 @@
 		android:roundIcon="@mipmap/ic_launcher_round"
 		android:theme="@style/AppTheme"
 		android:hardwareAccelerated="true">
+		<provider
+			android:name="org.ddnet.client.LiveAdminProvider"
+			android:authorities="${applicationId}.liveAdmin"
+			android:exported="false" />
+		<provider
+			android:name="org.ddnet.client.UpdateFileProvider"
+			android:authorities="${applicationId}.updates"
+			android:exported="false"
+			android:grantUriPermissions="true">
+			<meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />
+		</provider>
 		<activity
 			android:name="org.ddnet.client.LobbyActivity"
 			android:exported="true"
@@ -63,15 +75,22 @@
 				<action android:name="android.intent.action.MAIN" />
 				<category android:name="android.intent.category.LAUNCHER" />
 			</intent-filter>
+			<intent-filter>
+				<action android:name="android.intent.action.VIEW" />
+				<category android:name="android.intent.category.DEFAULT" />
+				<data android:mimeType="application/x-ddnet-demo" />
+				<data android:mimeType="application/x-teeworlds-demo" />
+			</intent-filter>
+			<intent-filter>
+				<action android:name="android.intent.action.VIEW" />
+				<category android:name="android.intent.category.DEFAULT" />
+				<data android:scheme="content" />
+				<data android:scheme="file" />
+				<data android:host="*" />
+				<data android:pathSuffix=".demo" />
+				<data android:mimeType="*/*" />
+			</intent-filter>
 		</activity>
-		<activity
-			android:name="org.ddnet.client.SpectatorMenuActivity"
-			android:exported="false"
-			android:excludeFromRecents="true"
-			android:process=":client_process"
-			android:screenOrientation="landscape"
-			android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
-			android:theme="@style/SpectatorMenuTheme" />
 		<activity
 			android:name="org.ddnet.client.ClientActivity"
 			android:alwaysRetainTaskState="true"

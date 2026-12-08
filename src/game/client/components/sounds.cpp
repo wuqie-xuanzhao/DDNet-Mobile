@@ -4,11 +4,17 @@
 #include "sounds.h"
 
 #include <base/mem.h>
+#include <base/str.h>
 #include <base/time.h>
 
 #include <engine/engine.h>
 #include <engine/shared/config.h>
 #include <engine/sound.h>
+#if defined(CONF_PLATFORM_ANDROID)
+#include <base/io.h>
+#include <engine/storage.h>
+#include <cstring>
+#endif
 
 #include <generated/client_data.h>
 
@@ -26,6 +32,17 @@ CSoundLoading::CSoundLoading(CGameClient *pGameClient, bool Render) :
 
 void CSoundLoading::Run()
 {
+#if defined(CONF_PLATFORM_ANDROID)
+	char aPack[37] = "";
+	IOHANDLE Selection = m_pGameClient->Storage()->OpenFile("assets/mobile-audio/active", IOFLAG_READ, IStorage::TYPE_SAVE);
+	if(Selection)
+	{
+		const size_t Size = io_read(Selection, aPack, sizeof(aPack) - 1);
+		io_close(Selection);
+		if(Size != sizeof(aPack) - 1 || std::strspn(aPack, "0123456789abcdef-") != Size)
+			aPack[0] = '\0';
+	}
+#endif
 	for(int s = 0; s < g_pData->m_NumSounds; s++)
 	{
 		const char *pLoadingCaption = Localize("Loading DDNet Client");
@@ -36,7 +53,19 @@ void CSoundLoading::Run()
 			if(State() == IJob::STATE_ABORTED)
 				return;
 
-			int Id = m_pGameClient->Sound()->LoadWV(g_pData->m_aSounds[s].m_aSounds[i].m_pFilename);
+			const char *pFilename = g_pData->m_aSounds[s].m_aSounds[i].m_pFilename;
+			int Id = -1;
+#if defined(CONF_PLATFORM_ANDROID)
+			if(aPack[0] && str_startswith(pFilename, "audio/"))
+			{
+				char aPath[256];
+				str_format(aPath, sizeof(aPath), "assets/mobile-audio/%s/%s", aPack, pFilename + 6);
+				if(m_pGameClient->Storage()->FileExists(aPath, IStorage::TYPE_SAVE))
+					Id = m_pGameClient->Sound()->LoadWV(aPath, IStorage::TYPE_SAVE);
+			}
+#endif
+			if(Id < 0)
+				Id = m_pGameClient->Sound()->LoadWV(pFilename);
 			g_pData->m_aSounds[s].m_aSounds[i].m_Id = Id;
 			// try to render a frame
 			if(m_Render)

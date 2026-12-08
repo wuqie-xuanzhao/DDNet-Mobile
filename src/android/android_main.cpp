@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -363,12 +364,18 @@ extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nat
 	JNIEnv *pEnv, jclass Class, jbyteArray Server, jbyteArray Name, jbyteArray Clan, jbyteArray Demo,
 	jint FrameRate, jboolean AutoSpectate, jboolean HideHud,
 	jbyteArray PlayerName, jbyteArray PlayerClan, jint SkinSource, jbyteArray SkinUrl, jboolean Vsync,
-	jbyteArray LanguageFile)
+	jbyteArray LanguageFile, jbyteArray Backend, jintArray GameOptions)
 {
 	gs_AndroidSession = {CopyUtf8(pEnv, Server), CopyUtf8(pEnv, Name), CopyUtf8(pEnv, Clan),
 		CopyUtf8(pEnv, Demo), CopyUtf8(pEnv, PlayerName), CopyUtf8(pEnv, PlayerClan),
 		CopyUtf8(pEnv, SkinUrl), CopyUtf8(pEnv, LanguageFile, 255), FrameRate, SkinSource, AutoSpectate == JNI_TRUE, HideHud == JNI_TRUE,
-		Vsync == JNI_TRUE};
+		Vsync == JNI_TRUE, CopyUtf8(pEnv, Backend, 16), {}};
+	if(GameOptions && pEnv->GetArrayLength(GameOptions) == 14)
+	{
+		jint aOptions[14];
+		pEnv->GetIntArrayRegion(GameOptions, 0, std::size(aOptions), aOptions);
+		gs_AndroidSession.m_vGameOptions.assign(std::begin(aOptions), std::end(aOptions));
+	}
 }
 
 static QmSpectator *SpectatorFromJlong(jlong Handle)
@@ -533,13 +540,25 @@ static void ClearString(std::string &Value)
 extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuAction)(
 	JNIEnv *pEnv, jclass Class, jint Action)
 {
-	if(Action == QM_MOBILE_MENU_ACTION_TOGGLE_CONSOLE ||
-		Action == QM_MOBILE_MENU_ACTION_DISCONNECT ||
-		Action == QM_MOBILE_MENU_ACTION_TOGGLE_HIDE_HUD ||
-		Action == QM_MOBILE_MENU_ACTION_TOGGLE_VSYNC)
-	{
-		QmMobileMenuEnqueueAction(static_cast<int>(Action));
-	}
+	QmMobileMenuEnqueueAction(static_cast<int>(Action));
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeQuickSettings)(
+	JNIEnv *pEnv, jclass Class)
+{
+	return QmMobileQuickSettingsSnapshot();
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeChatHistory)(
+	JNIEnv *pEnv, jclass Class)
+{
+	return BytesFromString(pEnv, QmMobileChatSnapshot());
+}
+
+extern "C" JNIEXPORT jboolean JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSendChat)(
+	JNIEnv *pEnv, jclass Class, jbyteArray Message)
+{
+	return QmMobileChatEnqueue(CopyUtf8(pEnv, Message, 255)) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuServerAddress)(
@@ -712,6 +731,19 @@ extern "C" JNIEXPORT jboolean JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_J
 		return JNI_FALSE;
 	}
 	return Snapshot.complete != 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+void QmAndroidMarkSessionReady()
+{
+	JNIEnv *pEnv = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
+	jobject Activity = static_cast<jobject>(SDL_GetAndroidActivity());
+	if(!pEnv || !Activity)
+		return;
+	jclass ActivityClass = pEnv->GetObjectClass(Activity);
+	jmethodID Method = pEnv->GetMethodID(ActivityClass, "markSessionReady", "()V");
+	pEnv->CallVoidMethod(Activity, Method);
+	pEnv->DeleteLocalRef(ActivityClass);
+	pEnv->DeleteLocalRef(Activity);
 }
 
 void FinishAndroidApp(const char *pReason)

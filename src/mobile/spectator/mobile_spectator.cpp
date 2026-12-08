@@ -59,6 +59,14 @@ namespace
 	bool s_MobileMenuHideHud = false;
 	bool s_MobileMenuVsync = false;
 	std::string s_MobileMenuServerAddress;
+#if defined(CONF_PLATFORM_ANDROID)
+	std::string s_MobileChatHistory;
+	std::deque<std::string> s_MobileChatOutgoing;
+	int s_QuickSettings = 0;
+	bool s_Zen = false;
+	int s_VolumeBeforeMute = 30;
+	std::chrono::nanoseconds s_ChatSnapshotTime{};
+#endif
 
 	std::mutex s_MobileDemoMutex;
 	std::deque<std::pair<int, float>> s_MobileDemoActions;
@@ -72,7 +80,11 @@ namespace
 		return Action == QM_MOBILE_MENU_ACTION_TOGGLE_CONSOLE ||
 		       Action == QM_MOBILE_MENU_ACTION_DISCONNECT ||
 		       Action == QM_MOBILE_MENU_ACTION_TOGGLE_HIDE_HUD ||
-		       Action == QM_MOBILE_MENU_ACTION_TOGGLE_VSYNC;
+		       Action == QM_MOBILE_MENU_ACTION_TOGGLE_VSYNC
+#if defined(CONF_PLATFORM_ANDROID)
+		       || (Action >= QM_MOBILE_MENU_ACTION_TOGGLE_FPS && Action <= QM_MOBILE_MENU_ACTION_TOGGLE_ZEN)
+#endif
+			;
 	}
 
 	bool IsDemoActionValid(int Action)
@@ -147,6 +159,11 @@ void QmMobileMenuClearActions()
 {
 	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
 	s_MobileMenuActions.clear();
+#if defined(CONF_PLATFORM_ANDROID)
+	s_MobileChatOutgoing.clear();
+	s_MobileChatHistory.clear();
+	s_ChatSnapshotTime = {};
+#endif
 }
 
 void QmMobileMenuUpdateSnapshot(const char *pServerAddress, bool HideHud, bool Vsync)
@@ -261,8 +278,72 @@ void CQmMobileSpectator::ProcessMenuActions()
 		{
 			Console()->ExecuteLine(g_Config.m_GfxVsync ? "gfx_vsync 0" : "gfx_vsync 1", IConsole::CLIENT_ID_UNSPECIFIED);
 		}
+#if defined(CONF_PLATFORM_ANDROID)
+		else if(Action == QM_MOBILE_MENU_ACTION_TOGGLE_FPS)
+			g_Config.m_ClShowfps = !g_Config.m_ClShowfps;
+		else if(Action == QM_MOBILE_MENU_ACTION_TOGGLE_MUTE)
+		{
+			if(g_Config.m_SndVolume > 0)
+			{
+				s_VolumeBeforeMute = g_Config.m_SndVolume;
+				g_Config.m_SndVolume = 0;
+			}
+			else
+				g_Config.m_SndVolume = s_VolumeBeforeMute;
+		}
+		else if(Action == QM_MOBILE_MENU_ACTION_TOGGLE_CHAT)
+			g_Config.m_ClShowChat = !g_Config.m_ClShowChat;
+		else if(Action == QM_MOBILE_MENU_ACTION_TOGGLE_ZEN)
+			s_Zen = !s_Zen;
+#endif
 	}
+#if defined(CONF_PLATFORM_ANDROID)
+	std::deque<std::string> Outgoing;
+	{
+		std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
+		s_QuickSettings = (g_Config.m_ClShowfps ? 1 : 0) | (g_Config.m_SndVolume == 0 ? 2 : 0) |
+				  (g_Config.m_ClShowChat ? 4 : 0) | (s_Zen ? 8 : 0);
+		const auto Now = time_get_nanoseconds();
+		if(Now - s_ChatSnapshotTime >= std::chrono::milliseconds(250))
+		{
+			s_MobileChatHistory = GameClient()->m_Chat.MobileHistory();
+			s_ChatSnapshotTime = Now;
+		}
+		Outgoing.swap(s_MobileChatOutgoing);
+	}
+	if(Client()->State() == IClient::STATE_ONLINE)
+		for(const auto &Message : Outgoing)
+			GameClient()->m_Chat.SendMobileChat(Message.c_str());
+#endif
 }
+
+#if defined(CONF_PLATFORM_ANDROID)
+int QmMobileQuickSettingsSnapshot()
+{
+	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
+	return s_QuickSettings;
+}
+
+bool QmMobileZenActive()
+{
+	return s_Zen;
+}
+
+std::string QmMobileChatSnapshot()
+{
+	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
+	return s_MobileChatHistory;
+}
+
+bool QmMobileChatEnqueue(std::string Message)
+{
+	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
+	if(Message.empty() || s_MobileMenuServerAddress.empty() || s_MobileChatOutgoing.size() >= 3)
+		return false;
+	s_MobileChatOutgoing.push_back(std::move(Message));
+	return true;
+}
+#endif
 
 void CQmMobileSpectator::ProcessDemoActions()
 {
@@ -342,6 +423,10 @@ void CQmMobileSpectator::UpdateMobileGameStatus()
 	// the native loading layer does not disappear over an empty map.
 	Status.m_Ready = Status.m_Demo ||
 			 (Status.m_State == IClient::STATE_ONLINE && GameClient()->m_Snap.m_pGameInfoObj != nullptr);
+#if defined(CONF_PLATFORM_ANDROID)
+	if(Status.m_Ready && !QmMobileGameStatusSnapshot().m_Ready)
+		QmAndroidMarkSessionReady();
+#endif
 	Status.m_Fps = Client()->FrameTimeAverage() > 0.0f ? 1.0f / Client()->FrameTimeAverage() : 0.0f;
 	const char *pBackendName = g_Config.m_GfxBackend;
 	int BackendMajor = 0, BackendMinor = 0, BackendPatch = 0;
@@ -369,6 +454,8 @@ CQmMobileSpectator::SQmAndroidDemoBarLayout CQmMobileSpectator::AndroidDemoBarLa
 	Result.m_Bar.Margin(9.0f, &Row);
 	Row.VSplitRight(CloseWidth, &Row, &Result.m_Close);
 	Row.VSplitRight(Gap, &Row, nullptr);
+	Row.VSplitRight(50.0f, &Row, &Result.m_More);
+	Row.VSplitRight(Gap, &Row, nullptr);
 	Row.VSplitRight(SpeedWidth, &Row, &Result.m_Speed);
 	Row.VSplitRight(Gap, &Row, nullptr);
 	Row.VSplitRight(TimeWidth, &Row, &Result.m_TotalTime);
@@ -380,6 +467,19 @@ CQmMobileSpectator::SQmAndroidDemoBarLayout CQmMobileSpectator::AndroidDemoBarLa
 
 	Result.m_Seek = {Row.x, Row.Center().y - 9.0f, Row.w, 18.0f};
 	Result.m_SeekHit = {Row.x - 4.0f, Result.m_Bar.y, Row.w + 8.0f, Result.m_Bar.h};
+	if(m_DemoStepsVisible)
+	{
+		const float StepsWidth = std::min(Width, 380.0f);
+		Result.m_Steps = {(Screen.x - StepsWidth) * 0.5f, Result.m_Bar.y - 46.0f, StepsWidth, 40.0f};
+		const float ItemWidth = (StepsWidth - 24.0f) / 5.0f;
+		CUIRect Row = Result.m_Steps;
+		for(CUIRect *pItem : {&Result.m_Backward, &Result.m_Forward, &Result.m_PreviousPlayer, &Result.m_Players})
+		{
+			Row.VSplitLeft(ItemWidth, pItem, &Row);
+			Row.VSplitLeft(6.0f, nullptr, &Row);
+		}
+		Result.m_NextPlayer = Row;
+	}
 	return Result;
 }
 
@@ -393,6 +493,18 @@ void CQmMobileSpectator::RenderAndroidDemoBar(const vec2 &Screen)
 	DrawButtonSurface(Layout.m_Pause, ui_token::color::SURFACE_GLASS, 10.0f);
 	DrawButtonSurface(Layout.m_Speed, ui_token::color::SURFACE_GLASS, 10.0f);
 	DrawButtonSurface(Layout.m_Close, ui_token::color::SURFACE_GLASS, 10.0f);
+	DrawButtonSurface(Layout.m_More, ui_token::color::SURFACE_GLASS, 10.0f);
+	Ui()->DoLabel(&Layout.m_More, m_DemoStepsVisible ? "−" : "+", 16.0f, TEXTALIGN_MC);
+	if(m_DemoStepsVisible)
+	{
+		const CUIRect aControls[] = {Layout.m_Backward, Layout.m_Forward, Layout.m_PreviousPlayer, Layout.m_Players, Layout.m_NextPlayer};
+		const char *apLabels[] = {"−5 s", "+5 s", "◀", Localize("Players"), "▶"};
+		for(size_t i = 0; i < std::size(aControls); ++i)
+		{
+			DrawButtonSurface(aControls[i], ColorRGBA(0.0f, 0.0f, 0.0f, 0.62f), 10.0f);
+			Ui()->DoLabel(&aControls[i], apLabels[i], 12.0f, TEXTALIGN_MC);
+		}
+	}
 
 	SLabelProperties Props;
 	Props.m_StopAtEnd = true;
@@ -469,7 +581,7 @@ void CQmMobileSpectator::HandleAndroidDemoBarTouch(std::vector<IInput::CTouchFin
 		}
 
 		const bool NewPress = std::find(PreviousFingers.begin(), PreviousFingers.end(), It->m_Finger) == PreviousFingers.end();
-		if(!NewPress || !Layout.m_Bar.Inside(Position))
+		if(!NewPress || (!Layout.m_Bar.Inside(Position) && !(m_DemoStepsVisible && Layout.m_Steps.Inside(Position))))
 		{
 			++It;
 			continue;
@@ -488,6 +600,22 @@ void CQmMobileSpectator::HandleAndroidDemoBarTouch(std::vector<IInput::CTouchFin
 		else if(Layout.m_Close.Inside(Position))
 		{
 			QmMobileDemoEnqueueAction(QM_MOBILE_DEMO_ACTION_CLOSE);
+		}
+		else if(Layout.m_More.Inside(Position))
+		{
+			m_DemoStepsVisible = !m_DemoStepsVisible;
+		}
+		else if(Snapshot.m_Active && (Layout.m_Backward.Inside(Position) || Layout.m_Forward.Inside(Position)))
+		{
+			DemoPlayer()->SeekTime(Layout.m_Backward.Inside(Position) ? -5.0f : 5.0f);
+		}
+		else if(Layout.m_Players.Inside(Position))
+		{
+			GameClient()->m_Spectator.OpenMobileDemoPicker();
+		}
+		else if(Layout.m_PreviousPlayer.Inside(Position) || Layout.m_NextPlayer.Inside(Position))
+		{
+			GameClient()->m_Spectator.SpectateNext(Layout.m_PreviousPlayer.Inside(Position));
 		}
 		else if(Layout.m_SeekHit.Inside(Position))
 		{
@@ -658,6 +786,8 @@ void CQmMobileSpectator::OnReset()
 	m_vDemoBarFingers.clear();
 	m_DemoSeekFinger.reset();
 	m_DemoSeekPreview = -1.0f;
+	m_vChatPreviousFingers.clear();
+	m_ChatScrollFinger.reset();
 #endif
 }
 
@@ -1065,7 +1195,45 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 	const bool Demo = Client()->State() == IClient::STATE_DEMOPLAYBACK;
 #if defined(CONF_PLATFORM_ANDROID)
 	if(Demo)
+	{
+		if(GameClient()->m_Spectator.IsActive())
+		{
+			m_Touch.Cancel();
+			return false;
+		}
 		HandleAndroidDemoBarTouch(vFingers, Screen);
+	}
+	const auto vPrevious = std::move(m_vChatPreviousFingers);
+	m_vChatPreviousFingers.clear();
+	for(const auto &Finger : vFingers)
+		m_vChatPreviousFingers.push_back(Finger.m_Finger);
+	if(m_ChatScrollFinger && std::find(m_vChatPreviousFingers.begin(), m_vChatPreviousFingers.end(), *m_ChatScrollFinger) == m_vChatPreviousFingers.end())
+		m_ChatScrollFinger.reset();
+	if(!m_ChatScrollFinger && vFingers.size() == 1)
+	{
+		const auto &Finger = vFingers.front();
+		if(std::find(vPrevious.begin(), vPrevious.end(), Finger.m_Finger) == vPrevious.end() &&
+			GameClient()->m_Chat.MobileHitChat(Finger.m_Position))
+		{
+			m_ChatScrollFinger = Finger.m_Finger;
+			m_ChatScrollY = Finger.m_Position.y;
+		}
+	}
+	if(m_ChatScrollFinger)
+	{
+		auto It = std::find_if(vFingers.begin(), vFingers.end(), [&](const auto &Finger) { return Finger.m_Finger == *m_ChatScrollFinger; });
+		if(It != vFingers.end())
+		{
+			constexpr float STEP = 0.035f;
+			const int Delta = static_cast<int>((It->m_Position.y - m_ChatScrollY) / STEP);
+			if(Delta != 0)
+			{
+				GameClient()->m_Chat.MobileScrollChat(Delta);
+				m_ChatScrollY += Delta * STEP;
+			}
+			vFingers.erase(It);
+		}
+	}
 #endif
 
 	// 左边缘右滑 = 返回。手指数不参与镜头：命中的那根手指从列表里摘掉。
@@ -1166,6 +1334,9 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 	// 拖动取景时摇杆不参与命中：左上/左下的大片空白都应该是可以拖画面的地方。
 	const bool DragCameraActive = g_Config.m_QmMobileCameraMode == CAMERA_MODE_DRAG;
 	auto Geometry = Layout(Screen, Demo, !Demo && !DragCameraActive);
+#if defined(CONF_PLATFORM_ANDROID)
+	Geometry.m_aButtons[CAMERA_MODE] = {};
+#endif
 	if(Demo)
 	{
 		// 回放没有观战 HUD：只保留画面拖动与捏合缩放。
@@ -1173,7 +1344,11 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 		for(auto &Button : Geometry.m_aButtons)
 			Button = {};
 	}
-	if(g_Config.m_ClSpectateHideTouchControls)
+	if(g_Config.m_ClSpectateHideTouchControls
+#if defined(CONF_PLATFORM_ANDROID)
+		|| s_Zen
+#endif
+	)
 	{
 		Geometry.m_JoystickActive = false;
 		for(int i = 0; i < NUM_ACTIONS; ++i)
@@ -1236,8 +1411,7 @@ void CQmMobileSpectator::OnRender()
 	ProcessDemoActions();
 	this->UpdateMobileDemoSnapshot();
 	this->UpdateMobileGameStatus();
-	const bool MenuInGame = Client()->State() == IClient::STATE_ONLINE || Client()->State() == IClient::STATE_DEMOPLAYBACK;
-	QmMobileMenuUpdateSnapshot(MenuInGame ? Client()->ConnectAddressString() : nullptr,
+	QmMobileMenuUpdateSnapshot(Client()->State() == IClient::STATE_ONLINE ? Client()->ConnectAddressString() : nullptr,
 		g_Config.m_ClSpectateHideTouchControls != 0, g_Config.m_GfxVsync != 0);
 
 #if defined(CONF_PLATFORM_ANDROID)
@@ -1253,7 +1427,7 @@ void CQmMobileSpectator::OnRender()
 	if(Client()->State() == IClient::STATE_DEMOPLAYBACK)
 	{
 #if defined(CONF_PLATFORM_ANDROID)
-		if(ControlsAvailable())
+		if(ControlsAvailable() && !GameClient()->m_Spectator.IsActive())
 			RenderAndroidDemoBar(ScreenSize());
 #endif
 		return;
@@ -1294,6 +1468,15 @@ void CQmMobileSpectator::OnRender()
 	const vec2 Screen = ScreenSize();
 	const auto Geometry = Layout(Screen, Client()->State() == IClient::STATE_DEMOPLAYBACK);
 	Graphics()->MapScreenToSize(Screen.x, Screen.y);
+#if defined(CONF_PLATFORM_ANDROID)
+	if(s_Zen)
+	{
+		const auto &Menu = Geometry.m_aButtons[MENU];
+		DrawButtonSurface(Menu, ColorRGBA(0.0f, 0.0f, 0.0f, 0.18f), 12.0f);
+		RenderIcon("\xEE\x89\xB0", Menu, 18.0f, SLabelProperties{});
+		return;
+	}
+#endif
 	const bool DragCamera = g_Config.m_QmMobileCameraMode == CAMERA_MODE_DRAG;
 	if(FreeViewActive())
 	{
@@ -1328,6 +1511,10 @@ void CQmMobileSpectator::OnRender()
 	const ColorRGBA Accent = ColorRGBA(0.35f, 0.59f, 0.89f, 1.0f);
 	for(int i = 0; i < NUM_ACTIONS; ++i)
 	{
+#if defined(CONF_PLATFORM_ANDROID)
+		if(i == CAMERA_MODE)
+			continue;
+#endif
 		if(g_Config.m_ClSpectateHideTouchControls && i != MENU && i != CLOSE_DEMO)
 			continue;
 		if((i == PAUSE || i == CLOSE_DEMO) && Client()->State() != IClient::STATE_DEMOPLAYBACK)

@@ -9,6 +9,10 @@ enum EQmMobileMenuAction
 	QM_MOBILE_MENU_ACTION_DISCONNECT = 2,
 	QM_MOBILE_MENU_ACTION_TOGGLE_HIDE_HUD = 3,
 	QM_MOBILE_MENU_ACTION_TOGGLE_VSYNC = 4,
+	QM_MOBILE_MENU_ACTION_TOGGLE_FPS = 5,
+	QM_MOBILE_MENU_ACTION_TOGGLE_MUTE = 6,
+	QM_MOBILE_MENU_ACTION_TOGGLE_CHAT = 7,
+	QM_MOBILE_MENU_ACTION_TOGGLE_ZEN = 8,
 };
 
 // Thread-safe: may be called from the Android UI thread. Actions are queued and
@@ -23,5 +27,12 @@ void QmMobileMenuUpdateSnapshot(const char *pServerAddress, bool HideHud, bool V
 bool QmMobileMenuHideHudSnapshot();
 bool QmMobileMenuVsyncSnapshot();
 std::string QmMobileMenuServerAddressSnapshot();
+
+#if defined(CONF_PLATFORM_ANDROID)
+int QmMobileQuickSettingsSnapshot();
+bool QmMobileZenActive();
+std::string QmMobileChatSnapshot();
+bool QmMobileChatEnqueue(std::string Message);
+#endif
 
 #endif

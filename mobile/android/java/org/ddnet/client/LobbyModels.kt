@@ -25,7 +25,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 data class ServerClient(
@@ -35,6 +34,8 @@ data class ServerClient(
 	val country: Int,
 	val afk: Boolean,
 	val score: Int,
+	val colorBody: Int? = null,
+	val colorFeet: Int? = null,
 )
 
 data class ServerInfo(
@@ -180,13 +181,16 @@ object LobbyRepository {
 			val client = clients.optJSONObject(i) ?: continue
 			val name = client.optString("name").trim()
 			if(name.isEmpty()) continue
+			val skin = client.optJSONObject("skin")
 			result += ServerClient(
 				name = name,
 				clan = client.optString("clan").trim(),
-				skinName = client.optJSONObject("skin")?.optString("name")?.trim().orEmpty(),
+				skinName = skin?.optString("name")?.trim().orEmpty(),
 				country = client.optInt("country", -1),
 				afk = client.optBoolean("afk", false),
 				score = client.optInt("score", 0),
+				colorBody = skin?.takeIf { !it.isNull("color_body") }?.optInt("color_body"),
+				colorFeet = skin?.takeIf { !it.isNull("color_feet") }?.optInt("color_feet"),
 			)
 		}
 		return result
@@ -296,6 +300,7 @@ internal data class LocalSkin(val name: String, val source: SkinSource)
 
 object SkinRepository {
 	private const val SKIN_URL = "https://skins.ddnet.org/skin/"
+	private const val DDSTATS_SKIN_URL = "https://skins.ddstats.tw/"
 	private const val SKIN_ASSET_DIR = "asset_integrity_files/data/skins/"
 	private const val USER_SKIN_DIR = "user/skins"
 	private const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
@@ -305,24 +310,33 @@ object SkinRepository {
 	private val PNG_SIGNATURE = byteArrayOf(
 		0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
 	)
-	private val cache = ConcurrentHashMap<String, SkinAtlas>()
-	private val missing = ConcurrentHashMap.newKeySet<String>()
+	private val cache = android.util.LruCache<String, SkinAtlas>(96)
+	private val missing = android.util.LruCache<String, Long>(256)
+	private var defaultAtlas: SkinAtlas? = null
 
-	suspend fun load(context: Context, skinName: String, needGrayscale: Boolean): SkinAtlas? {
+	@Synchronized
+	internal fun placeholder(context: Context): SkinAtlas? {
+		defaultAtlas?.let { return it }
+		val bitmap = loadBundled(context, "default") ?: return null
+		return SkinAtlas(bitmap.asImageBitmap(), toGrayscale(bitmap).asImageBitmap()).also { defaultAtlas = it }
+	}
+
+	suspend fun load(context: Context, skinName: String, needGrayscale: Boolean, offlineProfile: Boolean = false): SkinAtlas? {
 		val name = sanitize(skinName) ?: return null
-		cache[name]?.let { atlas ->
+		val key = if(offlineProfile) "ddstats:$name" else name
+		cache.get(key)?.let { atlas ->
 			if(!needGrayscale || atlas.grayscale != null) return atlas
 		}
 		return withContext(Dispatchers.IO) {
 			val bitmap = loadUserSkin(context, name)
 				?: loadBundled(context, name)
-				?: loadRemote(name)
-				?: if(name != "default") loadBundled(context, "default") else null
-			if(bitmap == null) return@withContext cache[name]
+				?: loadRemote(context, name, if(offlineProfile) DDSTATS_SKIN_URL else SKIN_URL)
+				?: if(offlineProfile) loadRemote(context, name, SKIN_URL) else null
+			if(bitmap == null) return@withContext null
 			SkinAtlas(
 				image = bitmap.asImageBitmap(),
 				grayscale = if(needGrayscale) toGrayscale(bitmap).asImageBitmap() else null,
-			).also { cache[name] = it }
+			).also { cache.put(key, it) }
 		}
 	}
 
@@ -399,7 +413,7 @@ object SkinRepository {
 				temporary.delete()
 			}
 			cache.remove(importedName)
-			missing.remove(importedName)
+			cache.remove("ddstats:$importedName")
 			Result.success(importedName)
 		} catch(exception: CancellationException) {
 			throw exception
@@ -417,7 +431,7 @@ object SkinRepository {
 		val deleted = target.delete()
 		if(deleted) {
 			cache.remove(safeName)
-			missing.remove(safeName)
+			cache.remove("ddstats:$safeName")
 		}
 		deleted
 	}
@@ -470,10 +484,20 @@ object SkinRepository {
 		}
 	}
 
-	private fun loadRemote(name: String): Bitmap? {
-		if(missing.contains(name)) return null
+	private fun loadRemote(context: Context, name: String, base: String): Bitmap? {
+		val key = "$base$name"
+		if((missing.get(key) ?: 0L) > System.currentTimeMillis()) return null
 		val encoded = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
-		val connection = (URL(SKIN_URL + encoded + ".png").openConnection() as HttpURLConnection).apply {
+		val dir = context.cacheDir.resolve("skins")
+		val digest = java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+		val file = dir.resolve(digest.joinToString("") { "%02x".format(it) } + ".png")
+		if(file.isFile) {
+			BitmapFactory.decodeFile(file.path)?.let { bitmap ->
+				file.setLastModified(System.currentTimeMillis())
+				return bitmap
+			}
+		}
+		val connection = (URL(base + encoded + ".png").openConnection() as HttpURLConnection).apply {
 			connectTimeout = 8_000
 			readTimeout = 15_000
 			requestMethod = "GET"
@@ -481,10 +505,40 @@ object SkinRepository {
 		}
 		return try {
 			if(connection.responseCode !in 200..299) {
-				missing += name
+				if(connection.responseCode == 404) missing.put(key, System.currentTimeMillis() + 30 * 60_000)
 				null
 			} else {
-				connection.inputStream.use { BitmapFactory.decodeStream(it) }
+				val bytes = connection.inputStream.use { stream ->
+					val output = ByteArrayOutputStream()
+					val buffer = ByteArray(16 * 1024)
+					while(true) {
+						val read = stream.read(buffer)
+						if(read < 0) break
+						if(output.size() + read > MAX_IMPORT_BYTES) return null
+						output.write(buffer, 0, read)
+					}
+					output.toByteArray()
+				}
+				validatePng(bytes)
+				BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.also {
+					synchronized(this) {
+						if(dir.isDirectory || dir.mkdirs()) {
+							val temp = File.createTempFile("skin-", ".tmp", dir)
+							try {
+								temp.writeBytes(bytes)
+								temp.renameTo(file)
+							} finally {
+								temp.delete()
+							}
+							var size = 0L
+							dir.listFiles()?.filter { entry -> entry.extension == "png" }?.sortedByDescending { entry -> entry.lastModified() }
+								?.forEach { entry ->
+									size += entry.length()
+									if(size > 32L * 1024 * 1024) entry.delete()
+								}
+						}
+					}
+				}
 			}
 		} catch(exception: Exception) {
 			null

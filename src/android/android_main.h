@@ -7,6 +7,7 @@
 #endif
 
 #include <string>
+#include <vector>
 
 struct CAndroidSession
 {
@@ -23,6 +24,8 @@ struct CAndroidSession
 	bool m_AutoSpectate = true;
 	bool m_HideHud = false;
 	bool m_Vsync = false;
+	std::string m_Backend;
+	std::vector<int> m_vGameOptions;
 };
 
 const CAndroidSession &AndroidSession();
@@ -72,6 +75,7 @@ void RestartAndroidApp();
  * @param pReason Short message shown to the user before the activity closes.
  */
 void FinishAndroidApp(const char *pReason);
+void QmAndroidMarkSessionReady();
 
 /**
  * Shows the native in-game spectator menu overlay.

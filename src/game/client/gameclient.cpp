@@ -54,6 +54,9 @@
 #include <base/mem.h>
 #include <base/str.h>
 #include <base/time.h>
+#if defined(CONF_PLATFORM_ANDROID)
+#include <mobile/spectator/mobile_menu.h>
+#endif
 #include <base/vmath.h>
 
 #include <engine/client/checksum.h>
@@ -857,7 +860,14 @@ void CGameClient::OnRender()
 
 	// render all systems
 	for(auto &pComponent : m_vpAll)
+	{
+#if defined(CONF_PLATFORM_ANDROID)
+		if(QmMobileZenActive() && (pComponent == &m_Hud ||
+						pComponent == &m_Broadcast || pComponent == &m_Voting || pComponent == &m_InfoMessages))
+			continue;
+#endif
 		pComponent->OnRender();
+	}
 
 	// clear all events/input for this frame
 	Input()->Clear();

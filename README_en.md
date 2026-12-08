@@ -40,7 +40,7 @@ The project ships **three native UIs** with one shared C++ core and C ABI: Mater
 
 ### Platforms
 
-- **Android**: `LobbyActivity` (portrait Compose, main process) + `ClientActivity` (landscape SDL, `:client_process`) + `SpectatorMenuActivity` (native menu, same game process); JNI only converts handles, arguments and arrays.
+- **Android**: `LobbyActivity` (portrait Compose, main process) + `ClientActivity` (landscape SDL, `:client_process`). The game window hosts the landscape menu, quick settings and chat.
 - **HarmonyOS**: `EntryAbility` (portrait lobby) + `GameAbility` (landscape game, `:game` process); NAPI forwards RCON and Ping to the shared C ABI.
 - **iOS (1.1)**: SwiftUI lobby + SDL game view; `src/ios/ios_main.mm`, `src/ios/ios_rcon.cpp` and `mobile/ios/lobby/EngineBridge.h` provide the bridge.
 
@@ -71,15 +71,17 @@ scripts/                build and acceptance scripts
 
 ## Roadmap
 
-- [ ] Information architecture: drop the standalone Community tab; move community filters to Servers; tapping a server joins directly; add an Admin tab.
-- [ ] Servers: manual `IP:Port` connect, favourites/recent; 12–15 s connect timeout with retry/back-to-lobby.
+Checked items have Android implementation paths. Builds, compatibility and device acceptance have separate checks.
+
+- [x] Information architecture: Servers, Friends, Demos, Admin and Settings. Community filters live under Servers, and tapping a server joins directly.
+- [x] Servers: manual `IP:Port` entry, favourites and recent sessions, 15-second join timeout with retry or back to lobby.
 - [ ] Friends: global name/ID search; frameless Tee hero with `default` fallback; follow, pin, copy ID; offline profiles.
-- [ ] Demos: auto-record toggle and retention; `.demo` file association; step buttons, ±N seconds, view switching.
+- [x] Demos: Android auto-record and retention settings, `.demo` import and file association, ±5-second controls and a player view selector.
 - [ ] Admin: portrait headless admin + "view live"; player skins and chat console reuse.
 - [ ] Settings: M3 colors, full language list, Vulkan/GLES, FPS, skin source, spectator visuals, volume, storage cleanup.
-- [ ] Assets: texture/sound import + online Workshop (WebP preview, on-demand PNG/audio, hash verification).
+- [ ] Assets: Android can import textures and sound packs, preview Workshop textures as WebP, and verify PNG downloads. Online sound packs and in-game reloading remain open.
 - [ ] Landscape: SafeArea, drag camera, scrollable chat, quick panel (FPS/mute/chat/zen), WakeLock.
-- [ ] Updates: GitHub Releases + mirrors + system proxy, whole-APK updates (no `.so` hot swap).
+- [ ] Updates: Android checks GitHub Releases at startup. About can download the whole APK from GitHub or a configured mirror, verify it and open the system installer. Release acceptance remains open.
 
 See the "Mobile 1.0 roadmap" section in `AGENTS.md` for the detailed TODO list, external APIs and reference implementations.
 

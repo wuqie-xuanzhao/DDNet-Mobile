@@ -8,6 +8,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,11 +33,11 @@ private enum class DemoFolder(val path: String, val label: String) {
 }
 
 @Composable
-fun DemoScreen(onPlay: (File) -> Unit) {
+fun DemoScreen(externalImportError: String?, onPlay: (File) -> Unit) {
 	val context = LocalContext.current
 	val scope = rememberCoroutineScope()
 	var files by remember { mutableStateOf<Map<DemoFolder, List<File>>?>(null) }
-	var message by rememberSaveable { mutableStateOf("") }
+	var message by rememberSaveable { mutableStateOf(externalImportError.orEmpty()) }
 	var exporting by rememberSaveable { mutableStateOf<String?>(null) }
 	var working by remember { mutableStateOf(false) }
 
@@ -91,7 +93,9 @@ fun DemoScreen(onPlay: (File) -> Unit) {
 	Column(Modifier.fillMaxSize()) {
 		val currentFiles = files
 		ScreenHeader("回放", currentFiles?.let { "${it.values.sumOf { recordings -> recordings.size }} 个回放" }) {
-			TextButton(onClick = { importDemo.launch(arrayOf("*/*")) }, enabled = !working) { Text("导入 Demo") }
+			IconButton(onClick = { importDemo.launch(arrayOf("*/*")) }, enabled = !working) {
+				Icon(Icons.Filled.Add, contentDescription = "导入 Demo")
+			}
 		}
 		if(working) LinearProgressIndicator(Modifier.fillMaxWidth())
 		if(message.isNotEmpty()) Text(message, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall)
@@ -131,11 +135,12 @@ fun DemoScreen(onPlay: (File) -> Unit) {
 	}
 }
 
-private fun importDemoFile(context: Context, uri: Uri) {
+@Synchronized
+internal fun importDemoFile(context: Context, uri: Uri) {
 	val resolver = context.contentResolver
 	val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
 		if(cursor.moveToFirst()) cursor.getString(0) else null
-	} ?: error("无法读取文件名")
+	} ?: uri.lastPathSegment?.substringAfterLast('/') ?: error("无法读取文件名")
 	require(name.endsWith(".demo", ignoreCase = true)) { "请选择 .demo 文件" }
 	val folder = demoFolder(context) ?: error("无法访问回放目录")
 	check(folder.isDirectory || folder.mkdirs()) { "无法创建回放目录" }

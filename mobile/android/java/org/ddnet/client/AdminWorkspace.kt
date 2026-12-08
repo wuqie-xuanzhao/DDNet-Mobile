@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -66,14 +67,20 @@ private enum class AdminPhase(val label: String) {
 private val AdminPhase.inProgress: Boolean
 	get() = this == AdminPhase.Connecting || this == AdminPhase.Joining || this == AdminPhase.Authenticating
 
-private data class AdminLogLine(
+internal data class AdminLogLine(
 	val id: Long,
 	val text: String,
 	val error: Boolean,
 )
 
-private fun isAddressUsable(value: String): Boolean =
-	value.isNotEmpty() && value.length < 256 && value.none { it.isWhitespace() }
+private fun adminAddress(value: String): String? {
+	val raw = value.trim()
+	if(raw.length >= 256 || raw.isEmpty()) return null
+	val endpoint = if(':' !in raw || raw.endsWith(']')) "$raw:8303" else raw
+	return normalizeServerAddress(endpoint)?.takeIf { it.startsWith("tw-0.6+udp://") }
+}
+
+private fun isAddressUsable(value: String): Boolean = adminAddress(value) != null
 
 private fun sanitizeReason(raw: String): String =
 	raw.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ')
@@ -143,7 +150,18 @@ private fun phaseDescription(phase: AdminPhase): String = when(phase) {
 }
 
 @Composable
-internal fun AdminWorkspace(onExit: () -> Unit, initialAddress: String? = null) {
+internal fun AdminWorkspace(
+	onExit: () -> Unit,
+	initialAddress: String? = null,
+	onViewLive: ((String, String) -> Unit)? = null,
+) {
+	val context = LocalContext.current
+	val savedStore = remember(context) { SavedAdminServers(context) }
+	var savedServers by remember { mutableStateOf(savedStore.load()) }
+	var saveOpen by rememberSaveable { mutableStateOf(false) }
+	var alias by rememberSaveable { mutableStateOf("") }
+	var savePassword by remember { mutableStateOf(false) }
+	var updatingSaved by remember { mutableStateOf(false) }
 	var address by rememberSaveable(initialAddress) { mutableStateOf(initialAddress.orEmpty().trim()) }
 	var password by remember { mutableStateOf("") }
 
@@ -168,6 +186,7 @@ internal fun AdminWorkspace(onExit: () -> Unit, initialAddress: String? = null) 
 	var actionBusy by remember { mutableStateOf(false) }
 	var actionError by remember { mutableStateOf("") }
 	var exiting by remember { mutableStateOf(false) }
+	var liveToken by remember { mutableStateOf<String?>(null) }
 
 	val snackbarHostState = remember { SnackbarHostState() }
 	val scope = rememberCoroutineScope()
@@ -187,9 +206,11 @@ internal fun AdminWorkspace(onExit: () -> Unit, initialAddress: String? = null) 
 		logLines = (logLines + additions).takeLast(MAX_LOG_LINES)
 	}
 
-	fun startSession() {
-		val target = address.trim()
-		if(sessionRunning || !isAddressUsable(target)) return
+	fun startSession(raw: String = address) {
+		val target = adminAddress(raw)?.substringAfter("://") ?: return
+		if(sessionRunning) return
+		LiveAdminSession.close(liveToken)
+		liveToken = null
 		address = target
 		errorText = ""
 		statusDetail = ""
@@ -212,6 +233,8 @@ internal fun AdminWorkspace(onExit: () -> Unit, initialAddress: String? = null) 
 	fun cancelSession() {
 		if(!sessionRunning) return
 		cancelRequested = true
+		LiveAdminSession.close(liveToken)
+		liveToken = null
 		scope.launch {
 			withContext(Dispatchers.IO) {
 				runCatching { SpectatorNative.rconDisconnect() }
@@ -327,11 +350,17 @@ internal fun AdminWorkspace(onExit: () -> Unit, initialAddress: String? = null) 
 
 	DisposableEffect(Unit) {
 		onDispose {
+			LiveAdminSession.close(liveToken)
 			runCatching { SpectatorNative.rconDisconnect() }
 		}
 	}
+	SideEffect { LiveAdminSession.publish(liveToken, logLines) }
 
 	LaunchedEffect(phase) {
+		if(phase == AdminPhase.Disconnected || phase == AdminPhase.Failed || phase == AdminPhase.Timeout) {
+			LiveAdminSession.close(liveToken)
+			liveToken = null
+		}
 		if(phase != AdminPhase.Connected && selectedPlayer != null) {
 			selectedPlayer = null
 			actionBusy = false
@@ -664,6 +693,12 @@ internal fun AdminWorkspace(onExit: () -> Unit, initialAddress: String? = null) 
 				},
 				actions = {
 					if(sessionRunning && consoleVisible) {
+						if(onViewLive != null && phase == AdminPhase.Connected)
+							TextButton(onClick = {
+								val token = liveToken ?: LiveAdminSession.open().also { liveToken = it }
+								LiveAdminSession.publish(token, logLines)
+								onViewLive(connectedAddress, token)
+							}) { Text("查看实时画面") }
 						TextButton(onClick = { cancelSession() }) { Text("断开") }
 					}
 				},
@@ -708,9 +743,93 @@ internal fun AdminWorkspace(onExit: () -> Unit, initialAddress: String? = null) 
 					onPasswordChange = { password = it },
 					onConnect = { startSession() },
 					onCancel = { cancelSession() },
+					savedServers = savedServers,
+					saving = updatingSaved,
+					onSaveServer = {
+						alias = ""
+						savePassword = false
+						saveOpen = true
+					},
+					onLoadServer = { server ->
+						scope.launch {
+							updatingSaved = true
+							try {
+								address = server.address.substringAfter("://")
+								password = ""
+								if(server.encrypted != null) {
+									password = withContext(Dispatchers.IO) { savedStore.decrypt(server) }
+									startSession(server.address)
+								}
+							} catch(exception: CancellationException) {
+								throw exception
+							} catch(exception: Exception) {
+								snackbarHostState.showSnackbar("已保存的密码无法读取，请重新输入")
+							} finally {
+								updatingSaved = false
+							}
+						}
+					},
+					onDeleteServer = { server ->
+						scope.launch {
+							updatingSaved = true
+							try {
+								val updated = savedServers.filterNot { it.address == server.address }
+								withContext(Dispatchers.IO) { savedStore.save(updated) }
+								savedServers = updated
+							} catch(exception: CancellationException) {
+								throw exception
+							} catch(exception: Exception) {
+								snackbarHostState.showSnackbar("无法删除已保存服务器")
+							} finally {
+								updatingSaved = false
+							}
+						}
+					},
 				)
 			}
 		}
+	}
+	if(saveOpen) {
+		AlertDialog(
+			onDismissRequest = { saveOpen = false },
+			title = { Text("保存管理服务器") },
+			text = {
+				Column {
+					OutlinedTextField(alias, { alias = it.take(48) }, label = { Text("别名") }, singleLine = true)
+					Row(verticalAlignment = Alignment.CenterVertically) {
+						Text("加密保存密码", Modifier.weight(1f))
+						Switch(checked = savePassword, onCheckedChange = { savePassword = it }, enabled = password.isNotEmpty())
+					}
+				}
+			},
+			confirmButton = {
+				TextButton(enabled = isAddressUsable(address) && !updatingSaved, onClick = {
+					val target = adminAddress(address) ?: return@TextButton
+					val label = alias.trim().ifEmpty { target.substringAfter("://") }
+					val secret = password.takeIf { savePassword }
+					saveOpen = false
+					scope.launch {
+						updatingSaved = true
+						try {
+							savedServers = withContext(Dispatchers.IO) {
+								val encrypted = secret?.let { savedStore.encrypt(target, it) }
+								val updated = listOf(SavedAdminServer(label, target, encrypted)) +
+									savedServers.filterNot { it.address == target }
+								savedStore.save(updated)
+								updated
+							}
+						} catch(exception: CancellationException) {
+							throw exception
+						} catch(exception: Exception) {
+							snackbarHostState.showSnackbar("保存失败")
+						} finally {
+							updatingSaved = false
+						}
+					}
+				}) { Text("保存") }
+			},
+			dismissButton = { TextButton(onClick = { saveOpen = false }) { Text("取消") } },
+		)
 	}
 
 	val player = selectedPlayer
@@ -751,6 +870,11 @@ private fun AdminConnectScreen(
 	onPasswordChange: (String) -> Unit,
 	onConnect: () -> Unit,
 	onCancel: () -> Unit,
+	savedServers: List<SavedAdminServer>,
+	saving: Boolean,
+	onSaveServer: () -> Unit,
+	onLoadServer: (SavedAdminServer) -> Unit,
+	onDeleteServer: (SavedAdminServer) -> Unit,
 ) {
 	Column(
 		Modifier
@@ -760,22 +884,20 @@ private fun AdminConnectScreen(
 			.padding(horizontal = 16.dp, vertical = 14.dp),
 		verticalArrangement = Arrangement.spacedBy(12.dp),
 	) {
-		Surface(
-			modifier = Modifier.fillMaxWidth(),
-			shape = MaterialTheme.shapes.large,
-			color = MaterialTheme.colorScheme.surfaceContainerLow,
-		) {
-			Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-				Text("RCON 管理后台", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-				Text(
-					"通过服务器普通游戏 UDP 端口登录官方 DDNet RCON，查看在线玩家并执行管理命令。",
-					style = MaterialTheme.typography.bodyMedium,
-					color = MaterialTheme.colorScheme.onSurfaceVariant,
-				)
-				Text(
-					"密码只保存在本次页面内存中，不写入磁盘，也不会进入日志或错误提示。",
-					style = MaterialTheme.typography.bodySmall,
-					color = MaterialTheme.colorScheme.onSurfaceVariant,
+		if(savedServers.isNotEmpty()) {
+			Text("常用服务器", style = MaterialTheme.typography.titleMedium)
+			savedServers.forEach { server ->
+				ListItem(
+					headlineContent = { Text(server.alias) },
+					supportingContent = { Text(server.address.substringAfter("://")) },
+					trailingContent = {
+						Row {
+							TextButton(onClick = { onLoadServer(server) }, enabled = !sessionRunning && !saving) {
+								Text(if(server.encrypted != null) "登录" else "选用")
+							}
+							TextButton(onClick = { onDeleteServer(server) }, enabled = !sessionRunning && !saving) { Text("移除") }
+						}
+					},
 				)
 			}
 		}
@@ -809,11 +931,14 @@ private fun AdminConnectScreen(
 					if(password.isEmpty() && (phase == AdminPhase.Disconnected || phase == AdminPhase.Failed || phase == AdminPhase.Timeout)) {
 						"鉴权成功后密码已从内存清除，重连时需重新输入"
 					} else {
-						"不会保存，也不会写入日志"
+						"可在保存服务器时选择加密保存"
 					},
 				)
 			},
 		)
+		TextButton(onClick = onSaveServer, enabled = !sessionRunning && !saving && isAddressUsable(address)) {
+			Text("保存服务器")
+		}
 
 		if(phase != AdminPhase.Setup) {
 			AdminConnectionStatusCard(phase = phase, detail = statusDetail, error = errorText)
@@ -918,6 +1043,112 @@ private fun AdminStatusPill(phase: AdminPhase) {
 }
 
 @Composable
+internal fun LiveAdminWorkspace(token: String, address: String, onExit: () -> Unit) {
+	val context = LocalContext.current
+	val bridge = remember(context, token) { LiveAdminClient(context, token) }
+	val scope = rememberCoroutineScope()
+	val commandFocus = remember { FocusRequester() }
+	val snackbars = remember { SnackbarHostState() }
+	var state by remember { mutableStateOf<LiveAdminClient.State?>(null) }
+	var command by rememberSaveable { mutableStateOf("") }
+	var hiddenLogThrough by remember { mutableLongStateOf(-1L) }
+	var busy by remember { mutableStateOf(false) }
+	var selected by remember { mutableStateOf<SpectatorNative.RconPlayer?>(null) }
+	var actionError by remember { mutableStateOf("") }
+
+	fun send(text: String, onSuccess: () -> Unit) {
+		if(busy || text.isBlank() || state?.connected != true) return
+		busy = true
+		scope.launch {
+			try {
+				val result = withContext(Dispatchers.IO) { bridge.execute(text) }
+				if(result == RCON_OK) onSuccess()
+				else if(selected != null) actionError = rconResultLabel(result)
+				else snackbars.showSnackbar("发送失败 · ${rconResultLabel(result)}")
+			} catch(exception: CancellationException) {
+				throw exception
+			} catch(exception: Exception) {
+				snackbars.showSnackbar("无法访问大厅管理连接")
+			} finally {
+				busy = false
+			}
+		}
+	}
+
+	fun manage(text: String) {
+		send(text) {
+			selected = null
+			actionError = ""
+		}
+	}
+
+	LaunchedEffect(bridge) {
+		while(isActive) {
+			state = withContext(Dispatchers.IO) { runCatching { bridge.snapshot() }.getOrNull() }
+				?: LiveAdminClient.State()
+			if(state?.connected != true) selected = null
+			delay(650)
+		}
+	}
+	BackHandler(onBack = onExit)
+	Scaffold(
+		topBar = {
+			TopAppBar(title = { Text("RCON 管理") }, navigationIcon = {
+				IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回观战菜单") }
+			})
+		},
+		snackbarHost = { SnackbarHost(snackbars) },
+	) { padding ->
+		Box(Modifier.fillMaxSize().padding(padding)) {
+			val snapshot = state
+			when {
+				snapshot == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+				!snapshot.connected -> EmptyState("管理连接已断开", "返回大厅管理页重新连接")
+				else -> AdminConsoleScreen(
+					address = address,
+					phase = AdminPhase.Connected,
+					players = snapshot.players,
+					playersComplete = snapshot.complete,
+					logLines = snapshot.log.filter { it.id > hiddenLogThrough },
+					showStatusLog = false,
+					command = command,
+					commandFocus = commandFocus,
+					onCommandChange = { command = it.take(1024) },
+					onSend = { send(command) { command = "" } },
+					onFillCommand = { command = it },
+					onRefresh = { scope.launch(Dispatchers.IO) { runCatching { bridge.refresh() } } },
+					onClearLog = { hiddenLogThrough = snapshot.log.lastOrNull()?.id ?: -1L },
+					onToggleStatusLog = {},
+					onPlayerClick = { selected = it; actionError = "" },
+					allowStatusLogToggle = false,
+				)
+			}
+		}
+	}
+
+	selected?.let { player ->
+		ModalBottomSheet(onDismissRequest = { if(!busy) selected = null }) {
+			AdminPlayerSheet(
+				player, busy, actionError,
+				onKick = { reason -> manage("kick ${player.id} ${sanitizeReason(reason)}") },
+				onBan = { minutes, reason ->
+					val duration = minutes.toIntOrNull()
+					if(duration == null || duration !in 0..525600) actionError = "封禁时长需为 0–525600 分钟"
+					else manage("ban ${player.id} $duration ${sanitizeReason(reason)}")
+				},
+				onMute = { seconds, reason ->
+					val duration = seconds.toIntOrNull()
+					if(duration == null || duration !in 1..86400) actionError = "禁言时长需为 1–86400 秒"
+					else manage("muteid ${player.id} $duration ${sanitizeReason(reason)}")
+				},
+				onSetTeam = { manage("set_team ${player.id} -1") },
+				onUnmute = { manage("unmuteid ${player.id}") },
+			)
+		}
+	}
+}
+
+@Composable
 private fun AdminConsoleScreen(
 	address: String,
 	phase: AdminPhase,
@@ -934,6 +1165,7 @@ private fun AdminConsoleScreen(
 	onClearLog: () -> Unit,
 	onToggleStatusLog: () -> Unit,
 	onPlayerClick: (SpectatorNative.RconPlayer) -> Unit,
+	allowStatusLogToggle: Boolean = true,
 ) {
 	val connected = phase == AdminPhase.Connected
 	val logListState = rememberLazyListState()
@@ -1068,7 +1300,7 @@ private fun AdminConsoleScreen(
 
 		Row(verticalAlignment = Alignment.CenterVertically) {
 			Text("服务器日志", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-			TextButton(onClick = onToggleStatusLog) {
+			if(allowStatusLogToggle) TextButton(onClick = onToggleStatusLog) {
 				Text(if(showStatusLog) "隐藏 status 行" else "显示 status 行")
 			}
 			TextButton(onClick = onClearLog) { Text("清空") }
@@ -1110,6 +1342,7 @@ private fun AdminConsoleScreen(
 
 @Composable
 private fun AdminPlayerRow(player: SpectatorNative.RconPlayer, onClick: () -> Unit) {
+	val profile by produceState<FriendProfile?>(null, player.name) { value = DdStatsClient.fetch(player.name) }
 	Surface(
 		onClick = onClick,
 		modifier = Modifier.fillMaxWidth(),
@@ -1121,6 +1354,7 @@ private fun AdminPlayerRow(player: SpectatorNative.RconPlayer, onClick: () -> Un
 			verticalAlignment = Alignment.CenterVertically,
 			horizontalArrangement = Arrangement.spacedBy(12.dp),
 		) {
+			TeeAvatar(profile?.skinName.orEmpty(), profile?.colorBody, profile?.colorFeet, 38.dp, offlineProfile = true)
 			Surface(
 				shape = CircleShape,
 				color = MaterialTheme.colorScheme.primaryContainer,

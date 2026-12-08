@@ -350,7 +350,15 @@ void CSpectator::OnRender()
 	m_SelectorMouse.x = std::clamp(m_SelectorMouse.x, -(ObjWidth - 20.0f), ObjWidth - 20.0f);
 	m_SelectorMouse.y = std::clamp(m_SelectorMouse.y, -280.0f, 280.0f);
 
-	const bool MousePressed = Input()->KeyPress(KEY_MOUSE_1) || m_TouchState.m_PrimaryPressed;
+	bool MousePressed = Input()->KeyPress(KEY_MOUSE_1) || m_TouchState.m_PrimaryPressed;
+#if defined(CONF_PLATFORM_ANDROID)
+	if(m_MobileDemoPickerAwaitRelease)
+	{
+		MousePressed = false;
+		if(!m_TouchState.m_AnyPressed)
+			m_MobileDemoPickerAwaitRelease = false;
+	}
+#endif
 
 	// draw selections
 	if((Client()->State() == IClient::STATE_DEMOPLAYBACK && GameClient()->m_DemoSpecId == SPEC_FREEVIEW) ||
@@ -595,6 +603,10 @@ void CSpectator::OnRender()
 	TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
 
 	RenderTools()->RenderCursor(ScreenCenter + m_SelectorMouse, 48.0f);
+#if defined(CONF_PLATFORM_ANDROID)
+	if(Client()->State() == IClient::STATE_DEMOPLAYBACK && MousePressed && m_SelectedSpectatorId != NO_SELECTION)
+		OnReset();
+#endif
 }
 
 void CSpectator::OnReset()
@@ -602,7 +614,20 @@ void CSpectator::OnReset()
 	m_WasActive = false;
 	m_Active = false;
 	m_SelectedSpectatorId = NO_SELECTION;
+#if defined(CONF_PLATFORM_ANDROID)
+	m_MobileDemoPickerAwaitRelease = false;
+#endif
 }
+
+#if defined(CONF_PLATFORM_ANDROID)
+void CSpectator::OpenMobileDemoPicker()
+{
+	if(Client()->State() != IClient::STATE_DEMOPLAYBACK)
+		return;
+	m_Active = true;
+	m_MobileDemoPickerAwaitRelease = true;
+}
+#endif
 
 void CSpectator::Spectate(int SpectatorId)
 {

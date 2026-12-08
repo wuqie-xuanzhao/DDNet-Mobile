@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,7 +17,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -26,6 +26,8 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -33,6 +35,9 @@ import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -127,8 +132,8 @@ private val LobbyExpressiveShapes = Shapes(
 private enum class LobbyTab(val label: String, val icon: ImageVector) {
 	Servers("服务器", Icons.Filled.List),
 	Friends("好友", Icons.Filled.Person),
-	Community("社区", Icons.Filled.Info),
 	Demos("回放", Icons.Filled.PlayArrow),
+	Admin("管理", Icons.Filled.Info),
 	Settings("设置", Icons.Filled.Settings),
 }
 
@@ -140,6 +145,16 @@ class LobbyActivity : ComponentActivity() {
 	private lateinit var profileStore: FriendProfileStore
 	private var adminRequest by mutableStateOf<LobbyAdminRequest?>(null)
 	private var adminRequestId = 0L
+	private var openDemos by mutableIntStateOf(0)
+	private var demoImportError by mutableStateOf<String?>(null)
+	private var failedSession by mutableStateOf<Intent?>(null)
+	private var sessionStarting = false
+	private val clientSession = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+		sessionStarting = false
+		if(result.resultCode == ClientActivity.RESULT_CONNECTION_FAILED) {
+			failedSession = result.data
+		}
+	}
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
@@ -147,9 +162,23 @@ class LobbyActivity : ComponentActivity() {
 		settingsStore = LobbySettingsStore(this)
 		friendsStore = FriendsStore(this)
 		profileStore = FriendProfileStore(this)
+		handleDemoIntent(intent)
 		WindowCompat.setDecorFitsSystemWindows(window, false)
 		setContent {
-			LobbyApp(settingsStore, friendsStore, profileStore, adminRequest, ::launchSpectate, ::launchDemo)
+			LobbyApp(settingsStore, friendsStore, profileStore, adminRequest, openDemos, demoImportError,
+				::launchSpectate, ::launchDemo, ::launchLiveAdmin)
+			failedSession?.let { failed ->
+				AlertDialog(
+					onDismissRequest = { failedSession = null },
+					title = { Text("连接失败") },
+					text = { Text(failed.getStringExtra(ClientActivity.CONNECTION_ERROR).orEmpty()) },
+					confirmButton = { TextButton(onClick = {
+						failedSession = null
+						startSession(Intent(failed).removeExtra(ClientActivity.CONNECTION_ERROR))
+					}) { Text("重试") } },
+					dismissButton = { TextButton(onClick = { failedSession = null }) { Text("返回大厅") } },
+				)
+			}
 		}
 	}
 
@@ -157,8 +186,28 @@ class LobbyActivity : ComponentActivity() {
 		super.onNewIntent(intent)
 		setIntent(intent)
 		handleAdminIntent(intent)
+		handleDemoIntent(intent)
 	}
 
+	private fun handleDemoIntent(request: Intent) {
+		if(request.action != Intent.ACTION_VIEW) return
+		val uri = request.data ?: return
+		if(uri.scheme != "content" && uri.scheme != "file") return
+		request.action = null
+		request.data = null
+		lifecycleScope.launch {
+			demoImportError = null
+			try {
+				withContext(Dispatchers.IO) { importDemoFile(this@LobbyActivity, uri) }
+			} catch(exception: CancellationException) {
+				throw exception
+			} catch(exception: Exception) {
+				demoImportError = exception.message ?: "无法导入回放"
+			} finally {
+				openDemos++
+			}
+		}
+	}
 	private fun handleAdminIntent(intent: Intent?) {
 		if(intent == null || !intent.getBooleanExtra(EXTRA_OPEN_ADMIN, false)) {
 			return
@@ -175,18 +224,31 @@ class LobbyActivity : ComponentActivity() {
 		launchSession(null, null, demo.absolutePath, settings)
 	}
 
-	private fun launchSession(server: String?, target: ServerClient?, demo: String?, settings: LobbySettings) {
-		stopStaleClientProcess()
+	private fun launchLiveAdmin(server: String, token: String, settings: LobbySettings) {
+		val address = normalizeServerAddress(server) ?: return
+		launchSession(address, null, null, settings, token)
+	}
+
+	private fun launchSession(server: String?, target: ServerClient?, demo: String?, settings: LobbySettings, adminToken: String? = null) {
 		val spectator = SpectatorNative.settingsSnapshot()
 		val frameRate = spectator.frameRate.takeIf { it > 0 } ?: supportedRefreshRates(this).first()
 		val skinUrl = settings.skinUrl.takeIf {
 			settings.skinSource != SkinSourceMode.CUSTOM ||
 				it.startsWith("https://") || it.startsWith("http://")
 		} ?: "https://skins.ddnet.org/skin/"
-		val languageFile = settings.language.languageFile()
-		startActivity(ClientSession.intent(this, server, target?.name, target?.clan, demo, frameRate,
-			spectator.autoSpectate, spectator.hideHud, settings.playerName, settings.playerClan,
-			settings.skinSource.ordinal, skinUrl, spectator.vsync, languageFile))
+		val languageFile = resolveGameLanguage(settings.language, gameLanguages(this), resources.configuration.locales[0])
+		startSession(ClientSession.intent(this, server, target?.name, target?.clan, demo, frameRate,
+			true, spectator.hideHud, settings.playerName, settings.playerClan,
+			settings.skinSource.ordinal, skinUrl, spectator.vsync, languageFile, settings.backend,
+			GamePreference.entries.map { settings.gameOptions.gameValue(it) }.toIntArray())
+			.putExtra(ClientSession.ADMIN_TOKEN, adminToken))
+	}
+
+	private fun startSession(intent: Intent) {
+		if(sessionStarting) return
+		sessionStarting = true
+		stopStaleClientProcess()
+		clientSession.launch(intent)
 	}
 
 	private fun stopStaleClientProcess() {
@@ -210,6 +272,7 @@ class LobbyActivity : ComponentActivity() {
 private fun DdnetLobbyTheme(
 	themeMode: ThemeMode,
 	dynamicColor: Boolean,
+	accentColor: Int?,
 	content: @Composable () -> Unit,
 ) {
 	val context = LocalContext.current
@@ -218,12 +281,15 @@ private fun DdnetLobbyTheme(
 		ThemeMode.LIGHT -> false
 		ThemeMode.DARK -> true
 	}
-	val colorScheme = when {
+	val baseScheme = when {
 		dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
 			if(dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
 		dark -> LobbyDarkColorScheme
 		else -> LobbyLightColorScheme
 	}
+	val colorScheme = if(!dynamicColor && accentColor != null) {
+		baseScheme.copy(primary = Color(accentColor), onPrimary = Color.Black)
+	} else baseScheme
 	MaterialExpressiveTheme(colorScheme = colorScheme, shapes = LobbyExpressiveShapes, motionScheme = MotionScheme.expressive(), content = content)
 }
 
@@ -234,14 +300,17 @@ private fun LobbyApp(
 	friendsStore: FriendsStore,
 	profileStore: FriendProfileStore,
 	adminRequest: LobbyAdminRequest?,
+	openDemos: Int,
+	demoImportError: String?,
 	onSpectate: (ServerInfo, ServerClient?, LobbySettings) -> Unit,
 	onPlayDemo: (java.io.File, LobbySettings) -> Unit,
+	onViewLive: (String, String, LobbySettings) -> Unit,
 ) {
 	var settings by remember { mutableStateOf(settingsStore.load()) }
 	var friends by remember { mutableStateOf(friendsStore.load()) }
 	var profiles by remember { mutableStateOf(profileStore.load()) }
 	var tabName by rememberSaveable { mutableStateOf(LobbyTab.Servers.name) }
-	var adminOpen by rememberSaveable { mutableStateOf(false) }
+	var aboutRequest by rememberSaveable { mutableIntStateOf(0) }
 	var adminAddress by rememberSaveable { mutableStateOf<String?>(null) }
 	var query by rememberSaveable { mutableStateOf("") }
 	var selectedCommunity by rememberSaveable { mutableStateOf("all") }
@@ -252,6 +321,17 @@ private fun LobbyApp(
 	var pingGeneration by remember { mutableIntStateOf(0) }
 	val pings = remember { mutableStateMapOf<String, Int?>() }
 	val context = LocalContext.current
+	val bookmarks = remember(context) { ServerBookmarks(context) }
+	val snackbars = remember { SnackbarHostState() }
+	LaunchedEffect(context) {
+		val update = checkStartupRelease(context) ?: return@LaunchedEffect
+		if(snackbars.showSnackbar("DDNet Mobile ${update.version} 可更新", "查看", withDismissAction = true) == SnackbarResult.ActionPerformed) {
+			tabName = LobbyTab.Settings.name
+			aboutRequest++
+		}
+	}
+	var favorites by remember { mutableStateOf(bookmarks.load("favorites")) }
+	var recent by remember { mutableStateOf(bookmarks.load("recent")) }
 	val scope = rememberCoroutineScope()
 	val pageState = rememberSaveableStateHolder()
 	var importResult by rememberSaveable { mutableStateOf("") }
@@ -259,7 +339,10 @@ private fun LobbyApp(
 	LaunchedEffect(adminRequest) {
 		val request = adminRequest ?: return@LaunchedEffect
 		adminAddress = request.address
-		adminOpen = true
+		tabName = LobbyTab.Admin.name
+	}
+	LaunchedEffect(openDemos) {
+		if(openDemos != 0) tabName = LobbyTab.Demos.name
 	}
 	val importFriends = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
 		if(uri != null) scope.launch {
@@ -312,7 +395,7 @@ private fun LobbyApp(
 		}
 	}
 
-	val currentTab = LobbyTab.valueOf(tabName)
+	val currentTab = LobbyTab.entries.firstOrNull { it.name == tabName } ?: LobbyTab.Servers
 	val snapshot = (state as? LobbyState.Ready)?.snapshot
 	val communitiesById = remember(snapshot) { snapshot?.communities.orEmpty().associateBy { it.id } }
 	val filtered = remember(snapshot, query, selectedCommunity, settings.onlyNonEmpty) {
@@ -349,9 +432,23 @@ private fun LobbyApp(
 	}
 
 	val presenceMap = remember(snapshot, friends) { buildPresenceMap(snapshot?.servers.orEmpty(), friends) }
-	val pingAddresses = remember(currentTab, presenceMap, filtered) {
+	val serversByAddress = remember(snapshot) { snapshot?.servers.orEmpty().associateBy { it.address } }
+	fun join(server: ServerInfo, target: ServerClient? = null) {
+		val bookmark = ServerBookmark(server.connectAddress, server.name)
+		recent = (listOf(bookmark) + recent.filterNot { it.key == bookmark.key }).take(20)
+		bookmarks.save("recent", recent)
+		onSpectate(server, target, settings)
+	}
+	fun joinBookmark(bookmark: ServerBookmark) {
+		join(serversByAddress[bookmark.key] ?: ServerInfo(
+			address = bookmark.key, name = bookmark.name, mapName = "", gameType = "",
+			communityId = "", location = "", players = 0, maxPlayers = 0,
+			clients = emptyList(), connectAddress = bookmark.address,
+		))
+	}
+	val pingAddresses = remember(currentTab, presenceMap, filtered, settings.sortByPing) {
 		when(currentTab) {
-			LobbyTab.Servers -> filtered.take(80).map { it.address }
+			LobbyTab.Servers -> (if(settings.sortByPing) filtered else filtered.take(80)).map { it.address }
 			LobbyTab.Friends -> presenceMap.values.flatten().map { it.server.address }.distinct()
 			else -> emptyList()
 		}
@@ -378,6 +475,22 @@ private fun LobbyApp(
 
 	LaunchedEffect(friends, presenceMap) {
 		val now = System.currentTimeMillis()
+		val seen = profiles.toMutableMap()
+		presenceMap.values.flatten().distinctBy { it.client.name.lowercase(Locale.ROOT) }.forEach { (_, client) ->
+			val key = client.name.lowercase(Locale.ROOT)
+			val old = seen[key] ?: FriendProfile(client.name)
+			seen[key] = old.copy(
+				skinName = client.skinName.ifBlank { old.skinName },
+				clan = client.clan,
+				country = client.country,
+				colorBody = if(client.skinName.isNotBlank()) client.colorBody else old.colorBody,
+				colorFeet = if(client.skinName.isNotBlank()) client.colorFeet else old.colorFeet,
+			)
+		}
+		if(seen != profiles) {
+			profiles = seen
+			profileStore.save(seen)
+		}
 		val pending = friends
 			.filter { it.name.isNotEmpty() && presenceMap[it.key].isNullOrEmpty() }
 			.map { it.name }
@@ -392,12 +505,14 @@ private fun LobbyApp(
 			coroutineScope {
 				chunk.map { name ->
 					async {
+						val key = name.lowercase(Locale.ROOT)
+						val cached = seen[key] ?: FriendProfile(name)
 						val profile = DdStatsClient.fetch(name)
-							?: FriendProfile(
-								name,
-								fetchedAt = System.currentTimeMillis() - PROFILE_TTL_MS + PROFILE_RETRY_MS,
-							)
-						name.lowercase(Locale.ROOT) to profile
+						key to if(profile == null) {
+							cached.copy(fetchedAt = System.currentTimeMillis() - PROFILE_TTL_MS + PROFILE_RETRY_MS)
+						} else if(cached.skinName.isNotBlank()) {
+							cached.copy(lastSeen = profile.lastSeen, fetchedAt = profile.fetchedAt)
+						} else profile
 					}
 				}.awaitAll()
 			}.forEach { (key, profile) -> updates[key] = profile }
@@ -408,19 +523,10 @@ private fun LobbyApp(
 		}
 	}
 
-	DdnetLobbyTheme(settings.themeMode, settings.dynamicColor) {
-		if(adminOpen) {
-			AdminWorkspace(
-				onExit = {
-					adminOpen = false
-					adminAddress = null
-				},
-				initialAddress = adminAddress,
-			)
-			return@DdnetLobbyTheme
-		}
+	DdnetLobbyTheme(settings.themeMode, settings.dynamicColor, settings.accentColor) {
 		Scaffold(
 		containerColor = MaterialTheme.colorScheme.background,
+		snackbarHost = { SnackbarHost(snackbars) },
 		bottomBar = {
 			NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
 				LobbyTab.entries.forEach { tab ->
@@ -469,10 +575,25 @@ private fun LobbyApp(
 					},
 					pings = pings,
 					onRefresh = { reloadToken++ },
-					onSpectate = { onSpectate(it, null, settings) },
-					onManage = { server ->
-						adminAddress = server.address
-						adminOpen = true
+					sortByPing = settings.sortByPing,
+					onToggleSort = {
+						settings = settings.copy(sortByPing = !settings.sortByPing)
+						settingsStore.save(settings)
+					},
+					favorites = favorites,
+					recent = recent,
+					onBookmark = ::joinBookmark,
+					onSpectate = { join(it) },
+					onFavorite = { server ->
+						val bookmark = ServerBookmark(server.connectAddress, server.name)
+						favorites = if(favorites.any { it.key == bookmark.key }) {
+							favorites.filterNot { it.key == bookmark.key }
+						} else favorites + bookmark
+						bookmarks.save("favorites", favorites)
+					},
+					onRemoveFavorite = { bookmark ->
+						favorites = favorites.filterNot { it.key == bookmark.key }
+						bookmarks.save("favorites", favorites)
 					},
 				)
 
@@ -502,29 +623,30 @@ private fun LobbyApp(
 						}
 						friendsStore.save(friends)
 					},
-					onSpectate = { server, target -> onSpectate(server, target, settings) },
-				)
-
-				LobbyTab.Community -> CommunityScreen(
-					state = state,
-					communities = snapshot?.communities.orEmpty(),
-					onRetry = { reloadToken++ },
-					onOpenCommunity = { id ->
-						selectedCommunity = id
-						query = ""
-						tabName = LobbyTab.Servers.name
+					servers = snapshot?.servers.orEmpty(),
+					onClearFriends = {
+						friends = emptyList()
+						friendsStore.save(friends)
 					},
+					onSpectate = { server, target -> join(server, target) },
 				)
 
-				LobbyTab.Demos -> DemoScreen { onPlayDemo(it, settings) }
+				LobbyTab.Admin -> androidx.compose.runtime.key(adminRequest?.id) {
+					AdminWorkspace(
+						onExit = { tabName = LobbyTab.Servers.name },
+						initialAddress = adminAddress,
+						onViewLive = { address, token -> onViewLive(address, token, settings) },
+					)
+				}
+
+				LobbyTab.Demos -> androidx.compose.runtime.key(openDemos) {
+					DemoScreen(demoImportError) { onPlayDemo(it, settings) }
+				}
 
 				LobbyTab.Settings -> SettingsScreen(
 					settings = settings,
-					onOpenAdmin = {
-						adminAddress = null
-						adminOpen = true
-					},
-					friendCount = friends.size,
+					aboutRequest = aboutRequest,
+					onConsumeAboutRequest = { aboutRequest = 0 },
 					refreshRates = refreshRates,
 					frameRate = frameRate,
 					onSettingsChange = {
@@ -535,10 +657,6 @@ private fun LobbyApp(
 					onClearPings = {
 						pings.clear()
 						pingGeneration++
-					},
-					onClearFriends = {
-						friends = emptyList()
-						friendsStore.save(friends)
 					},
 				)
 			}

@@ -40,7 +40,7 @@ DDNet Mobile 是面向 DDraceNetwork 的手机观战端。它不做对战，只�
 
 ### 平台
 
-- **Android**：`LobbyActivity`（竖屏 Compose，主进程）+ `ClientActivity`（横屏 SDL，`:client_process`）+ `SpectatorMenuActivity`（横屏原生菜单，同游戏进程）；JNI 只做句柄、参数与数组转换。
+- **Android**：`LobbyActivity`（竖屏 Compose，主进程）+ `ClientActivity`（横屏 SDL，`:client_process`）。横屏菜单、设置和聊天台挂载在游戏窗口内。
 - **HarmonyOS**：`EntryAbility`（竖屏大厅）+ `GameAbility`（横屏游戏，`:game` 进程）；NAPI 只做薄转发，RCON 与 Ping 走统一 C ABI。
 - **iOS（1.1）**：SwiftUI 大厅 + SDL 游戏视图；`src/ios/ios_main.mm`、`src/ios/ios_rcon.cpp` 与 `mobile/ios/lobby/EngineBridge.h` 负责桥接。
 
@@ -71,15 +71,17 @@ scripts/                构建与验收脚本
 
 ## 路线图
 
-- [ ] 信息架构：删除独立社区 Tab，社区筛选并入服务器页；服务器卡片点击直接进服；新增独立管理 Tab。
-- [ ] 服务器：手动直连 `IP:Port`、收藏/最近观战；12–15 秒连接硬超时与「重试 / 返回大厅」。
+以下勾选表示 Android 源码入口已接通。构建、兼容性与真机验收单列。
+
+- [x] 信息架构：服务器、好友、回放、管理、设置五个入口；社区筛选并入服务器页；点击卡片直接观战。
+- [x] 服务器：手动直连 `IP:Port`、收藏与最近观战、15 秒进服超时与「重试 / 返回大厅」。
 - [ ] 好友：按名字/ID 全局搜索；无外框 Tee Hero（默认 `default` 兜底）；跟随进服、置顶、复制 ID；离线资料。
-- [ ] 回放：自动录制开关与保留上限；`.demo` 文件关联；控制条补齐方向键、前后 N 秒、切换视角。
+- [x] 回放：Android 自动录制与保留设置、`.demo` 导入及文件关联、±5 秒、玩家视角切换。
 - [ ] 管理台：竖屏纯管理 +「查看实时画面」；玩家皮肤、聊天台复用。
 - [ ] 设置：M3 配色、全量语言、Vulkan/GLES、FPS、皮肤来源、观战画面、音量、存储清理。
-- [ ] 资源：贴图/音效导入 + 在线 Workshop（WebP 预览、PNG/音效按需下载、哈希校验）。
+- [ ] 资源：Android 已接入贴图与音效包导入、贴图 Workshop 的 WebP 预览和 PNG 校验下载。待补在线音效包和游戏内热重载。
 - [ ] 横屏增强：SafeArea、拖动取景、聊天框滚动、快捷浮层（FPS/静音/聊天/禅模式）、WakeLock。
-- [ ] 更新：GitHub Releases + 镜像源 + 系统代理，整包更新（不做 `.so` 分离热更）。
+- [ ] 更新：Android 启动时检查 GitHub Releases，关于页通过官方源或配置的镜像下载整包，校验后交给系统安装。发行验收待完成。
 
 详细 TODO、外部接口与参考实现见 `AGENTS.md`。
 

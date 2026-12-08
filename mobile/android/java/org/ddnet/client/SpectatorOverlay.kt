@@ -1,10 +1,11 @@
 package org.ddnet.client
 
-import android.content.pm.ActivityInfo
-import android.os.Bundle
-import androidx.activity.ComponentActivity
+import android.view.ViewGroup
+import android.view.View
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -18,7 +19,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -26,11 +31,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,9 +49,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 
 private const val ACTION_TOGGLE_CONSOLE = 1
 private const val ACTION_DISCONNECT = 2
@@ -62,41 +81,74 @@ private val SpectatorMenuColorScheme = darkColorScheme(
 	onError = Color(0xFF690005),
 )
 
-class SpectatorMenuActivity : ComponentActivity() {
-	private var frameRate = 0
+internal class SpectatorOverlay(
+	activity: ClientActivity,
+	private val parent: ViewGroup,
+	frameRate: Int,
+	onDismiss: Runnable,
+) : SavedStateRegistryOwner, ViewModelStoreOwner, OnBackPressedDispatcherOwner {
+	override val lifecycle = LifecycleRegistry(this)
+	override val viewModelStore = ViewModelStore()
+	override val onBackPressedDispatcher = OnBackPressedDispatcher(onDismiss)
+	private val savedState = SavedStateRegistryController.create(this)
+	override val savedStateRegistry get() = savedState.savedStateRegistry
+	private val view = ComposeView(activity)
 
-	override fun onCreate(savedInstanceState: Bundle?) {
-		setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
-		super.onCreate(savedInstanceState)
-		frameRate = intent.getIntExtra(ClientSession.FRAME_RATE, 0)
-		setContent {
-			MaterialTheme(colorScheme = SpectatorMenuColorScheme) {
-				SpectatorMenuOverlay(
-					frameRate = frameRate,
-					onDismiss = { finish() },
-					onConsole = {
-						ClientActivity.nativeSpectatorMenuAction(ACTION_TOGGLE_CONSOLE)
-						finish()
-					},
-					onDisconnect = {
-						ClientActivity.nativeSpectatorMenuAction(ACTION_DISCONNECT)
-						finish()
-					},
-				)
+	init {
+		savedState.performAttach()
+		savedState.performRestore(null)
+		lifecycle.currentState = Lifecycle.State.RESUMED
+		view.id = View.generateViewId()
+		view.setViewTreeLifecycleOwner(this)
+		view.setViewTreeSavedStateRegistryOwner(this)
+		view.setViewTreeViewModelStoreOwner(this)
+		view.isFocusableInTouchMode = true
+		view.isClickable = true
+		view.setContent {
+			CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides this) {
+				MaterialTheme(colorScheme = SpectatorMenuColorScheme) {
+					SpectatorMenuOverlay(
+						frameRate = frameRate,
+						adminToken = activity.intent.getStringExtra(ClientSession.ADMIN_TOKEN),
+						onDismiss = onDismiss::run,
+						onConsole = {
+							ClientActivity.nativeSpectatorMenuAction(ACTION_TOGGLE_CONSOLE)
+							onDismiss.run()
+						},
+						onDisconnect = {
+							ClientActivity.nativeSpectatorMenuAction(ACTION_DISCONNECT)
+							onDismiss.run()
+						},
+					)
+				}
 			}
 		}
+		parent.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+		view.requestFocus()
 	}
+
+	fun close() {
+		lifecycle.currentState = Lifecycle.State.DESTROYED
+		view.disposeComposition()
+		parent.removeView(view)
+		viewModelStore.clear()
+	}
+
+	fun onBackPressed() = onBackPressedDispatcher.onBackPressed()
 }
 
 @Composable
 private fun SpectatorMenuOverlay(
 	frameRate: Int,
+	adminToken: String?,
 	onDismiss: () -> Unit,
 	onConsole: () -> Unit,
 	onDisconnect: () -> Unit,
 ) {
 	var settingsOpen by rememberSaveable { mutableStateOf(false) }
 	var adminOpen by rememberSaveable { mutableStateOf(false) }
+	var chatOpen by rememberSaveable { mutableStateOf(false) }
+	var aboutOpen by rememberSaveable { mutableStateOf(false) }
 	val serverAddress = remember {
 		ClientActivity.nativeSpectatorMenuServerAddress()
 			?.toString(Charsets.UTF_8)
@@ -104,25 +156,37 @@ private fun SpectatorMenuOverlay(
 			.orEmpty()
 	}
 
-	BackHandler(enabled = !adminOpen) {
-		if(settingsOpen) settingsOpen = false else onDismiss()
+	BackHandler(enabled = !adminOpen && !aboutOpen) {
+		when {
+			chatOpen -> chatOpen = false
+			settingsOpen -> settingsOpen = false
+			else -> onDismiss()
+		}
 	}
 
 	Box(
 		modifier = Modifier
 			.fillMaxSize()
-			.background(Color.Black.copy(alpha = 0.34f)),
+			.background(Color.Black.copy(alpha = 0.60f)),
 	) {
 		if(adminOpen) {
-			AdminWorkspace(
-				onExit = { adminOpen = false },
-				initialAddress = serverAddress,
-			)
+			Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+				if(adminToken.isNullOrEmpty()) {
+					AdminWorkspace(onExit = { adminOpen = false }, initialAddress = serverAddress)
+				} else {
+					LiveAdminWorkspace(adminToken, serverAddress, onExit = { adminOpen = false })
+				}
+			}
+		} else if(chatOpen || aboutOpen) {
+			Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).safeDrawingPadding()) {
+				if(chatOpen) SpectatorChatScreen(onBack = { chatOpen = false })
+				else AboutScreen(onBack = { aboutOpen = false })
+			}
 		} else {
 			Box(
 				modifier = Modifier
 					.fillMaxSize()
-					.systemBarsPadding(),
+					.safeDrawingPadding(),
 				contentAlignment = Alignment.Center,
 			) {
 				if(settingsOpen) {
@@ -136,6 +200,8 @@ private fun SpectatorMenuOverlay(
 						onDismiss = onDismiss,
 						onConsole = onConsole,
 						onRemoteConsole = { if(serverAddress.isNotEmpty()) adminOpen = true },
+						onOpenChat = { chatOpen = true },
+						onAbout = { aboutOpen = true },
 						onOpenSettings = { settingsOpen = true },
 						onDisconnect = onDisconnect,
 					)
@@ -151,6 +217,8 @@ private fun SpectatorMenuCard(
 	onDismiss: () -> Unit,
 	onConsole: () -> Unit,
 	onRemoteConsole: () -> Unit,
+	onOpenChat: () -> Unit,
+	onAbout: () -> Unit,
 	onOpenSettings: () -> Unit,
 	onDisconnect: () -> Unit,
 ) {
@@ -171,21 +239,17 @@ private fun SpectatorMenuCard(
 			verticalArrangement = Arrangement.spacedBy(9.dp),
 		) {
 			Text("观战菜单", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-			Text(
-				"游戏画面已暂停；关闭浮层后继续观战。",
-				color = MaterialTheme.colorScheme.onSurfaceVariant,
-				fontSize = 12.sp,
-			)
 			Spacer(Modifier.height(2.dp))
 			MenuActionButton("继续观战", onDismiss, filled = true)
 			MenuActionButton("F1 控制台", onConsole)
-			MenuActionButton(
+			MenuActionButton("聊天台", onOpenChat)
+			if(serverAddress.isNotEmpty()) MenuActionButton(
 				label = "远程控制台",
 				onClick = onRemoteConsole,
-				enabled = serverAddress.isNotEmpty(),
-				supportingText = if(serverAddress.isNotEmpty()) serverAddress else "回放或离线时没有可用的服务器地址",
+				supportingText = serverAddress,
 			)
 			MenuActionButton("观战设置", onOpenSettings)
+			MenuActionButton("关于", onAbout)
 		}
 		Spacer(Modifier.height(2.dp))
 		Button(
@@ -210,6 +274,7 @@ private fun SpectatorSettingsCard(
 ) {
 	var hideHud by remember { mutableStateOf(ClientActivity.nativeSpectatorMenuHideHud()) }
 	var vsync by remember { mutableStateOf(ClientActivity.nativeSpectatorMenuVsync()) }
+	var quick by remember { mutableStateOf(ClientActivity.nativeQuickSettings()) }
 	Column(
 		modifier = Modifier
 			.fillMaxWidth(0.54f)
@@ -239,6 +304,16 @@ private fun SpectatorSettingsCard(
 			fontSize = 12.sp,
 		)
 		HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+		listOf("显示 FPS", "静音", "显示聊天框", "禅模式").forEachIndexed { index, label ->
+			val bit = 1 shl index
+			Row(verticalAlignment = Alignment.CenterVertically) {
+				Text(label, Modifier.weight(1f))
+				Switch(checked = quick and bit != 0, onCheckedChange = {
+					quick = quick xor bit
+					ClientActivity.nativeSpectatorMenuAction(5 + index)
+				})
+			}
+		}
 		Row(verticalAlignment = Alignment.CenterVertically) {
 			Column(modifier = Modifier.weight(1f)) {
 				Text("隐藏触控 HUD")
@@ -287,6 +362,42 @@ private fun SpectatorSettingsCard(
 		) {
 			Text("返回")
 		}
+	}
+}
+
+@Composable
+private fun SpectatorChatScreen(onBack: () -> Unit) {
+	val list = rememberLazyListState()
+	var history by remember { mutableStateOf(emptyList<String>()) }
+	var draft by rememberSaveable { mutableStateOf("") }
+	var error by remember { mutableStateOf("") }
+	var online by remember { mutableStateOf(false) }
+	LaunchedEffect(Unit) {
+		while(true) {
+			val text = ClientActivity.nativeChatHistory().toString(Charsets.UTF_8)
+			history = text.lineSequence().filter(String::isNotBlank).toList().asReversed()
+			online = ClientActivity.nativeSpectatorMenuServerAddress().isNotEmpty()
+			delay(350)
+		}
+	}
+	Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
+		ScreenHeader("聊天台") { TextButton(onClick = onBack) { Text("返回") } }
+		LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true) {
+			items(history) { line -> Text(line, Modifier.fillMaxWidth().padding(vertical = 6.dp)) }
+			if(history.isEmpty()) item { Text("暂无聊天消息", Modifier.padding(vertical = 8.dp)) }
+		}
+		if(online) {
+			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				OutlinedTextField(draft, { draft = it.take(160); error = "" },
+					Modifier.weight(1f), label = { Text("发送到全服") }, singleLine = true)
+				Button(enabled = draft.isNotBlank(), onClick = {
+					if(ClientActivity.nativeSendChat(draft.trim().toByteArray(Charsets.UTF_8))) draft = ""
+					else error = "发送失败，请稍后重试"
+				}) { Text("发送") }
+			}
+			if(error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+		}
+		Spacer(Modifier.height(8.dp))
 	}
 }
 

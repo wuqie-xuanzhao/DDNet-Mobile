@@ -16,41 +16,7 @@ enum class SkinSourceMode(val label: String) {
 	COMMUNITY("社区"),
 	OFF("不下载"),
 	CUSTOM("自定义 URL"),
-}
-
-enum class GameLanguage(val label: String) {
-	SYSTEM("跟随系统"),
-	SIMPLIFIED_CHINESE("简体中文"),
-	TRADITIONAL_CHINESE("繁體中文"),
-	ENGLISH("English"),
-	JAPANESE("日本語"),
-	KOREAN("한국어"),
-}
-
-fun GameLanguage.languageFile(locale: Locale = Locale.getDefault()): String {
-	return when(this) {
-		GameLanguage.SIMPLIFIED_CHINESE -> "languages/simplified_chinese.txt"
-		GameLanguage.TRADITIONAL_CHINESE -> "languages/traditional_chinese.txt"
-		GameLanguage.ENGLISH -> ""
-		GameLanguage.JAPANESE -> "languages/japanese.txt"
-		GameLanguage.KOREAN -> "languages/korean.txt"
-		GameLanguage.SYSTEM -> {
-			val language = locale.language.lowercase(Locale.ROOT)
-			val region = locale.country.uppercase(Locale.ROOT)
-			val script = locale.script.uppercase(Locale.ROOT)
-			val tag = locale.toLanguageTag().lowercase(Locale.ROOT)
-			when {
-				language.startsWith("zh") || tag.startsWith("zh") ->
-					if(region == "TW" || region == "HK" || region == "MO" || script == "HANT" || tag.contains("hant"))
-						"languages/traditional_chinese.txt"
-					else
-						"languages/simplified_chinese.txt"
-				language.startsWith("ja") || tag.startsWith("ja") -> "languages/japanese.txt"
-				language.startsWith("ko") || tag.startsWith("ko") -> "languages/korean.txt"
-				else -> ""
-			}
-		}
-	}
+	DDSTATS("DDStats"),
 }
 
 data class LobbySettings(
@@ -66,7 +32,10 @@ data class LobbySettings(
 	val playerClan: String = "",
 	val skinSource: SkinSourceMode = SkinSourceMode.OFFICIAL,
 	val skinUrl: String = "https://skins.ddnet.org/skin/",
-	val language: GameLanguage = GameLanguage.SYSTEM,
+	val language: String = "system",
+	val backend: String = "GLES",
+	val accentColor: Int? = null,
+	val gameOptions: Map<GamePreference, Int> = emptyMap(),
 )
 
 class LobbySettingsStore(context: Context) {
@@ -87,7 +56,14 @@ class LobbySettingsStore(context: Context) {
 			skinSource = SkinSourceMode.entries.getOrElse(prefs.getInt("skin_source", 0)) { SkinSourceMode.OFFICIAL },
 			skinUrl = prefs.getString("skin_url", "https://skins.ddnet.org/skin/")
 				?: "https://skins.ddnet.org/skin/",
-			language = GameLanguage.entries.getOrElse(prefs.getInt("language", 0)) { GameLanguage.SYSTEM },
+			language = prefs.getString("language_file", null) ?: listOf("system",
+				"languages/simplified_chinese.txt", "languages/traditional_chinese.txt", "",
+				"languages/japanese.txt", "languages/korean.txt").getOrElse(prefs.getInt("language", 0)) { "system" },
+			backend = prefs.getString("gfx_backend", "GLES") ?: "GLES",
+			accentColor = if(prefs.contains("accent_color")) prefs.getInt("accent_color", 0) else null,
+			gameOptions = GamePreference.entries.associateWith { option ->
+				prefs.getInt("game_${option.name}", option.default).coerceIn(option.range)
+			},
 		)
 		val spectator = SpectatorNative.initializeSettings(
 			persisted.frameRate,
@@ -104,7 +80,7 @@ class LobbySettingsStore(context: Context) {
 	}
 
 	fun save(settings: LobbySettings) {
-		prefs.edit()
+		val editor = prefs.edit()
 			.putBoolean("only_non_empty", settings.onlyNonEmpty)
 			.putBoolean("auto_spectate", settings.autoSpectate)
 			.putBoolean("hide_spectator_icons", settings.hideHud)
@@ -117,8 +93,13 @@ class LobbySettingsStore(context: Context) {
 			.putString("player_clan", settings.playerClan)
 			.putInt("skin_source", settings.skinSource.ordinal)
 			.putString("skin_url", settings.skinUrl)
-			.putInt("language", settings.language.ordinal)
-			.apply()
+			.putString("language_file", settings.language)
+			.remove("language")
+			.putString("gfx_backend", settings.backend)
+		if(settings.accentColor == null) editor.remove("accent_color")
+		else editor.putInt("accent_color", settings.accentColor)
+		for(option in GamePreference.entries) editor.putInt("game_${option.name}", settings.gameOptions.gameValue(option))
+		editor.apply()
 	}
 }
 

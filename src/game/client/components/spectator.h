@@ -26,6 +26,9 @@ class CSpectator : public CComponent
 	CUi::CTouchState m_TouchState;
 
 	float m_MultiViewActivateDelay;
+#if defined(CONF_PLATFORM_ANDROID)
+	bool m_MobileDemoPickerAwaitRelease = false;
+#endif
 
 	bool CanChangeSpectatorId();
 
@@ -50,6 +53,9 @@ public:
 	void Spectate(int SpectatorId);
 	void SpectateNext(bool Reverse);
 	void SpectateClosest();
+#if defined(CONF_PLATFORM_ANDROID)
+	void OpenMobileDemoPicker();
+#endif
 
 	bool IsActive() const { return m_Active; }
 };

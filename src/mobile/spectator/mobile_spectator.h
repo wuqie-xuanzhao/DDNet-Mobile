@@ -67,7 +67,15 @@ class CQmMobileSpectator : public CComponent
 		CUIRect m_TotalTime;
 		CUIRect m_Speed;
 		CUIRect m_Close;
+		CUIRect m_More;
+		CUIRect m_Steps;
+		CUIRect m_Backward;
+		CUIRect m_Forward;
+		CUIRect m_PreviousPlayer;
+		CUIRect m_Players;
+		CUIRect m_NextPlayer;
 	};
+	bool m_DemoStepsVisible = true;
 	struct SQmAndroidLoadingLayout
 	{
 		CUIRect m_Card;
@@ -84,6 +92,9 @@ class CQmMobileSpectator : public CComponent
 	std::vector<IInput::CTouchFinger> m_vDemoBarFingers;
 	std::optional<IInput::CTouchFinger> m_DemoSeekFinger;
 	float m_DemoSeekPreview = -1.0f;
+	std::vector<IInput::CTouchFinger> m_vChatPreviousFingers;
+	std::optional<IInput::CTouchFinger> m_ChatScrollFinger;
+	float m_ChatScrollY = 0.0f;
 #endif
 
 	bool FreeViewActive() const;

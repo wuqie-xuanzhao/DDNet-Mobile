@@ -17,11 +17,14 @@ final class ClientSession {
 	static final String SKIN_SOURCE = "session.skinSource";
 	static final String SKIN_URL = "session.skinUrl";
 	static final String LANGUAGE_FILE = "session.languageFile";
+	static final String BACKEND = "session.backend";
+	static final String GAME_OPTIONS = "session.gameOptions";
+	static final String ADMIN_TOKEN = "session.adminToken";
 
 	static Intent intent(Context context, String server, String name, String clan, String demo,
 		int frameRate, boolean autoSpectate, boolean hideHud,
 		String playerName, String playerClan, int skinSource, String skinUrl, boolean vsync,
-		String languageFile) {
+		String languageFile, String backend, int[] gameOptions) {
 		return new Intent(context, ClientActivity.class)
 			.putExtra(SERVER, server)
 			.putExtra(FOLLOW_NAME, name)
@@ -35,7 +38,9 @@ final class ClientSession {
 			.putExtra(PLAYER_CLAN, playerClan)
 			.putExtra(SKIN_SOURCE, skinSource)
 			.putExtra(SKIN_URL, skinUrl)
-			.putExtra(LANGUAGE_FILE, languageFile);
+			.putExtra(LANGUAGE_FILE, languageFile)
+			.putExtra(BACKEND, backend)
+			.putExtra(GAME_OPTIONS, gameOptions);
 	}
 
 	private ClientSession() {}

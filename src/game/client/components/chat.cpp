@@ -2,6 +2,9 @@
 /* If you are missing that file, acquire a complete release at teeworlds.com.                */
 
 #include "chat.h"
+#if defined(CONF_PLATFORM_ANDROID)
+#include <mobile/spectator/mobile_menu.h>
+#endif
 
 #include <base/color.h>
 #include <base/io.h>
@@ -26,6 +29,8 @@
 #include <game/client/components/sounds.h>
 #include <game/client/gameclient.h>
 #include <game/localization.h>
+
+#include <algorithm>
 
 char CChat::ms_aDisplayText[MAX_CHAT_LENGTH] = "";
 
@@ -117,6 +122,10 @@ void CChat::RebuildChat()
 
 void CChat::ClearLines()
 {
+#if defined(CONF_PLATFORM_ANDROID)
+	m_MobileChatScroll = 0;
+	m_MobileChatMin = vec2(0, 0);
+#endif
 	for(auto &Line : m_aLines)
 		Line.Reset(*this);
 	m_PrevScoreBoardShowed = false;
@@ -925,7 +934,11 @@ void CChat::OnPrepareLines(float y)
 	float FontSize = this->FontSize();
 
 	const bool IsScoreBoardOpen = GameClient()->m_Scoreboard.IsActive() && (Graphics()->ScreenAspect() > 1.7f); // only assume scoreboard when screen ratio is widescreen(something around 16:9)
-	const bool ShowLargeArea = m_Show || (m_Mode != MODE_NONE && g_Config.m_ClShowChat == 1) || g_Config.m_ClShowChat == 2;
+	const bool ShowLargeArea = m_Show || (m_Mode != MODE_NONE && g_Config.m_ClShowChat == 1) || g_Config.m_ClShowChat == 2
+#if defined(CONF_PLATFORM_ANDROID)
+				   || m_MobileChatScroll > 0
+#endif
+		;
 	const bool ForceRecreate = IsScoreBoardOpen != m_PrevScoreBoardShowed || ShowLargeArea != m_PrevShowChat;
 	m_PrevScoreBoardShowed = IsScoreBoardOpen;
 	m_PrevShowChat = ShowLargeArea;
@@ -1152,6 +1165,10 @@ void CChat::OnPrepareLines(float y)
 
 void CChat::OnRender()
 {
+#if defined(CONF_PLATFORM_ANDROID)
+	m_MobileChatMin = vec2(0, 0);
+	m_MobileChatMax = vec2(0, 0);
+#endif
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
@@ -1169,6 +1186,11 @@ void CChat::OnRender()
 		}
 		--m_PendingChatCounter;
 	}
+
+#if defined(CONF_PLATFORM_ANDROID)
+	if(QmMobileZenActive())
+		return;
+#endif
 
 	const float Height = 300.0f;
 	const float Width = Height * Graphics()->ScreenAspect();
@@ -1254,9 +1276,16 @@ void CChat::OnRender()
 	OnPrepareLines(y);
 
 	bool IsScoreBoardOpen = GameClient()->m_Scoreboard.IsActive() && (Graphics()->ScreenAspect() > 1.7f); // only assume scoreboard when screen ratio is widescreen(something around 16:9)
+	int Start = 0;
+	bool ShowHistory = m_PrevShowChat;
+#if defined(CONF_PLATFORM_ANDROID)
+	Start = m_MobileChatScroll;
+	ShowHistory |= Start > 0;
+	m_MobileChatMax = vec2(std::min(1.0f, (x + g_Config.m_ClChatWidth) / Width), y / Height);
+#endif
 
 	int64_t Now = time();
-	float HeightLimit = IsScoreBoardOpen ? 180.0f : (m_PrevShowChat ? 50.0f : 200.0f);
+	float HeightLimit = IsScoreBoardOpen ? 180.0f : (ShowHistory ? 50.0f : 200.0f);
 	int OffsetType = IsScoreBoardOpen ? 1 : 0;
 
 	float RealMsgPaddingX = MessagePaddingX();
@@ -1268,12 +1297,12 @@ void CChat::OnRender()
 		RealMsgPaddingY = 0;
 	}
 
-	for(int i = 0; i < MAX_LINES; i++)
+	for(int i = Start; i < MAX_LINES; i++)
 	{
 		CLine &Line = m_aLines[((m_CurrentLine - i) + MAX_LINES) % MAX_LINES];
 		if(!Line.m_Initialized)
 			break;
-		if(Now > Line.m_Time + 16 * time_freq() && !m_PrevShowChat)
+		if(Now > Line.m_Time + 16 * time_freq() && !ShowHistory)
 			break;
 
 		y -= Line.m_aYOffset[OffsetType];
@@ -1282,7 +1311,10 @@ void CChat::OnRender()
 		if(y < HeightLimit)
 			break;
 
-		float Blend = Now > Line.m_Time + 14 * time_freq() && !m_PrevShowChat ? 1.0f - (Now - Line.m_Time - 14 * time_freq()) / (2.0f * time_freq()) : 1.0f;
+		float Blend = Now > Line.m_Time + 14 * time_freq() && !ShowHistory ? 1.0f - (Now - Line.m_Time - 14 * time_freq()) / (2.0f * time_freq()) : 1.0f;
+#if defined(CONF_PLATFORM_ANDROID)
+		m_MobileChatMin = vec2(x / Width, y / Height);
+#endif
 
 		// Draw backgrounds for messages in one batch
 		if(!g_Config.m_ClChatOld)
@@ -1394,3 +1426,45 @@ void CChat::SendChatQueued(const char *pLine)
 		str_copy(pEntry->m_aText, pLine, Length + 1);
 	}
 }
+
+#if defined(CONF_PLATFORM_ANDROID)
+std::string CChat::MobileHistory() const
+{
+	std::string History;
+	for(int i = 1; i <= MAX_LINES; ++i)
+	{
+		const auto &Line = m_aLines[(m_CurrentLine + i) % MAX_LINES];
+		if(!Line.m_Initialized)
+			continue;
+		if(!History.empty())
+			History += '\n';
+		History += Line.m_aName;
+		if(Line.m_ClientId >= 0)
+			History += ": ";
+		History += Line.m_aText;
+	}
+	return History;
+}
+
+void CChat::SendMobileChat(const char *pLine)
+{
+	const int Mode = m_Mode;
+	m_Mode = MODE_ALL;
+	SendChatQueued(pLine);
+	m_Mode = Mode;
+}
+
+bool CChat::MobileHitChat(vec2 Position) const
+{
+	return m_MobileChatMin.y > 0.0f && Position.x >= m_MobileChatMin.x &&
+	       Position.x <= m_MobileChatMax.x && Position.y >= m_MobileChatMin.y && Position.y <= m_MobileChatMax.y;
+}
+
+void CChat::MobileScrollChat(int Delta)
+{
+	int MaxOffset = 0;
+	while(MaxOffset + 1 < MAX_LINES && m_aLines[(m_CurrentLine - MaxOffset - 1 + MAX_LINES) % MAX_LINES].m_Initialized)
+		++MaxOffset;
+	m_MobileChatScroll = std::clamp(m_MobileChatScroll + Delta, 0, MaxOffset);
+}
+#endif

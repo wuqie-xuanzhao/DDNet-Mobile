@@ -5286,8 +5286,36 @@ int main(int argc, const char **argv)
 	if(Session.m_FrameRate > 0)
 		g_Config.m_GfxScreenRefreshRate = Session.m_FrameRate;
 	g_Config.m_GfxVsync = Session.m_Vsync;
-	g_Config.m_ClSpectateOnJoin = Session.m_AutoSpectate || !Session.m_FollowName.empty();
+	g_Config.m_ClSpectateOnJoin = 1;
 	g_Config.m_ClSpectateHideTouchControls = Session.m_HideHud;
+	g_Config.m_SndNonactiveMute = 1;
+	g_Config.m_QmMobileCameraMode = 1;
+	str_copy(g_Config.m_ClAssetGame, pStorage->FileExists("assets/game/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+	str_copy(g_Config.m_ClAssetHud, pStorage->FileExists("assets/hud/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+	str_copy(g_Config.m_ClAssetParticles, pStorage->FileExists("assets/particles/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+	str_copy(g_Config.m_ClAssetEmoticons, pStorage->FileExists("assets/emoticons/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+	str_copy(g_Config.m_ClAssetExtras, pStorage->FileExists("assets/extras/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+	if(Session.m_Backend == "GLES" || Session.m_Backend == "Vulkan")
+		str_copy(g_Config.m_GfxBackend, Session.m_Backend.c_str());
+	if(Session.m_vGameOptions.size() == 14)
+	{
+		const auto &vOptions = Session.m_vGameOptions;
+		g_Config.m_ClShowfps = vOptions[0] != 0;
+		g_Config.m_ClNamePlates = vOptions[1] != 0;
+		g_Config.m_ClNamePlatesClan = vOptions[2] != 0;
+		g_Config.m_ClShowHookCollOther = vOptions[3] != 0;
+		g_Config.m_ClShowOthers = vOptions[4] == 0 ? 2 : 1;
+		g_Config.m_ClShowOthersAlpha = vOptions[4] == 0 ? 0 : vOptions[4] == 1 ? 100 : 40;
+		g_Config.m_ClShowChat = vOptions[5] != 0;
+		g_Config.m_ClShowKillMessages = vOptions[6] != 0;
+		g_Config.m_GfxHighDetail = vOptions[7] != 0;
+		g_Config.m_ClAutoDemoRecord = vOptions[8] != 0;
+		g_Config.m_ClAutoDemoMax = std::clamp(vOptions[9], 1, 1000);
+		g_Config.m_SndVolume = std::clamp(vOptions[10], 0, 100);
+		g_Config.m_SndMapVolume = std::clamp(vOptions[11], 0, 100);
+		g_Config.m_SndGameVolume = std::clamp(vOptions[12], 0, 100);
+		g_Config.m_SndChatVolume = std::clamp(vOptions[13], 0, 100);
+	}
 	str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
 	str_copy(g_Config.m_PlayerName, Session.m_PlayerName.c_str());
 	str_copy(g_Config.m_PlayerClan, Session.m_PlayerClan.c_str());
@@ -5295,6 +5323,8 @@ int main(int argc, const char **argv)
 	g_Config.m_ClDownloadCommunitySkins = Session.m_SkinSource == 1;
 	if(Session.m_SkinSource == 3 && !Session.m_SkinUrl.empty())
 		str_copy(g_Config.m_ClSkinDownloadUrl, Session.m_SkinUrl.c_str(), sizeof(g_Config.m_ClSkinDownloadUrl));
+	else if(Session.m_SkinSource == 4)
+		str_copy(g_Config.m_ClSkinDownloadUrl, "https://skins.ddstats.tw/");
 	else
 		str_copy(g_Config.m_ClSkinDownloadUrl, "https://skins.ddnet.org/skin/", sizeof(g_Config.m_ClSkinDownloadUrl));
 	if(!Session.m_Demo.empty())

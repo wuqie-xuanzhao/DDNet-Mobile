@@ -7,6 +7,9 @@ import android.os.*;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.WindowManager;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import org.libsdl.app.SDLActivity;
 import java.nio.charset.StandardCharsets;
@@ -14,10 +17,20 @@ import java.nio.charset.StandardCharsets;
 public class ClientActivity extends SDLActivity {
 
 	private static final int COMMAND_RESTART_APP = SDLActivity.COMMAND_USER + 1;
-	private static final int REQUEST_SPECTATOR_MENU = 0x5150;
+	static final int RESULT_CONNECTION_FAILED = RESULT_FIRST_USER;
+	static final String CONNECTION_ERROR = "session.connectionError";
 
 	private int frameRate = 120;
-	private boolean spectatorMenuVisible = false;
+	private SpectatorOverlay spectatorOverlay;
+	private boolean sessionReady;
+	private boolean endingSession;
+	private final Handler handler = new Handler(Looper.getMainLooper());
+	private final Runnable connectionTimeout = () -> {
+		if(!sessionReady) {
+			nativeSpectatorMenuAction(2);
+			finishFailedConnection("15 秒内未能进入观战。请检查网络或服务器地址。");
+		}
+	};
 
 	@Override
 	protected String[] getLibraries() {
@@ -33,6 +46,18 @@ public class ClientActivity extends SDLActivity {
 		frameRate = Math.max(30, getIntent().getIntExtra(ClientSession.FRAME_RATE, 120));
 
 		super.onCreate(savedInstanceState);
+		getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+		if(mLayout != null) {
+			ViewCompat.setOnApplyWindowInsetsListener(mLayout, (view, insets) -> {
+				Insets safe = insets.getInsetsIgnoringVisibility(
+					WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+				view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+				return insets;
+			});
+			ViewCompat.requestApplyInsets(mLayout);
+		}
+		if(mSurface != null && getIntent().getStringExtra(ClientSession.SERVER) != null)
+			handler.postDelayed(connectionTimeout, 15000);
 		requestHighRefreshRate();
 		if(mSurface != null) {
 			mSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
@@ -63,7 +88,6 @@ public class ClientActivity extends SDLActivity {
 	@Override
 	protected void onResume() {
 		super.onResume();
-		spectatorMenuVisible = false;
 		requestHighRefreshRate();
 	}
 
@@ -74,11 +98,14 @@ public class ClientActivity extends SDLActivity {
 	public static native void nativeConfigureSession(byte[] server, byte[] name, byte[] clan,
 		byte[] demo, int frameRate, boolean autoSpectate, boolean hideHud,
 		byte[] playerName, byte[] playerClan, int skinSource, byte[] skinUrl, boolean vsync,
-		byte[] languageFile);
+		byte[] languageFile, byte[] backend, int[] gameOptions);
 	public static native void nativeSpectatorMenuAction(int action);
 	public static native byte[] nativeSpectatorMenuServerAddress();
 	public static native boolean nativeSpectatorMenuHideHud();
 	public static native boolean nativeSpectatorMenuVsync();
+	public static native int nativeQuickSettings();
+	public static native byte[] nativeChatHistory();
+	public static native boolean nativeSendChat(byte[] message);
 
 	@Override
 	protected void main() {
@@ -92,7 +119,9 @@ public class ClientActivity extends SDLActivity {
 			request.getIntExtra(ClientSession.SKIN_SOURCE, 0),
 			utf8(request.getStringExtra(ClientSession.SKIN_URL)),
 			request.getBooleanExtra(ClientSession.VSYNC, false),
-			utf8(request.getStringExtra(ClientSession.LANGUAGE_FILE)));
+			utf8(request.getStringExtra(ClientSession.LANGUAGE_FILE)),
+			utf8(request.getStringExtra(ClientSession.BACKEND)),
+			request.getIntArrayExtra(ClientSession.GAME_OPTIONS));
 		super.main();
 	}
 
@@ -119,53 +148,82 @@ public class ClientActivity extends SDLActivity {
 
 	// Called from native code, see android_main.cpp
 	public void finishWithMessage(byte[] utf8Message) {
+		String message = new String(utf8Message, StandardCharsets.UTF_8).trim();
 		runOnUiThread(() -> {
-			if(isFinishing() || isDestroyed()) {
-				return;
-			}
-			String message = utf8Message.length != 0
-				? new String(utf8Message, StandardCharsets.UTF_8).trim()
-				: "";
-			if(message.isEmpty()) {
-				finish();
-				return;
-			}
-
-			AlertDialog dialog = new AlertDialog.Builder(this)
-				.setTitle("观战已结束")
-				.setMessage("断开原因：" + message + "\n\n即将返回大厅，也可以立即返回。")
-				.setCancelable(false)
-				.setPositiveButton("返回大厅", (ignored, which) -> finish())
-				.create();
-			dialog.show();
-			new Handler(Looper.getMainLooper()).postDelayed(() -> {
-				if(!isFinishing() && !isDestroyed()) {
-					dialog.dismiss();
-					finish();
-				}
-			}, 8000);
+			if(!sessionReady && !message.isEmpty() && getIntent().getStringExtra(ClientSession.SERVER) != null)
+				finishFailedConnection(message);
+			else
+				finishSession(message);
 		});
 	}
 
-	// Called from native code, see android_main.cpp
-	public void showSpectatorMenu() {
+	public void markSessionReady() {
 		runOnUiThread(() -> {
-			if(isFinishing() || isDestroyed() || spectatorMenuVisible) {
-				return;
-			}
-			spectatorMenuVisible = true;
-			Intent intent = new Intent(this, SpectatorMenuActivity.class);
-			intent.putExtra(ClientSession.FRAME_RATE, frameRate);
-			startActivityForResult(intent, REQUEST_SPECTATOR_MENU);
+			sessionReady = true;
+			handler.removeCallbacks(connectionTimeout);
 		});
+	}
+
+	private void finishFailedConnection(String message) {
+		if(isFinishing() || isDestroyed() || endingSession) return;
+		endingSession = true;
+		Intent retry = new Intent(getIntent());
+		retry.putExtra(CONNECTION_ERROR, message);
+		setResult(RESULT_CONNECTION_FAILED, retry);
+		finish();
+	}
+
+	private void finishSession(String message) {
+		if(isFinishing() || isDestroyed() || endingSession) return;
+		endingSession = true;
+		handler.removeCallbacks(connectionTimeout);
+		getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+		closeSpectatorOverlay();
+		if(message.isEmpty()) {
+			finish();
+			return;
+		}
+		AlertDialog dialog = new AlertDialog.Builder(this)
+			.setTitle("观战已结束")
+			.setMessage(message)
+			.setCancelable(false)
+			.setPositiveButton("返回大厅", (ignored, which) -> finish())
+			.show();
+		handler.postDelayed(() -> {
+			if(!isFinishing() && !isDestroyed()) {
+				dialog.dismiss();
+				finish();
+			}
+		}, 8000);
 	}
 
 	@Override
-	protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-		super.onActivityResult(requestCode, resultCode, data);
-		if(requestCode == REQUEST_SPECTATOR_MENU) {
-			spectatorMenuVisible = false;
-		}
+	protected void onDestroy() {
+		handler.removeCallbacksAndMessages(null);
+		closeSpectatorOverlay();
+		super.onDestroy();
+	}
+	// Called from native code, see android_main.cpp
+	public void showSpectatorMenu() {
+		runOnUiThread(() -> {
+			if(isFinishing() || isDestroyed() || endingSession || spectatorOverlay != null || mLayout == null) {
+				return;
+			}
+			spectatorOverlay = new SpectatorOverlay(this, mLayout, frameRate, this::closeSpectatorOverlay);
+		});
+	}
+
+	private void closeSpectatorOverlay() {
+		if(spectatorOverlay == null) return;
+		spectatorOverlay.close();
+		spectatorOverlay = null;
+		if(mSurface != null) mSurface.requestFocus();
+	}
+
+	@Override
+	public void onBackPressed() {
+		if(spectatorOverlay != null) spectatorOverlay.onBackPressed();
+		else super.onBackPressed();
 	}
 
 }
