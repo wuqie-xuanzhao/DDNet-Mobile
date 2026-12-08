@@ -110,16 +110,6 @@ jobs:
           chmod +x "$tools/clang-format"
           echo "$tools" >> "$GITHUB_PATH"
 
-      - name: Check code style (clang-format)
-        shell: bash
-        run: |
-          set -euo pipefail
-          clang-format --version
-          if ! python3 scripts/fix_style.py --dry-run; then
-            echo "::error::Run 'python3 scripts/fix_style.py' locally to apply the formatting."
-            exit 1
-          fi
-
       - name: Check C++ conventions
         shell: bash
         run: |
@@ -160,6 +150,16 @@ jobs:
           set -euo pipefail
           shellcheck --version
           git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
+
+      - name: Check code style (clang-format)
+        shell: bash
+        run: |
+          set -euo pipefail
+          clang-format --version
+          if ! python3 scripts/fix_style.py --dry-run; then
+            echo "::error::Run 'python3 scripts/fix_style.py' locally to apply the formatting."
+            exit 1
+          fi
 
   rust:
     name: Rust
