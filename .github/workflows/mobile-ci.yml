@@ -170,9 +170,9 @@ jobs:
             $env:DDNET_VERSION_NAME = $versionName
             "DDNET_VERSION_NAME=$versionName" | Out-File -FilePath $env:GITHUB_ENV -Append
           }
-          $arguments = @('-Abi', '${{ matrix.abi }}', '-BuildType', 'RelWithDebInfo')
+          $arguments = @{ Abi = '${{ matrix.abi }}'; BuildType = 'RelWithDebInfo' }
           if ($env:HAS_ANDROID_SIGNING -eq 'true') {
-            $arguments += '-Release'
+            $arguments.Release = $true
           }
           .\scripts\android\build_apk_ps.ps1 @arguments
 
@@ -231,9 +231,9 @@ jobs:
             $env:DDNET_VERSION_NAME = $versionName
             "DDNET_VERSION_NAME=$versionName" | Out-File -FilePath $env:GITHUB_ENV -Append
           }
-          $arguments = @('-BuildMode', 'release')
+          $arguments = @{ BuildMode = 'release' }
           if ($env:HAS_HARMONY_SIGNING -ne 'true') {
-            $arguments += '-SkipSigning'
+            $arguments.SkipSigning = $true
           }
           .\scripts\harmony\build_hap_ps.ps1 @arguments
 
