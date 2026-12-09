@@ -61,8 +61,6 @@ import androidx.savedstate.findViewTreeSavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 
 private const val ACTION_DISCONNECT = 2
-private const val ACTION_TOGGLE_HIDE_HUD = 3
-private const val ACTION_TOGGLE_VSYNC = 4
 
 internal class SpectatorOverlay(
 	activity: ClientActivity,
@@ -256,30 +254,33 @@ private fun SpectatorServerInfo() {
 	}
 }
 
+private enum class QuickSetting(val flag: Int, val label: String) {
+	Fps(1 shl 0, "显示 FPS"),
+	Mute(1 shl 1, "静音"),
+	Chat(1 shl 2, "显示聊天框"),
+	Zen(1 shl 3, "禅模式"),
+	HideHud(1 shl 4, "隐藏触控 HUD"),
+	Vsync(1 shl 5, "垂直同步"),
+}
+
 @Composable
 private fun SpectatorSettings() {
-	var hideHud by remember { mutableStateOf(ClientActivity.nativeSpectatorMenuHideHud()) }
-	var vsync by remember { mutableStateOf(ClientActivity.nativeSpectatorMenuVsync()) }
 	var quick by remember { mutableStateOf(ClientActivity.nativeQuickSettings()) }
 	var renderFps by remember { mutableStateOf(ClientActivity.nativeRenderFps()) }
-	listOf("显示 FPS", "静音", "显示聊天框", "禅模式").forEachIndexed { index, label ->
-		val bit = 1 shl index
-		SpectatorSwitch(label, quick and bit != 0) {
-			quick = quick xor bit
-			ClientActivity.nativeSpectatorMenuAction(5 + index)
+	LaunchedEffect(Unit) {
+		while(true) {
+			quick = ClientActivity.nativeQuickSettings()
+			renderFps = ClientActivity.nativeRenderFps()
+			delay(100)
 		}
 	}
-	SpectatorSwitch("隐藏触控 HUD", hideHud) {
-		hideHud = it
-		ClientActivity.nativeSpectatorMenuAction(ACTION_TOGGLE_HIDE_HUD)
-	}
-	RenderFpsSetting(renderFps) {
-		renderFps = it
-		ClientActivity.nativeSetRenderFps(it)
-	}
-	SpectatorSwitch("垂直同步", vsync) {
-		vsync = it
-		ClientActivity.nativeSpectatorMenuAction(ACTION_TOGGLE_VSYNC)
+	for(setting in QuickSetting.entries) {
+		if(setting == QuickSetting.Vsync) {
+			RenderFpsSetting(renderFps, ClientActivity::nativeSetRenderFps)
+		}
+		SpectatorSwitch(setting.label, quick and setting.flag != 0) {
+			ClientActivity.nativeSetQuickSetting(setting.flag, it)
+		}
 	}
 }
 

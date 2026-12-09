@@ -10,6 +10,10 @@
 #include <game/client/ui.h>
 #include <game/client/ui_rect.h>
 
+#if defined(CONF_PLATFORM_ANDROID)
+#include <mobile/spectator/mobile_player_list.h>
+#endif
+
 class CScoreboard : public CComponent
 {
 	struct CScoreboardRenderState
@@ -36,6 +40,12 @@ class CScoreboard : public CComponent
 	const char *GetTeamName(int Team) const;
 
 	bool m_Active;
+#if defined(CONF_PLATFORM_ANDROID)
+	qm_mobile_spectator::CPlayerListTouch m_MobileListTouch;
+	float m_aMobileScroll[2]{};
+	int m_MobileScrollTeam = 0;
+	bool m_MobileClosePressed = false;
+#endif
 
 	IGraphics::CTextureHandle m_DeadTeeTexture;
 
@@ -108,6 +118,10 @@ public:
 	void OnRender() override;
 	void SetActive(bool Active) { m_Active = Active; }
 	bool MobilePanelContains(vec2 Position);
+#if defined(CONF_PLATFORM_ANDROID)
+	bool MobileHeaderContains(vec2 Position);
+	bool OnTouchState(std::vector<IInput::CTouchFingerState> &vFingers) override;
+#endif
 	void OnRelease() override;
 	bool OnCursorMove(float x, float y, IInput::ECursorType CursorType) override;
 	bool OnInput(const IInput::CEvent &Event) override;

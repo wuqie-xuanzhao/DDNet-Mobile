@@ -646,7 +646,6 @@ void CQmRconSession::HandlePacket(CNetClient *pClient, const unsigned char *pDat
 			return;
 		}
 
-		FinalizeStatusCapture();
 		m_AuthSent = false;
 		SendReady(pClient);
 		{
@@ -654,6 +653,10 @@ void CQmRconSession::HandlePacket(CNetClient *pClient, const unsigned char *pDat
 			m_State = EState::Ready;
 			m_Connected = false;
 			m_AuthRequested = m_HasCredentials;
+			m_StatusPlayers.clear();
+			m_StatusActive = false;
+			m_StatusComplete = false;
+			m_Players.clear();
 			m_Revision++;
 		}
 		break;
@@ -733,34 +736,16 @@ void CQmRconSession::HandleRconLine(const char *pLine)
 	m_LogLines.push_back(Line);
 
 	SPlayer Player;
-	if(ParseStatusLine(Line.c_str(), &Player))
+	if(m_StatusActive && ParseStatusLine(Line.c_str(), &Player))
 	{
-		if(m_StatusActive)
-		{
-			if(m_StatusPlayers.size() < MAX_STATUS_PLAYERS)
-			{
-				m_StatusPlayers.push_back(std::move(Player));
-			}
-			m_StatusLastLineTime = time_get();
-		}
-		else if(m_State == EState::Authenticated)
-		{
-			const auto Existing = std::find_if(m_Players.begin(), m_Players.end(), [&](const SPlayer &Entry) {
-				return Entry.m_Id == Player.m_Id;
-			});
-			if(Existing == m_Players.end())
-			{
-				if(m_Players.size() < MAX_STATUS_PLAYERS)
-				{
-					m_Players.push_back(std::move(Player));
-				}
-			}
-			else
-			{
-				*Existing = std::move(Player);
-			}
-			m_Revision++;
-		}
+		const auto Existing = std::find_if(m_StatusPlayers.begin(), m_StatusPlayers.end(), [&](const SPlayer &Entry) {
+			return Entry.m_Id == Player.m_Id;
+		});
+		if(Existing != m_StatusPlayers.end())
+			*Existing = std::move(Player);
+		else if(m_StatusPlayers.size() < MAX_STATUS_PLAYERS)
+			m_StatusPlayers.push_back(std::move(Player));
+		m_StatusLastLineTime = time_get();
 	}
 
 	if(str_startswith(pLine, "Wrong password"))

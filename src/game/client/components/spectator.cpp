@@ -5,10 +5,6 @@
 
 #include "camera.h"
 
-#if defined(CONF_PLATFORM_ANDROID)
-#include <android/android_main.h>
-#endif
-
 #include <engine/graphics.h>
 #include <engine/shared/config.h>
 #include <engine/textrender.h>
@@ -258,9 +254,15 @@ void CSpectator::OnRender()
 		return;
 	}
 
+#if defined(CONF_PLATFORM_ANDROID)
+	const bool Opening = !m_WasActive;
+#endif
 	m_WasActive = true;
 	m_SelectedSpectatorId = NO_SELECTION;
 
+#if defined(CONF_PLATFORM_ANDROID)
+	RenderMobile(Opening);
+#else
 	// draw background
 	float Width = 400 * 3.0f * Graphics()->ScreenAspect();
 	float Height = 400 * 3.0f;
@@ -320,16 +322,6 @@ void CSpectator::OnRender()
 		ObjWidth = 600.0f;
 	}
 
-	vec2 ProjectionOffset(0.0f, 0.0f);
-#if defined(CONF_PLATFORM_ANDROID)
-	const auto Insets = AndroidWindowInsets();
-	const float SafeWidth = std::max(0.01f, 1.0f - Insets.m_Left - Insets.m_Right);
-	const float SafeHeight = std::max(0.01f, 1.0f - Insets.m_Top - Insets.m_Bottom);
-	Height = std::max(680.0f / SafeHeight, (ObjWidth * 2.0f + 40.0f) / (Graphics()->ScreenAspect() * SafeWidth));
-	Width = Height * Graphics()->ScreenAspect();
-	ProjectionOffset = vec2(Width * (Insets.m_Left - Insets.m_Right), Height * (Insets.m_Top - Insets.m_Bottom)) / 2.0f;
-#endif
-
 	const vec2 ScreenSize = vec2(Width, Height);
 	const vec2 ScreenCenter = ScreenSize / 2.0f;
 	CUIRect SpectatorRect = {Width / 2.0f - ObjWidth, Height / 2.0f - 300.0f, ObjWidth * 2.0f, 600.0f};
@@ -340,7 +332,7 @@ void CSpectator::OnRender()
 	Ui()->UpdateTouchState(m_TouchState);
 	if(m_TouchState.m_AnyPressed)
 	{
-		const vec2 TouchPos = (m_TouchState.m_PrimaryPosition - vec2(0.5f, 0.5f)) * ScreenSize - ProjectionOffset;
+		const vec2 TouchPos = (m_TouchState.m_PrimaryPosition - vec2(0.5f, 0.5f)) * ScreenSize;
 		if(SpectatorMouseRect.Inside(ScreenCenter + TouchPos))
 		{
 			m_SelectorMouse = TouchPos;
@@ -348,7 +340,7 @@ void CSpectator::OnRender()
 	}
 	else if(WasTouchPressed)
 	{
-		const vec2 TouchPos = (m_TouchState.m_PrimaryPosition - vec2(0.5f, 0.5f)) * ScreenSize - ProjectionOffset;
+		const vec2 TouchPos = (m_TouchState.m_PrimaryPosition - vec2(0.5f, 0.5f)) * ScreenSize;
 		if(!SpectatorRect.Inside(ScreenCenter + TouchPos))
 		{
 			OnRelease();
@@ -356,7 +348,7 @@ void CSpectator::OnRender()
 		}
 	}
 
-	Graphics()->MapScreen(CScreenRect(-ProjectionOffset.x, -ProjectionOffset.y, Width, Height));
+	Graphics()->MapScreenToSize(Width, Height);
 
 	SpectatorRect.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.3f), IGraphics::CORNER_ALL, 20.0f);
 
@@ -365,14 +357,6 @@ void CSpectator::OnRender()
 	m_SelectorMouse.y = std::clamp(m_SelectorMouse.y, -280.0f, 280.0f);
 
 	bool MousePressed = Input()->KeyPress(KEY_MOUSE_1) || m_TouchState.m_PrimaryPressed;
-#if defined(CONF_PLATFORM_ANDROID)
-	if(m_MobileDemoPickerAwaitRelease)
-	{
-		MousePressed = false;
-		if(!m_TouchState.m_AnyPressed)
-			m_MobileDemoPickerAwaitRelease = false;
-	}
-#endif
 
 	// draw selections
 	if((Client()->State() == IClient::STATE_DEMOPLAYBACK && GameClient()->m_DemoSpecId == SPEC_FREEVIEW) ||
@@ -617,9 +601,6 @@ void CSpectator::OnRender()
 	TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
 
 	RenderTools()->RenderCursor(ScreenCenter + m_SelectorMouse, 48.0f);
-#if defined(CONF_PLATFORM_ANDROID)
-	if(Client()->State() == IClient::STATE_DEMOPLAYBACK && MousePressed && m_SelectedSpectatorId != NO_SELECTION)
-		OnReset();
 #endif
 }
 
@@ -629,17 +610,168 @@ void CSpectator::OnReset()
 	m_Active = false;
 	m_SelectedSpectatorId = NO_SELECTION;
 #if defined(CONF_PLATFORM_ANDROID)
-	m_MobileDemoPickerAwaitRelease = false;
+	m_MobileListTouch.Reset();
+	m_MobileScroll = 0.0f;
+	m_MobilePlayerCount = 0;
+	m_MobilePressedTarget = NO_SELECTION;
+	m_MobilePressedName.clear();
 #endif
 }
 
 #if defined(CONF_PLATFORM_ANDROID)
+namespace
+{
+	constexpr float PLAYER_ROW_HEIGHT = 56.0f;
+	constexpr int CLOSE_SELECTOR = -5;
+}
+
+CSpectator::CMobileLayout CSpectator::MobileLayout()
+{
+	CMobileLayout Layout{};
+	Layout.m_Panel = qm_mobile_spectator::PlayerPanel(*Ui()->Screen(), 680.0f);
+	CUIRect Content;
+	Layout.m_Panel.Margin(12.0f, &Content);
+	Content.HSplitTop(52.0f, &Layout.m_Title, &Content);
+	Layout.m_Title.VSplitRight(98.0f, &Layout.m_Title, &Layout.m_Close);
+	CUIRect Actions;
+	Content.HSplitTop(52.0f, &Actions, &Content);
+	Content.HSplitTop(8.0f, nullptr, &Layout.m_Rows);
+	const bool ShowFollow = Client()->State() == IClient::STATE_DEMOPLAYBACK && GameClient()->m_Snap.m_LocalClientId >= 0;
+	Actions.VSplitLeft(Actions.w / (ShowFollow ? 3.0f : 2.0f), &Layout.m_FreeView, &Actions);
+	if(ShowFollow)
+		Actions.VSplitMid(&Layout.m_MultiView, &Layout.m_Follow);
+	else
+		Layout.m_MultiView = Actions;
+	return Layout;
+}
+
+int CSpectator::MobileTargetAt(const CMobileLayout &Layout, vec2 Position) const
+{
+	if(!Layout.m_Panel.Inside(Position) || Layout.m_Close.Inside(Position))
+		return CLOSE_SELECTOR;
+	if(Layout.m_FreeView.Inside(Position))
+		return SPEC_FREEVIEW;
+	if(Layout.m_MultiView.Inside(Position))
+		return MULTI_VIEW;
+	if(Layout.m_Follow.w > 0.0f && Layout.m_Follow.Inside(Position))
+		return SPEC_FOLLOW;
+	if(!Layout.m_Rows.Inside(Position))
+		return NO_SELECTION;
+	const int Row = static_cast<int>((Position.y - Layout.m_Rows.y + m_MobileScroll) / PLAYER_ROW_HEIGHT);
+	return Row >= 0 && Row < m_MobilePlayerCount ? m_aMobilePlayers[Row] : NO_SELECTION;
+}
+
+bool CSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vFingers)
+{
+	if(!m_Active || GameClient()->m_Chat.IsActive())
+	{
+		m_MobileListTouch.Reset();
+		return false;
+	}
+	const CMobileLayout Layout = MobileLayout();
+	const vec2 Screen = Ui()->Screen()->Size();
+	const vec2 Position = vFingers.empty() ? vec2(0, 0) : vFingers.front().m_Position * Screen;
+	const auto Update = m_MobileListTouch.Update(vFingers, Screen, Layout.m_Rows.Inside(Position), m_MobileScroll);
+	if(Update.m_Pressed)
+	{
+		m_MobilePressedTarget = MobileTargetAt(Layout, Position);
+		m_MobilePressedName = m_MobilePressedTarget >= 0 ? GameClient()->m_aClients[m_MobilePressedTarget].m_aName : "";
+	}
+	if(Update.m_Tap)
+	{
+		const int Target = MobileTargetAt(Layout, *Update.m_Tap);
+		if(Target != NO_SELECTION && Target == m_MobilePressedTarget)
+		{
+			if(Target == CLOSE_SELECTOR)
+				OnRelease();
+			else if(Target < 0 || (GameClient()->m_aClients[Target].m_Active &&
+						      GameClient()->m_aClients[Target].m_Team != TEAM_SPECTATORS &&
+						      m_MobilePressedName == GameClient()->m_aClients[Target].m_aName))
+			{
+				m_SelectedSpectatorId = Target;
+				m_WasActive = true;
+				m_Active = false;
+			}
+		}
+	}
+	vFingers.clear();
+	return true;
+}
+
+void CSpectator::RenderMobile(bool Opening)
+{
+	Ui()->MapScreen();
+	const CMobileLayout Layout = MobileLayout();
+	const auto &Snap = GameClient()->m_Snap;
+	const int Active = GameClient()->m_MultiViewActivated               ? MULTI_VIEW :
+			   Client()->State() == IClient::STATE_DEMOPLAYBACK ? GameClient()->m_DemoSpecId :
+									      Snap.m_SpecInfo.m_SpectatorId;
+	m_MobilePlayerCount = 0;
+	for(const auto *pInfo : Snap.m_apInfoByDDTeamName)
+	{
+		if(pInfo && pInfo->m_Team != TEAM_SPECTATORS)
+			m_aMobilePlayers[m_MobilePlayerCount++] = pInfo->m_ClientId;
+	}
+	const float ContentHeight = m_MobilePlayerCount * PLAYER_ROW_HEIGHT;
+	if(Opening && Active >= 0)
+	{
+		const auto End = m_aMobilePlayers.begin() + m_MobilePlayerCount;
+		const auto Current = std::find(m_aMobilePlayers.begin(), End, Active);
+		if(Current != End)
+			m_MobileScroll = std::max(0.0f, (Current - m_aMobilePlayers.begin() + 1) * PLAYER_ROW_HEIGHT - Layout.m_Rows.h);
+	}
+	m_MobileScroll = std::clamp(m_MobileScroll, 0.0f, std::max(0.0f, ContentHeight - Layout.m_Rows.h));
+	Layout.m_Panel.Draw(ColorRGBA(0.055f, 0.075f, 0.11f, 0.97f), IGraphics::CORNER_ALL, 16.0f);
+	TextRender()->TextColor(ColorRGBA(1, 1, 1, 1));
+	Ui()->DoLabel(&Layout.m_Title, Localize("Spectate"), 24.0f, TEXTALIGN_ML);
+	const auto DrawAction = [&](CUIRect Rect, const char *pLabel, int Id) {
+		Rect.Margin(3.0f, &Rect);
+		Rect.Draw(Active == Id ? ColorRGBA(0.18f, 0.42f, 0.66f, 1.0f) : ColorRGBA(0.14f, 0.18f, 0.24f, 1.0f), IGraphics::CORNER_ALL, 9.0f);
+		Ui()->DoLabel(&Rect, pLabel, 17.0f, TEXTALIGN_MC, {.m_StopAtEnd = true});
+	};
+	DrawAction(Layout.m_Close, Localize("Close"), CLOSE_SELECTOR);
+	DrawAction(Layout.m_FreeView, Localize("Free-View"), SPEC_FREEVIEW);
+	DrawAction(Layout.m_MultiView, Localize("Multi-View"), MULTI_VIEW);
+	if(Layout.m_Follow.w > 0.0f)
+		DrawAction(Layout.m_Follow, Localize("Follow"), SPEC_FOLLOW);
+
+	if(m_MobilePlayerCount == 0)
+		Ui()->DoLabel(&Layout.m_Rows, Localize("No results"), 20.0f, TEXTALIGN_MC);
+	Ui()->ClipEnable(&Layout.m_Rows);
+	for(int Row = static_cast<int>(m_MobileScroll / PLAYER_ROW_HEIGHT); Row < m_MobilePlayerCount; ++Row)
+	{
+		const float Y = Layout.m_Rows.y + Row * PLAYER_ROW_HEIGHT - m_MobileScroll;
+		if(Y >= Layout.m_Rows.y + Layout.m_Rows.h)
+			break;
+		const int Id = m_aMobilePlayers[Row];
+		const auto &Player = GameClient()->m_aClients[Id];
+		CUIRect Entry{Layout.m_Rows.x, Y + 2.0f, Layout.m_Rows.w - 8.0f, PLAYER_ROW_HEIGHT - 4.0f};
+		const auto Color = Id == Active ? ColorRGBA(0.18f, 0.42f, 0.66f, 1.0f) : ColorRGBA(0.10f, 0.13f, 0.18f, 1.0f);
+		Entry.Draw(Color, IGraphics::CORNER_ALL, 9.0f);
+		CUIRect Avatar, Label;
+		Entry.VSplitLeft(62.0f, &Avatar, &Label);
+		Label.VSplitRight(10.0f, &Label, nullptr);
+		CTeeRenderInfo Tee = Player.m_RenderInfo;
+		Tee.m_Size = 43.0f;
+		const CAnimState *pIdle = CAnimState::GetIdle();
+		vec2 Offset;
+		CRenderTools::GetRenderTeeOffsetToRenderedTee(pIdle, &Tee, Offset);
+		RenderTools()->RenderTee(pIdle, &Tee, EMOTE_NORMAL, vec2(1.0f, 0.0f), Avatar.Center() + vec2(0, Offset.y));
+		char aLabel[128];
+		str_format(aLabel, sizeof(aLabel), "%s%s%s", Id == Active ? "✓ " : "", Player.m_Friend ? "♥ " : "", Player.m_aName);
+		Ui()->DoLabel(&Label, aLabel, 20.0f, TEXTALIGN_ML, {.m_StopAtEnd = true});
+	}
+	Ui()->ClipDisable();
+	qm_mobile_spectator::DrawPlayerListScrollbar(Layout.m_Rows, m_MobileScroll, ContentHeight);
+	TextRender()->TextColor(TextRender()->DefaultTextColor());
+}
+
 void CSpectator::OpenMobileDemoPicker()
 {
 	if(Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 	m_Active = true;
-	m_MobileDemoPickerAwaitRelease = true;
+	m_MobileListTouch.Reset();
 }
 #endif
 

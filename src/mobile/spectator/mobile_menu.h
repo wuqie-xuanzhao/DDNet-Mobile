@@ -10,10 +10,6 @@ enum EQmMobileMenuAction
 	QM_MOBILE_MENU_ACTION_DISCONNECT = 2,
 	QM_MOBILE_MENU_ACTION_TOGGLE_HIDE_HUD = 3,
 	QM_MOBILE_MENU_ACTION_TOGGLE_VSYNC = 4,
-	QM_MOBILE_MENU_ACTION_TOGGLE_FPS = 5,
-	QM_MOBILE_MENU_ACTION_TOGGLE_MUTE = 6,
-	QM_MOBILE_MENU_ACTION_TOGGLE_CHAT = 7,
-	QM_MOBILE_MENU_ACTION_TOGGLE_ZEN = 8,
 	QM_MOBILE_MENU_ACTION_RELOAD_GAME = 9,
 	QM_MOBILE_MENU_ACTION_RELOAD_ENTITIES = 10,
 	QM_MOBILE_MENU_ACTION_RELOAD_HUD = 11,
@@ -44,8 +40,19 @@ std::string QmMobileMenuServerInfoSnapshot();
 int64_t QmMobileRequestResourceReload(int Action);
 // Request zero reads the current status without requiring a ticket.
 int QmMobileResourceReloadResult(int64_t Request);
+bool QmMobileCancelQueuedResourceReload(int64_t Request);
 void QmMobileFinishResourceReload(int64_t Request, bool Applied);
+enum EQmMobileQuickSetting
+{
+	QM_MOBILE_QUICK_FPS = 1 << 0,
+	QM_MOBILE_QUICK_MUTE = 1 << 1,
+	QM_MOBILE_QUICK_CHAT = 1 << 2,
+	QM_MOBILE_QUICK_ZEN = 1 << 3,
+	QM_MOBILE_QUICK_HIDE_HUD = 1 << 4,
+	QM_MOBILE_QUICK_VSYNC = 1 << 5,
+};
 int QmMobileQuickSettingsSnapshot();
+void QmMobileSetQuickSetting(int Flag, bool Enabled);
 bool QmMobileZenActive();
 int QmMobileRenderFps();
 void QmMobileSetRenderFps(int Fps);

@@ -9,6 +9,7 @@
 
 #include <csetjmp>
 #include <cstdlib>
+#include <memory>
 
 bool CByteBufferReader::Read(void *pData, size_t Size)
 {
@@ -134,7 +135,7 @@ static int PngliteIncompatibility(png_structp pPngStruct, png_infop pPngInfo)
 	return Result;
 }
 
-bool CImageLoader::LoadPng(CByteBufferReader &Reader, const char *pContextName, CImageInfo &Image, int &PngliteIncompatible)
+bool CImageLoader::LoadPng(CByteBufferReader &Reader, const char *pContextName, CImageInfo &Image, int &PngliteIncompatible, unsigned MaxDimension)
 {
 	CUserErrorStruct UserErrorStruct = {pContextName, {}};
 
@@ -150,23 +151,17 @@ bool CImageLoader::LoadPng(CByteBufferReader &Reader, const char *pContextName, 
 		return false;
 	}
 
-	png_infop pPngInfo = nullptr;
-	png_bytepp pRowPointers = nullptr;
-	int Height = 0; // ensure this is not undefined for the Cleanup function
+	// The decoder error callback longjmps. Store mutable cleanup state outside
+	// the setjmp frame so malformed input cannot invalidate the saved pointers.
+	struct SDecodeState
+	{
+		png_infop m_pInfo = nullptr;
+		std::vector<png_byte> m_vPixels;
+		std::vector<png_bytep> m_vRowPointers;
+	};
+	const auto pDecode = std::make_unique<SDecodeState>();
 	const auto &&Cleanup = [&]() {
-		if(pRowPointers != nullptr)
-		{
-			for(int y = 0; y < Height; ++y)
-			{
-				delete[] pRowPointers[y];
-			}
-		}
-		delete[] pRowPointers;
-		if(pPngInfo != nullptr)
-		{
-			png_destroy_info_struct(pPngStruct, &pPngInfo);
-		}
-		png_destroy_read_struct(&pPngStruct, nullptr, nullptr);
+		png_destroy_read_struct(&pPngStruct, &pDecode->m_pInfo, nullptr);
 	};
 	if(setjmp(UserErrorStruct.m_JmpBuf))
 	{
@@ -174,7 +169,8 @@ bool CImageLoader::LoadPng(CByteBufferReader &Reader, const char *pContextName, 
 		return false;
 	}
 
-	pPngInfo = png_create_info_struct(pPngStruct);
+	pDecode->m_pInfo = png_create_info_struct(pPngStruct);
+	const png_infop pPngInfo = pDecode->m_pInfo;
 	if(pPngInfo == nullptr)
 	{
 		Cleanup();
@@ -203,13 +199,18 @@ bool CImageLoader::LoadPng(CByteBufferReader &Reader, const char *pContextName, 
 	}
 
 	const int Width = png_get_image_width(pPngStruct, pPngInfo);
-	Height = png_get_image_height(pPngStruct, pPngInfo);
+	const int Height = png_get_image_height(pPngStruct, pPngInfo);
 	const png_byte BitDepth = png_get_bit_depth(pPngStruct, pPngInfo);
 	const int ColorType = png_get_color_type(pPngStruct, pPngInfo);
 
 	if(Width == 0 || Height == 0)
 	{
 		log_error("png", "image has width (%d) or height (%d) of 0.", Width, Height);
+		Cleanup();
+		return false;
+	}
+	if(MaxDimension != 0 && (static_cast<unsigned>(Width) > MaxDimension || static_cast<unsigned>(Height) > MaxDimension))
+	{
 		Cleanup();
 		return false;
 	}
@@ -246,13 +247,14 @@ bool CImageLoader::LoadPng(CByteBufferReader &Reader, const char *pContextName, 
 	const int BytesInRow = png_get_rowbytes(pPngStruct, pPngInfo);
 	dbg_assert(BytesInRow == Width * ColorChannelCount, "bytes in row incorrect.");
 
-	pRowPointers = new png_bytep[Height];
+	pDecode->m_vPixels.resize(static_cast<size_t>(Height) * BytesInRow);
+	pDecode->m_vRowPointers.resize(Height);
 	for(int y = 0; y < Height; ++y)
-	{
-		pRowPointers[y] = new png_byte[BytesInRow];
-	}
+		pDecode->m_vRowPointers[y] = pDecode->m_vPixels.data() + static_cast<size_t>(y) * BytesInRow;
 
-	png_read_image(pPngStruct, pRowPointers);
+	png_read_image(pPngStruct, pDecode->m_vRowPointers.data());
+	if(MaxDimension != 0)
+		png_read_end(pPngStruct, nullptr);
 
 	if(!Reader.Error())
 	{
@@ -260,10 +262,7 @@ bool CImageLoader::LoadPng(CByteBufferReader &Reader, const char *pContextName, 
 		Image.m_Height = Height;
 		Image.m_Format = ImageFormatFromChannelCount(ColorChannelCount);
 		Image.Allocate();
-		for(int y = 0; y < Height; ++y)
-		{
-			mem_copy(&Image.m_pData[y * BytesInRow], pRowPointers[y], BytesInRow);
-		}
+		mem_copy(Image.m_pData, pDecode->m_vPixels.data(), pDecode->m_vPixels.size());
 		PngliteIncompatible = PngliteIncompatibility(pPngStruct, pPngInfo);
 	}
 

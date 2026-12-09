@@ -21,13 +21,16 @@ import androidx.compose.ui.unit.dp
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.channels.OverlappingFileLockException
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -52,8 +55,6 @@ private data class WorkshopTexture(val key: String, val name: String, val author
 
 private const val TEXTURE_LIMIT = 12 * 1024 * 1024
 private const val RELOAD_SOUNDS = 15
-
-private enum class ResourceReload { Applied, Rejected, Unconfirmed }
 
 @Composable
 internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false) {
@@ -82,33 +83,12 @@ internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false) {
 					if(action == RELOAD_SOUNDS) assets.resolve("mobile-audio/active")
 					else assets.resolve("${TextureSlot.entries.first { it.reloadAction == action }.folder}/mobile.png")
 				}
-				if(liveSession && selection != null) {
-					check(ClientActivity.nativeResourceReloadResult(0) != 0) { "上一项资源仍在应用" }
-				}
-				val previous = if(liveSession && selection != null) withContext(Dispatchers.IO) {
-					if(selection.isFile) selection.inputStream().use { readAsset(it, TEXTURE_LIMIT) } else null
-				} else null
-				operation()
-				if(selection != null && reloadAction != null) {
-					val result = if(liveSession) {
-						notice = "正在应用到当前会话"
-						waitForResourceReload(reloadAction)
-					} else ResourceReload.Applied
-					when(result) {
-						ResourceReload.Applied -> {
-							if(reloadAction == RELOAD_SOUNDS) withContext(Dispatchers.IO) { pruneSoundPacks(selection) }
-							notice = if(liveSession) "已应用到当前会话" else "已保存，下次进入观战或回放时生效"
-						}
-						ResourceReload.Rejected -> {
-							withContext(Dispatchers.IO) {
-								if(previous != null) writeResource(selection, previous)
-								else check(!selection.exists() || selection.delete()) { "恢复上一个资源失败" }
-								if(reloadAction == RELOAD_SOUNDS) pruneSoundPacks(selection)
-							}
-							error("引擎未能应用资源，已恢复上一次选择")
-						}
-						ResourceReload.Unconfirmed -> notice = "资源已保存，当前会话的应用结果尚未确认"
-					}
+				if(selection == null || reloadAction == null) {
+					operation()
+				} else {
+					notice = if(liveSession) "正在校验并应用到当前会话" else "正在校验并保存"
+					applyResource(context, selection, reloadAction, liveSession, operation)
+					notice = if(liveSession) "已应用到当前会话" else "已保存，下次进入观战或回放时生效"
 				}
 			} catch(exception: CancellationException) {
 				throw exception
@@ -244,22 +224,48 @@ internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false) {
 	}
 }
 
-private suspend fun waitForResourceReload(action: Int): ResourceReload {
+private suspend fun applyResource(context: Context, selection: File, action: Int, liveSession: Boolean,
+	operation: suspend () -> Unit) = withContext(Dispatchers.IO + NonCancellable) {
+	// Both the lobby and the game can edit the same selection. Keep it locked until
+	// the engine has consumed it or the previous selection has been restored.
+	RandomAccessFile(context.filesDir.resolve("asset-selection.lock"), "rw").use { file ->
+		val lock = try {
+			file.channel.tryLock()
+		} catch(exception: OverlappingFileLockException) {
+			null
+		}
+		checkNotNull(lock) { "上一项资源仍在应用" }.use {
+			if(liveSession) check(ClientActivity.nativeResourceReloadResult(0) != 0) { "上一项资源仍在应用" }
+			val previous = if(liveSession && selection.isFile) {
+				selection.inputStream().use { readAsset(it, TEXTURE_LIMIT) }
+			} else null
+			operation()
+			if(liveSession && !waitForResourceReload(action)) {
+				if(previous != null) writeResource(selection, previous)
+				else check(!selection.exists() || selection.delete()) { "无法恢复上一个资源" }
+				if(action == RELOAD_SOUNDS) pruneSoundPacks(selection)
+				error("引擎未能应用资源，已恢复上一次选择")
+			}
+			if(action == RELOAD_SOUNDS) pruneSoundPacks(selection)
+		}
+	}
+}
+
+private suspend fun waitForResourceReload(action: Int): Boolean {
 	val request = ClientActivity.nativeRequestResourceReload(action)
-	if(request == 0L) return ResourceReload.Unconfirmed
-	val result = withTimeoutOrNull(20_000) {
+	if(request == 0L) return false
+	suspend fun awaitResult(): Int {
 		var status = ClientActivity.nativeResourceReloadResult(request)
 		while(status == 0) {
 			delay(100)
 			status = ClientActivity.nativeResourceReloadResult(request)
 		}
-		status
+		return status
 	}
-	return when(result) {
-		1 -> ResourceReload.Applied
-		-1 -> ResourceReload.Rejected
-		else -> ResourceReload.Unconfirmed
-	}
+	val result = withTimeoutOrNull(20_000) { awaitResult() }
+	if(result != null) return result == 1
+	if(ClientActivity.nativeCancelQueuedResourceReload(request)) return false
+	return awaitResult() == 1
 }
 
 private fun pruneSoundPacks(selection: File) {
@@ -407,9 +413,10 @@ private fun writeTexture(root: File, slot: TextureSlot, bytes: ByteArray) {
 		options.outWidth % slot.columns == 0 && options.outHeight % slot.rows == 0) {
 		"${slot.label}贴图的宽高必须分别是 ${slot.columns} 和 ${slot.rows} 的倍数，且不超过 4096 像素"
 	}
-	val decodeOptions = BitmapFactory.Options().apply { inSampleSize = 4 }
-	val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions) ?: error("PNG 贴图损坏")
-	decoded.recycle()
+	val requireRgba = slot != TextureSlot.Entities
+	check(SpectatorNative.validateTexture(bytes, slot.columns, slot.rows, requireRgba)) {
+		if(requireRgba) "贴图无法解码，或未使用带 Alpha 通道的 PNG 格式" else "引擎无法解码这张 PNG 贴图"
+	}
 	writeResource(root.resolve("${slot.folder}/mobile.png"), bytes)
 }
 

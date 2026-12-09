@@ -78,6 +78,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -284,8 +285,11 @@ internal fun ServersScreen(
 				if(refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
 			}
 			if(refreshError != null) {
-				Text("刷新失败 · $refreshError", Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+				Text("显示上次服务器列表 · $refreshError", Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
 					style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+			} else if(state.cached) {
+				Text("显示上次服务器列表", Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+					style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 			}
 		}
 		Box(Modifier.weight(1f)) {
@@ -476,8 +480,13 @@ fun FriendsScreen(
 	var profileMatch by remember(query) { mutableStateOf<FriendProfile?>(null) }
 	var officialMatch by remember(query) { mutableStateOf<FriendProfile?>(null) }
 	var officialLookupFailed by remember(query) { mutableStateOf(false) }
-	LaunchedEffect(query) {
+	var statsLookupFailed by remember(query) { mutableStateOf(false) }
+	var lookupAttempt by remember(query) { mutableIntStateOf(0) }
+	LaunchedEffect(query, lookupAttempt) {
 		if(query.isBlank()) return@LaunchedEffect
+		profileSearching = true
+		officialLookupFailed = false
+		statsLookupFailed = false
 		try {
 			delay(400)
 			kotlinx.coroutines.coroutineScope {
@@ -488,7 +497,11 @@ fun FriendsScreen(
 						officialLookupFailed = true
 					}
 				}
-				profileMatch = DdStatsClient.fetch(query)
+				try {
+					profileMatch = DdStatsClient.lookup(query)
+				} catch(exception: java.io.IOException) {
+					statsLookupFailed = true
+				}
 			}
 		} finally {
 			profileSearching = false
@@ -607,7 +620,7 @@ fun FriendsScreen(
 			}
 		} else if(visible.isEmpty() && matches.isEmpty() && offlineMatch == null) {
 			Box(modifier = Modifier.weight(1f)) {
-				if(officialLookupFailed) EmptyState("暂时无法查询玩家", "检查网络连接后重试")
+				if(officialLookupFailed || statsLookupFailed) ErrorState("部分玩家档案来源暂时不可用") { lookupAttempt++ }
 				else EmptyState("没有匹配的好友", "换个关键词或状态筛选")
 			}
 		} else {

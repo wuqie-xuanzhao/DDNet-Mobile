@@ -152,11 +152,11 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 	public static native void nativeSpectatorMenuAction(int action);
 	public static native byte[] nativeSpectatorMenuServerAddress();
 	public static native byte[] nativeSpectatorMenuServerInfo();
-	public static native boolean nativeSpectatorMenuHideHud();
-	public static native boolean nativeSpectatorMenuVsync();
 	public static native long nativeRequestResourceReload(int action);
 	public static native int nativeResourceReloadResult(long request);
+	public static native boolean nativeCancelQueuedResourceReload(long request);
 	public static native int nativeQuickSettings();
+	public static native void nativeSetQuickSetting(int flag, boolean enabled);
 	public static native int nativeRenderFps();
 	public static native void nativeSetRenderFps(int fps);
 	private static native void nativeSetWindowInsets(float left, float top, float right, float bottom);

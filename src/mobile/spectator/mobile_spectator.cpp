@@ -99,6 +99,8 @@ namespace
 	int s_ResourceAction = 0;
 	int s_ResourceResult = -2;
 	int s_QuickSettings = 0;
+	int s_PendingQuickMask = 0;
+	int s_PendingQuickValues = 0;
 	int s_RenderFps = 0;
 	std::optional<int> s_PendingRenderFps;
 	bool s_Zen = false;
@@ -119,11 +121,7 @@ namespace
 		return Action == QM_MOBILE_MENU_ACTION_TOGGLE_CONSOLE ||
 		       Action == QM_MOBILE_MENU_ACTION_DISCONNECT ||
 		       Action == QM_MOBILE_MENU_ACTION_TOGGLE_HIDE_HUD ||
-		       Action == QM_MOBILE_MENU_ACTION_TOGGLE_VSYNC
-#if defined(CONF_PLATFORM_ANDROID)
-		       || (Action >= QM_MOBILE_MENU_ACTION_TOGGLE_FPS && Action <= QM_MOBILE_MENU_ACTION_TOGGLE_ZEN)
-#endif
-			;
+		       Action == QM_MOBILE_MENU_ACTION_TOGGLE_VSYNC;
 	}
 
 	bool IsDemoActionValid(int Action)
@@ -204,6 +202,16 @@ int QmMobileResourceReloadResult(int64_t Request)
 	return Request == 0 || Request == s_ResourceRequest ? s_ResourceResult : -2;
 }
 
+bool QmMobileCancelQueuedResourceReload(int64_t Request)
+{
+	const std::lock_guard Lock(s_MobileMenuMutex);
+	if(Request != s_ResourceRequest || s_ResourceAction == 0)
+		return false;
+	s_ResourceAction = 0;
+	s_ResourceResult = -1;
+	return true;
+}
+
 void QmMobileFinishResourceReload(int64_t Request, bool Applied)
 {
 	const std::lock_guard Lock(s_MobileMenuMutex);
@@ -234,6 +242,8 @@ void QmMobileMenuClearActions()
 	s_MobileMenuActions.clear();
 #if defined(CONF_PLATFORM_ANDROID)
 	s_PendingRenderFps.reset();
+	s_PendingQuickMask = 0;
+	s_PendingQuickValues = 0;
 	s_ResourceAction = 0;
 	if(s_ResourceResult == 0)
 		s_ResourceResult = -2;
@@ -364,38 +374,50 @@ void CQmMobileSpectator::ProcessMenuActions()
 		{
 			Console()->ExecuteLine(g_Config.m_GfxVsync ? "gfx_vsync 0" : "gfx_vsync 1", IConsole::CLIENT_ID_UNSPECIFIED);
 		}
+	}
 #if defined(CONF_PLATFORM_ANDROID)
-		else if(Action == QM_MOBILE_MENU_ACTION_TOGGLE_FPS)
-			g_Config.m_ClShowfps = !g_Config.m_ClShowfps;
-		else if(Action == QM_MOBILE_MENU_ACTION_TOGGLE_MUTE)
+	int Mask;
+	int Values;
+	std::optional<int> Fps;
+	{
+		const std::lock_guard Lock(s_MobileMenuMutex);
+		Mask = std::exchange(s_PendingQuickMask, 0);
+		Values = std::exchange(s_PendingQuickValues, 0);
+		Fps = std::exchange(s_PendingRenderFps, std::nullopt);
+	}
+	if(Client()->State() == IClient::STATE_ONLINE || Client()->State() == IClient::STATE_DEMOPLAYBACK)
+	{
+		if(Mask & QM_MOBILE_QUICK_FPS)
+			g_Config.m_ClShowfps = (Values & QM_MOBILE_QUICK_FPS) != 0;
+		if(Mask & QM_MOBILE_QUICK_MUTE)
 		{
-			if(g_Config.m_SndVolume > 0)
+			if((Values & QM_MOBILE_QUICK_MUTE) && g_Config.m_SndVolume > 0)
 			{
 				s_VolumeBeforeMute = g_Config.m_SndVolume;
 				g_Config.m_SndVolume = 0;
 			}
-			else
+			else if(!(Values & QM_MOBILE_QUICK_MUTE) && g_Config.m_SndVolume == 0)
 				g_Config.m_SndVolume = s_VolumeBeforeMute;
 		}
-		else if(Action == QM_MOBILE_MENU_ACTION_TOGGLE_CHAT)
-			g_Config.m_ClShowChat = !g_Config.m_ClShowChat;
-		else if(Action == QM_MOBILE_MENU_ACTION_TOGGLE_ZEN)
-			s_Zen = !s_Zen;
-
-#endif
+		if(Mask & QM_MOBILE_QUICK_CHAT)
+			g_Config.m_ClShowChat = (Values & QM_MOBILE_QUICK_CHAT) != 0;
+		if(Mask & QM_MOBILE_QUICK_ZEN)
+			s_Zen = (Values & QM_MOBILE_QUICK_ZEN) != 0;
+		if(Mask & QM_MOBILE_QUICK_HIDE_HUD)
+			Console()->ExecuteLine(Values & QM_MOBILE_QUICK_HIDE_HUD ? "cl_spectate_hide_touch_controls 1" : "cl_spectate_hide_touch_controls 0", IConsole::CLIENT_ID_UNSPECIFIED);
+		if(Mask & QM_MOBILE_QUICK_VSYNC)
+			Console()->ExecuteLine(Values & QM_MOBILE_QUICK_VSYNC ? "gfx_vsync 1" : "gfx_vsync 0", IConsole::CLIENT_ID_UNSPECIFIED);
+		if(Fps)
+			g_Config.m_GfxRefreshRate = *Fps;
 	}
-#if defined(CONF_PLATFORM_ANDROID)
-	{
-		std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
-		if(s_PendingRenderFps)
-		{
-			g_Config.m_GfxRefreshRate = *s_PendingRenderFps;
-			s_PendingRenderFps.reset();
-		}
-		s_RenderFps = g_Config.m_GfxRefreshRate;
-		s_QuickSettings = (g_Config.m_ClShowfps ? 1 : 0) | (g_Config.m_SndVolume == 0 ? 2 : 0) |
-				  (g_Config.m_ClShowChat ? 4 : 0) | (s_Zen ? 8 : 0);
-	}
+	const std::lock_guard Lock(s_MobileMenuMutex);
+	s_RenderFps = g_Config.m_GfxRefreshRate;
+	s_QuickSettings = (g_Config.m_ClShowfps ? QM_MOBILE_QUICK_FPS : 0) |
+			  (g_Config.m_SndVolume == 0 ? QM_MOBILE_QUICK_MUTE : 0) |
+			  (g_Config.m_ClShowChat ? QM_MOBILE_QUICK_CHAT : 0) |
+			  (s_Zen ? QM_MOBILE_QUICK_ZEN : 0) |
+			  (g_Config.m_ClSpectateHideTouchControls ? QM_MOBILE_QUICK_HIDE_HUD : 0) |
+			  (g_Config.m_GfxVsync ? QM_MOBILE_QUICK_VSYNC : 0);
 #endif
 }
 
@@ -406,6 +428,15 @@ int QmMobileQuickSettingsSnapshot()
 	return s_QuickSettings;
 }
 
+void QmMobileSetQuickSetting(int Flag, bool Enabled)
+{
+	if(Flag < QM_MOBILE_QUICK_FPS || Flag > QM_MOBILE_QUICK_VSYNC || (Flag & (Flag - 1)) != 0)
+		return;
+	const std::lock_guard Lock(s_MobileMenuMutex);
+	s_PendingQuickMask |= Flag;
+	s_PendingQuickValues = (s_PendingQuickValues & ~Flag) | (Enabled ? Flag : 0);
+}
+
 bool QmMobileZenActive()
 {
 	return s_Zen;
@@ -414,7 +445,7 @@ bool QmMobileZenActive()
 int QmMobileRenderFps()
 {
 	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
-	return s_PendingRenderFps.value_or(s_RenderFps);
+	return s_RenderFps;
 }
 
 void QmMobileSetRenderFps(int Fps)
@@ -457,6 +488,7 @@ void CQmMobileSpectator::ProcessResourceReload()
 			CImageInfo Image;
 			const bool Valid = Graphics()->LoadPng(Image, aPath, IStorage::TYPE_SAVE) &&
 					   Image.m_Width <= 4096 && Image.m_Height <= 4096 &&
+					   (Action == QM_MOBILE_MENU_ACTION_RELOAD_ENTITIES || Graphics()->IsImageFormatRgba(aPath, Image)) &&
 					   Graphics()->CheckImageDivisibility(aPath, Image, Columns, Rows, false);
 			Image.Free();
 			if(!Valid)
@@ -1082,6 +1114,11 @@ void CQmMobileSpectator::PerformBack()
 {
 	CGameClient *pGameClient = GameClient();
 #if defined(CONF_PLATFORM_ANDROID)
+	if(pGameClient->m_Chat.IsActive() && Graphics()->IsScreenKeyboardShown())
+	{
+		Input()->StopTextInput();
+		return;
+	}
 	const bool QuickSecond = false;
 #else
 	const std::chrono::nanoseconds Now = time_get_nanoseconds();
@@ -1097,13 +1134,6 @@ void CQmMobileSpectator::PerformBack()
 		Ui()->ClosePopupMenus();
 		break;
 	case EQmMobileBackTarget::CHAT:
-#if defined(CONF_PLATFORM_ANDROID)
-		if(Graphics()->IsScreenKeyboardShown())
-		{
-			Input()->StopTextInput();
-			break;
-		}
-#endif
 		pGameClient->m_Chat.DisableMode();
 		break;
 	case EQmMobileBackTarget::SCOREBOARD:
@@ -1450,8 +1480,10 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 					GameClient()->m_Scoreboard.SetActive(false);
 			}
 		}
-		// 下滑关闭只认从面板顶部起手的手势：列表区域的竖向拖动是滚动，不能当成关闭。
+// 下滑关闭只认从面板顶部起手的手势：列表区域的竖向拖动是滚动，不能当成关闭。
+#if !defined(CONF_PLATFORM_ANDROID)
 		constexpr float SwipeStartZone = 0.30f;
+#endif
 		constexpr float SwipeCloseDistance = 0.12f;
 		for(auto It = vFingers.begin(); It != vFingers.end();)
 		{
@@ -1466,7 +1498,13 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 				m_ScoreboardOutsideMaxMove = 0.0f;
 				m_ScoreboardOutsidePressTime = time_get_nanoseconds();
 			}
-			if(Fresh && !m_ScoreboardSwipeFinger.has_value() && It->m_Position.y < SwipeStartZone)
+			if(Fresh && !m_ScoreboardSwipeFinger.has_value() && vFingers.size() == 1 &&
+#if defined(CONF_PLATFORM_ANDROID)
+				GameClient()->m_Scoreboard.MobileHeaderContains(It->m_Position)
+#else
+				It->m_Position.y < SwipeStartZone
+#endif
+			)
 			{
 				m_ScoreboardSwipeFinger = It->m_Finger;
 				m_ScoreboardSwipeStartY = It->m_Position.y;
@@ -1477,7 +1515,7 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 		{
 			const IInput::CTouchFinger SwipeFinger = m_ScoreboardSwipeFinger.value();
 			const auto SwipeIt = std::find_if(vFingers.begin(), vFingers.end(), [&](const IInput::CTouchFingerState &State) { return State.m_Finger == SwipeFinger; });
-			if(SwipeIt == vFingers.end())
+			if(SwipeIt == vFingers.end() || vFingers.size() != 1)
 				m_ScoreboardSwipeFinger.reset();
 			else if(SwipeIt->m_Position.y - m_ScoreboardSwipeStartY > SwipeCloseDistance)
 			{
@@ -1525,7 +1563,7 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 		{
 			const IInput::CTouchFinger SwipeFinger = m_EdgeSwipeFinger.value();
 			const auto SwipeIt = std::find_if(vFingers.begin(), vFingers.end(), [&](const IInput::CTouchFingerState &State) { return State.m_Finger == SwipeFinger; });
-			if(SwipeIt == vFingers.end())
+			if(SwipeIt == vFingers.end() || vFingers.size() != 1)
 			{
 				m_EdgeSwipeFinger.reset();
 			}

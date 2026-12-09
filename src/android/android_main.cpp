@@ -7,6 +7,7 @@
 #include <base/str.h>
 
 #include <engine/client/sound.h>
+#include <engine/gfx/image_loader.h>
 #include <engine/shared/demo.h>
 #include <engine/shared/linereader.h>
 
@@ -437,6 +438,28 @@ extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, 
 	return CSound::ValidateWV(vData.data(), Size);
 }
 
+extern "C" JNIEXPORT jboolean JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeValidateTexture)(
+	JNIEnv *pEnv, jobject Object, jbyteArray Data, jint Columns, jint Rows, jboolean RequireRgba)
+{
+	if(!Data || Columns <= 0 || Rows <= 0)
+		return false;
+	const jsize Size = pEnv->GetArrayLength(Data);
+	if(Size <= 0 || Size > 12 * 1024 * 1024)
+		return false;
+	std::vector<uint8_t> vData(Size);
+	pEnv->GetByteArrayRegion(Data, 0, Size, reinterpret_cast<jbyte *>(vData.data()));
+	if(pEnv->ExceptionCheck())
+		return false;
+	CImageInfo Image;
+	CByteBufferReader Reader(vData.data(), vData.size());
+	int PngliteIncompatible;
+	const bool Valid = CImageLoader::LoadPng(Reader, "Android resource import", Image, PngliteIncompatible, 4096) &&
+			   Image.m_Width % Columns == 0 && Image.m_Height % Rows == 0 &&
+			   (!RequireRgba || Image.m_Format == CImageInfo::FORMAT_RGBA);
+	Image.Free();
+	return Valid;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeValidateDemo)(JNIEnv *pEnv, jobject Object, jbyteArray Path)
 {
 	const std::string Filename = CopyUtf8(pEnv, Path);
@@ -643,10 +666,22 @@ extern "C" JNIEXPORT jint JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nat
 	return QmMobileResourceReloadResult(Request);
 }
 
+extern "C" JNIEXPORT jboolean JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeCancelQueuedResourceReload)(
+	JNIEnv *pEnv, jclass Clazz, jlong Request)
+{
+	return QmMobileCancelQueuedResourceReload(Request);
+}
+
 extern "C" JNIEXPORT jint JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeQuickSettings)(
 	JNIEnv *pEnv, jclass Class)
 {
 	return QmMobileQuickSettingsSnapshot();
+}
+
+extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSetQuickSetting)(
+	JNIEnv *pEnv, jclass Class, jint Flag, jboolean Enabled)
+{
+	QmMobileSetQuickSetting(Flag, Enabled == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuServerAddress)(
@@ -659,18 +694,6 @@ extern "C" JNIEXPORT jbyteArray JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JN
 	JNIEnv *pEnv, jclass Class)
 {
 	return BytesFromString(pEnv, QmMobileMenuServerInfoSnapshot());
-}
-
-extern "C" JNIEXPORT jboolean JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuHideHud)(
-	JNIEnv *pEnv, jclass Class)
-{
-	return QmMobileMenuHideHudSnapshot() ? JNI_TRUE : JNI_FALSE;
-}
-
-extern "C" JNIEXPORT jboolean JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuVsync)(
-	JNIEnv *pEnv, jclass Class)
-{
-	return QmMobileMenuVsyncSnapshot() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconConnect)(

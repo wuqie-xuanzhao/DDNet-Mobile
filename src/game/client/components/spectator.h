@@ -9,6 +9,15 @@
 #include <game/client/component.h>
 #include <game/client/ui.h>
 
+#if defined(CONF_PLATFORM_ANDROID)
+#include <generated/protocol.h>
+
+#include <mobile/spectator/mobile_player_list.h>
+
+#include <array>
+#include <string>
+#endif
+
 class CSpectator : public CComponent
 {
 	enum
@@ -27,7 +36,26 @@ class CSpectator : public CComponent
 
 	float m_MultiViewActivateDelay;
 #if defined(CONF_PLATFORM_ANDROID)
-	bool m_MobileDemoPickerAwaitRelease = false;
+	qm_mobile_spectator::CPlayerListTouch m_MobileListTouch;
+	float m_MobileScroll = 0.0f;
+	std::array<int, MAX_CLIENTS> m_aMobilePlayers{};
+	int m_MobilePlayerCount = 0;
+	int m_MobilePressedTarget = NO_SELECTION;
+	std::string m_MobilePressedName;
+
+	struct CMobileLayout
+	{
+		CUIRect m_Panel;
+		CUIRect m_Title;
+		CUIRect m_Close;
+		CUIRect m_FreeView;
+		CUIRect m_MultiView;
+		CUIRect m_Follow;
+		CUIRect m_Rows;
+	};
+	CMobileLayout MobileLayout();
+	int MobileTargetAt(const CMobileLayout &Layout, vec2 Position) const;
+	void RenderMobile(bool Opening);
 #endif
 
 	bool CanChangeSpectatorId();
@@ -55,6 +83,7 @@ public:
 	void SpectateClosest();
 #if defined(CONF_PLATFORM_ANDROID)
 	void OpenMobileDemoPicker();
+	bool OnTouchState(std::vector<IInput::CTouchFingerState> &vFingers) override;
 #endif
 
 	bool IsActive() const { return m_Active; }

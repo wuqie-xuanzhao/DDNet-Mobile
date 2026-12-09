@@ -351,6 +351,7 @@ private fun LobbyApp(
 	val pings = remember { mutableStateMapOf<String, Int?>() }
 	val pendingPings = remember { mutableMapOf<String, Int?>() }
 	val pingExpiry = remember { mutableMapOf<String, Long>() }
+	val measuredEndpoints = remember { mutableMapOf<String, String>() }
 	val serverListState = rememberLazyListState()
 	var nearbyServers by remember { mutableStateOf<List<String>>(emptyList()) }
 	suspend fun awaitServerListIdle() {
@@ -422,6 +423,9 @@ private fun LobbyApp(
 		refreshError = null
 		if(state is LobbyState.Error) state = LobbyState.Loading
 		try {
+			if(state is LobbyState.Loading) {
+				LobbyRepository.loadCached(context)?.let { state = LobbyState.Ready(it, cached = true) }
+			}
 			val loaded = LobbyRepository.load(context)
 			awaitServerListIdle()
 			state = LobbyState.Ready(loaded)
@@ -429,7 +433,12 @@ private fun LobbyApp(
 			throw exception
 		} catch(exception: Exception) {
 			val message = exception.message ?: "无法连接 DDNet 主服务器"
-			if(state is LobbyState.Ready) refreshError = message else state = LobbyState.Error(message)
+			val previous = state as? LobbyState.Ready
+			if(previous != null) {
+				awaitServerListIdle()
+				state = previous.copy(cached = true)
+				refreshError = message
+			} else state = LobbyState.Error(message)
 		} finally {
 			refreshing = false
 		}
@@ -446,6 +455,7 @@ private fun LobbyApp(
 	}
 	LaunchedEffect(currentTab) { frameMetrics?.startTab(currentTab.label) }
 	val snapshot = (state as? LobbyState.Ready)?.snapshot
+	val liveSnapshot = (state as? LobbyState.Ready)?.takeUnless { it.cached }?.snapshot
 	LaunchedEffect(Unit) {
 		withContext(Dispatchers.IO) { MapDifficultyCatalog.refresh(context.applicationContext) }
 	}
@@ -497,9 +507,9 @@ private fun LobbyApp(
 		}
 	}
 
-	val presenceMap by produceState(emptyMap<String, List<FriendPresence>>(), snapshot, friends) {
+	val presenceMap by produceState(emptyMap<String, List<FriendPresence>>(), liveSnapshot, friends) {
 		val entries = friends
-		value = withContext(Dispatchers.Default) { buildPresenceMap(snapshot?.servers.orEmpty(), entries) }
+		value = withContext(Dispatchers.Default) { buildPresenceMap(liveSnapshot?.servers.orEmpty(), entries) }
 	}
 	val serversByAddress = remember(snapshot) { snapshot?.servers.orEmpty().associateBy { it.address } }
 	fun join(server: ServerInfo, target: ServerClient? = null) {
@@ -523,6 +533,10 @@ private fun LobbyApp(
 			else -> emptyList()
 		}
 	}
+	val pingTargets = remember(pingAddresses, serversByAddress, favorites, recent) {
+		val bookmarkEndpoints = (recent + favorites).associate { it.key to it.address }
+		pingAddresses.map { key -> key to (serversByAddress[key]?.connectAddress ?: bookmarkEndpoints[key] ?: key) }
+	}
 
 	fun publishPings() {
 		if(pendingPings.isEmpty()) return
@@ -540,30 +554,41 @@ private fun LobbyApp(
 			}
 		}
 	}
-	LaunchedEffect(pingAddresses, pingGeneration) {
-		var lastPublish = 0L
-		val now = SystemClock.elapsedRealtime()
-		val bookmarkEndpoints = (favorites + recent).associate { it.key to it.address }
-		pingAddresses.filter { (pingExpiry[it] ?: 0L) <= now }.chunked(12).forEach { chunk ->
-			val results = coroutineScope {
-				chunk.map { address ->
-					async {
-						address to ServerPing.ping(serversByAddress[address]?.connectAddress ?: bookmarkEndpoints[address] ?: address)
-					}
-				}.awaitAll()
+	val lifecycle = LocalLifecycleOwner.current.lifecycle
+	LaunchedEffect(pingTargets, pingGeneration, lifecycle) {
+		if(pingTargets.isEmpty()) return@LaunchedEffect
+		lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+			for((key, endpoint) in pingTargets) {
+				if(measuredEndpoints.put(key, endpoint) != endpoint) {
+					pingExpiry.remove(key)
+					if(key in pings || key in pendingPings) pendingPings[key] = null
+				}
 			}
-			pendingPings.putAll(results)
-			val now = SystemClock.elapsedRealtime()
-			for((address, value) in results) pingExpiry[address] = now + (if(value == null) 30_000L else 180_000L)
-			if(!serverListState.isScrollInProgress && now - lastPublish >= 500) {
-				publishPings()
-				lastPublish = now
+			var lastPublish = 0L
+			while(true) {
+				val now = SystemClock.elapsedRealtime()
+				pingTargets.filter { (pingExpiry[it.first] ?: 0L) <= now }.chunked(12).forEach { chunk ->
+					for((key) in chunk) {
+						if(pings[key] != null || pendingPings[key] != null) pendingPings[key] = null
+					}
+					if(!serverListState.isScrollInProgress) publishPings()
+					val results = coroutineScope {
+						chunk.map { (key, endpoint) -> async { key to ServerPing.ping(endpoint) } }.awaitAll()
+					}
+					pendingPings.putAll(results)
+					val completedAt = SystemClock.elapsedRealtime()
+					for((key, value) in results) pingExpiry[key] = completedAt + if(value == null) 30_000L else 180_000L
+					if(!serverListState.isScrollInProgress && completedAt - lastPublish >= 500) {
+						publishPings()
+						lastPublish = completedAt
+					}
+				}
+				if(!serverListState.isScrollInProgress) publishPings()
+				val nextExpiry = pingTargets.minOf { (key) -> pingExpiry[key] ?: 0L }
+				delay((nextExpiry - SystemClock.elapsedRealtime()).coerceAtLeast(250L))
 			}
 		}
-		if(!serverListState.isScrollInProgress) publishPings()
 	}
-
-	val lifecycle = LocalLifecycleOwner.current.lifecycle
 	LaunchedEffect(currentTab, lifecycle) {
 		if(currentTab != LobbyTab.Friends) return@LaunchedEffect
 		lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -714,8 +739,8 @@ private fun LobbyApp(
 					importing = importing,
 					importResult = importResult,
 					onImport = { importFriends.launch(arrayOf("*/*")) },
-					presenceMap = presenceMap,
-					presenceKnown = snapshot != null,
+					presenceMap = if(liveSnapshot != null) presenceMap else emptyMap(),
+					presenceKnown = liveSnapshot != null,
 					profiles = profiles,
 					pings = pings,
 					onAddFriend = { name ->
@@ -735,7 +760,7 @@ private fun LobbyApp(
 						}
 						friendsStore.save(friends)
 					},
-					servers = snapshot?.servers.orEmpty(),
+					servers = liveSnapshot?.servers.orEmpty(),
 					onClearFriends = {
 						friends = emptyList()
 						friendsStore.save(friends)
@@ -770,6 +795,7 @@ private fun LobbyApp(
 					onClearPings = {
 						pendingPings.clear()
 						pingExpiry.clear()
+						measuredEndpoints.clear()
 						pings.clear()
 						pingGeneration++
 					},

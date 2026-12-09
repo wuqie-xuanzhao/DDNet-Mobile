@@ -11,11 +11,13 @@ import android.graphics.Paint
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.AtomicFile
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -87,10 +89,11 @@ fun supportedRefreshRates(context: Context): List<Int> {
 sealed interface LobbyState {
 	data object Loading : LobbyState
 	data class Error(val message: String) : LobbyState
-	data class Ready(val snapshot: LobbySnapshot) : LobbyState
+	data class Ready(val snapshot: LobbySnapshot, val cached: Boolean = false) : LobbyState
 }
 
 object LobbyRepository {
+	private const val MAX_SNAPSHOT_BYTES = 32L * 1024 * 1024
 	private val KNOWN_COMMUNITIES = mapOf(
 		"ddnet" to "DDraceNetwork",
 		"kog" to "King of Gores",
@@ -103,8 +106,37 @@ object LobbyRepository {
 
 	suspend fun load(context: Context): LobbySnapshot = withContext(Dispatchers.IO) {
 		val body = SpectatorNative.fetchServerList() ?: throw IOException("无法连接 DDNet 主服务器")
-		parse(body, MapDifficultyCatalog.cached(context))
+		val snapshot = parse(body.toString(Charsets.UTF_8), MapDifficultyCatalog.cached(context))
+		val cache = snapshotFile(context)
+		try {
+			val output = cache.startWrite()
+			try {
+				output.write(body)
+				cache.finishWrite(output)
+			} catch(exception: IOException) {
+				cache.failWrite(output)
+			}
+		} catch(_: IOException) {
+			// A cache write failure should not discard a fresh list.
+		}
+		snapshot
 	}
+
+	suspend fun loadCached(context: Context): LobbySnapshot? = withContext(Dispatchers.IO) {
+		try {
+			val body = snapshotFile(context).openRead().use { input ->
+				if(input.channel.size() !in 1..MAX_SNAPSHOT_BYTES) return@withContext null
+				input.readBytes()
+			}
+			parse(body.toString(Charsets.UTF_8), MapDifficultyCatalog.cached(context))
+		} catch(exception: CancellationException) {
+			throw exception
+		} catch(_: Exception) {
+			null
+		}
+	}
+
+	private fun snapshotFile(context: Context) = AtomicFile(context.cacheDir.resolve("last-server-list.json"))
 
 	private fun parse(body: String, difficulties: MapDifficultyCatalog): LobbySnapshot {
 		val root = JSONObject(body)
@@ -122,7 +154,7 @@ object LobbyRepository {
 
 		val counts = HashMap<String, Int>()
 		val online = HashMap<String, Int>()
-		val serverArray = root.optJSONArray("servers") ?: JSONArray()
+		val serverArray = root.getJSONArray("servers")
 		val servers = ArrayList<ServerInfo>(serverArray.length())
 		for(i in 0 until serverArray.length()) {
 			val item = serverArray.optJSONObject(i) ?: continue
@@ -226,9 +258,16 @@ data class FriendProfile(
 
 object DdStatsClient {
 	private const val PLAYER_URL = "https://ddstats.tw/player/json?player="
+	private const val MAX_PROFILE_BYTES = 2 * 1024 * 1024
 	private val LastSeenDate = Regex("^\\d{4}-\\d{2}-\\d{2}$")
 
-	suspend fun fetch(name: String): FriendProfile? = withContext(Dispatchers.IO) {
+	suspend fun fetch(name: String): FriendProfile? = try {
+		lookup(name)
+	} catch(_: IOException) {
+		null
+	}
+
+	suspend fun lookup(name: String): FriendProfile? = withContext(Dispatchers.IO) {
 		if(name.isBlank()) return@withContext null
 		val encoded = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
 		val connection = (URL(PLAYER_URL + encoded).openConnection() as HttpURLConnection).apply {
@@ -240,11 +279,23 @@ object DdStatsClient {
 		}
 		try {
 			val code = connection.responseCode
-			if(code !in 200..299) return@withContext null
-			val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+			if(code == 404) return@withContext null
+			if(code !in 200..299) throw IOException("DDStats HTTP $code")
+			val body = connection.inputStream.use { input ->
+				val output = ByteArrayOutputStream()
+				val buffer = ByteArray(8192)
+				while(true) {
+					ensureActive()
+					val count = input.read(buffer)
+					if(count < 0) break
+					if(output.size() + count > MAX_PROFILE_BYTES) throw IOException("DDStats 档案响应过大")
+					output.write(buffer, 0, count)
+				}
+				output.toString(Charsets.UTF_8.name())
+			}
 			parseProfile(body, name)
-		} catch(exception: Exception) {
-			null
+		} catch(exception: org.json.JSONException) {
+			throw IOException("DDStats 档案格式错误", exception)
 		} finally {
 			connection.disconnect()
 		}
@@ -714,7 +765,7 @@ internal object SpectatorNative {
 		result.toString(Charsets.UTF_8).takeIf(String::isNotEmpty)
 	}
 
-	fun fetchServerList(): String? = nativeFetchServerList()?.toString(Charsets.UTF_8)
+	fun fetchServerList(): ByteArray? = nativeFetchServerList()
 
 	@Synchronized
 	fun initializeSettings(frameRate: Int, autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
@@ -845,9 +896,12 @@ internal object SpectatorNative {
 	fun rconPlayersComplete(): Boolean = nativeSpectatorRconPlayersComplete(handle)
 
 	fun validateSound(data: ByteArray): Int = nativeValidateSound(data)
+	fun validateTexture(data: ByteArray, columns: Int, rows: Int, requireRgba: Boolean): Boolean =
+		nativeValidateTexture(data, columns, rows, requireRgba)
 	fun validateDemo(path: String): Boolean = nativeValidateDemo(path.toByteArray(Charsets.UTF_8))
 
 	private external fun nativeValidateSound(data: ByteArray): Int
+	private external fun nativeValidateTexture(data: ByteArray, columns: Int, rows: Int, requireRgba: Boolean): Boolean
 	private external fun nativeValidateDemo(path: ByteArray): Boolean
 	private external fun nativeSpectatorCreate(): Long
 	private external fun nativeLookupPlayer(name: ByteArray): ByteArray?

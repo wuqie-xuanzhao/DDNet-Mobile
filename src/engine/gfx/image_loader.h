@@ -47,7 +47,7 @@ public:
 		PNGLITE_FILTER_TYPE = 1 << 4,
 	};
 
-	static bool LoadPng(CByteBufferReader &Reader, const char *pContextName, CImageInfo &Image, int &PngliteIncompatible);
+	static bool LoadPng(CByteBufferReader &Reader, const char *pContextName, CImageInfo &Image, int &PngliteIncompatible, unsigned MaxDimension = 0);
 	static bool LoadPng(IOHANDLE File, const char *pFilename, CImageInfo &Image, int &PngliteIncompatible);
 
 	static bool SavePng(CByteBufferWriter &Writer, const CImageInfo &Image);
