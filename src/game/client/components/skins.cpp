@@ -4,6 +4,7 @@
 #include "skins.h"
 
 #include <base/dbg.h>
+#include <base/hash.h>
 #include <base/log.h>
 #include <base/math.h>
 #include <base/str.h>
@@ -995,8 +996,21 @@ bool CSkins::CSkinDownloadJob::Abort()
 
 void CSkins::CSkinDownloadJob::Run()
 {
-	const char *pBaseUrl = g_Config.m_ClDownloadCommunitySkins != 0 ? g_Config.m_ClSkinCommunityDownloadUrl : g_Config.m_ClSkinDownloadUrl;
+	const bool Community = g_Config.m_ClDownloadCommunitySkins != 0;
+	DownloadFrom(Community ? g_Config.m_ClSkinCommunityDownloadUrl : g_Config.m_ClSkinDownloadUrl);
+#if defined(CONF_PLATFORM_ANDROID)
+	if(Community && m_NotFound && State() != IJob::STATE_ABORTED)
+	{
+		m_Data.m_Info.Free();
+		m_Data.m_InfoGrayscale.Free();
+		m_NotFound = false;
+		DownloadFrom(g_Config.m_ClSkinDownloadUrl);
+	}
+#endif
+}
 
+void CSkins::CSkinDownloadJob::DownloadFrom(const char *pBaseUrl)
+{
 	char aEscapedName[256];
 	EscapeUrl(aEscapedName, m_aName);
 
@@ -1004,7 +1018,13 @@ void CSkins::CSkinDownloadJob::Run()
 	str_format(aUrl, sizeof(aUrl), "%s%s.png", pBaseUrl, aEscapedName);
 
 	char aPathReal[IO_MAX_PATH_LENGTH];
+#if defined(CONF_PLATFORM_ANDROID)
+	char aSource[SHA256_MAXSTRSIZE];
+	sha256_str(sha256(pBaseUrl, str_length(pBaseUrl)), aSource, sizeof(aSource));
+	str_format(aPathReal, sizeof(aPathReal), "downloadedskins/%s-%s.png", aSource, m_aName);
+#else
 	str_format(aPathReal, sizeof(aPathReal), "downloadedskins/%s.png", m_aName);
+#endif
 
 	const CTimeout Timeout{10000, 0, 8192, 10};
 	const size_t MaxResponseSize = 10 * 1024 * 1024; // 10 MiB
@@ -1031,6 +1051,7 @@ void CSkins::CSkinDownloadJob::Run()
 			{
 				if(State() == IJob::STATE_ABORTED)
 				{
+					free(pPngData);
 					return;
 				}
 				m_pSkins->LoadSkinData(m_aName, m_Data);

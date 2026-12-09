@@ -27,7 +27,12 @@
 namespace
 {
 
-	constexpr const char *SERVER_LIST_URL = "https://master1.ddnet.org/ddnet/15/servers.json";
+	constexpr const char *SERVER_LIST_URLS[] = {
+		"https://master1.ddnet.org/ddnet/15/servers.json",
+		"https://master2.ddnet.org/ddnet/15/servers.json",
+		"https://master3.ddnet.org/ddnet/15/servers.json",
+		"https://master4.ddnet.org/ddnet/15/servers.json",
+	};
 	constexpr size_t MAX_RESPONSE_SIZE = 32U * 1024U * 1024U;
 	constexpr int MAX_ATTEMPTS = 2;
 	constexpr int RETRY_DELAY_MS = 500;
@@ -49,6 +54,7 @@ namespace
 	struct SCurlBody
 	{
 		std::string m_Data;
+		size_t m_Limit;
 		bool m_TooLarge = false;
 	};
 
@@ -61,7 +67,7 @@ namespace
 	{
 		SCurlBody *pBody = static_cast<SCurlBody *>(pUser);
 		const size_t Total = Size * Count;
-		if(Total > MAX_RESPONSE_SIZE || pBody->m_Data.size() > MAX_RESPONSE_SIZE - Total)
+		if(Total > pBody->m_Limit || pBody->m_Data.size() > pBody->m_Limit - Total)
 		{
 			pBody->m_TooLarge = true;
 			return 0;
@@ -73,7 +79,7 @@ namespace
 	int CurlProgressCallback(void *pUser, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
 	{
 		const SCurlTransferState *pState = static_cast<const SCurlTransferState *>(pUser);
-		return pState->m_pCancel->load(std::memory_order_acquire) ? 1 : 0;
+		return pState->m_pCancel && pState->m_pCancel->load(std::memory_order_acquire) ? 1 : 0;
 	}
 #endif
 
@@ -234,9 +240,26 @@ void CQmServerBrowserService::Run()
 
 bool CQmServerBrowserService::Fetch(std::string *pBody, std::string *pError)
 {
+	return qm_spectator_api::FetchServerList(&m_Cancel, pBody, pError);
+}
+
+bool qm_spectator_api::FetchServerList(const std::atomic<bool> *pCancel, std::string *pBody, std::string *pError)
+{
+	for(const char *pUrl : SERVER_LIST_URLS)
+	{
+		if(pCancel && pCancel->load(std::memory_order_acquire))
+			break;
+		if(FetchJson(pUrl, MAX_RESPONSE_SIZE, 5000, pCancel, pBody, pError))
+			return true;
+	}
+	return false;
+}
+
+bool qm_spectator_api::FetchJson(const char *pUrl, size_t Limit, long TimeoutMs, const std::atomic<bool> *pCancel, std::string *pBody, std::string *pError)
+{
 	pBody->clear();
 #if defined(CONF_PLATFORM_EMSCRIPTEN)
-	*pError = "server browser HTTP is not available on this platform";
+	*pError = "spectator HTTP is not available on this platform";
 	return false;
 #else
 	if(!EnsureCurlInit())
@@ -252,22 +275,22 @@ bool CQmServerBrowserService::Fetch(std::string *pBody, std::string *pError)
 		return false;
 	}
 
-	SCurlBody Body;
-	SCurlTransferState TransferState{&m_Cancel};
+	SCurlBody Body{{}, Limit};
+	SCurlTransferState TransferState{pCancel};
 	char aError[CURL_ERROR_SIZE] = "";
 
 	curl_slist *pHeaders = curl_slist_append(nullptr, "Accept: application/json");
 
-	curl_easy_setopt(pCurl, CURLOPT_URL, SERVER_LIST_URL);
+	curl_easy_setopt(pCurl, CURLOPT_URL, pUrl);
 	curl_easy_setopt(pCurl, CURLOPT_USERAGENT, "DDNet-Mobile/1.0 (spectator-api)");
 	curl_easy_setopt(pCurl, CURLOPT_ACCEPT_ENCODING, "");
 	curl_easy_setopt(pCurl, CURLOPT_FOLLOWLOCATION, 1L);
 	curl_easy_setopt(pCurl, CURLOPT_MAXREDIRS, 3L);
-	curl_easy_setopt(pCurl, CURLOPT_CONNECTTIMEOUT_MS, 10000L);
-	curl_easy_setopt(pCurl, CURLOPT_TIMEOUT_MS, 20000L);
+	curl_easy_setopt(pCurl, CURLOPT_CONNECTTIMEOUT_MS, std::min(10000L, TimeoutMs));
+	curl_easy_setopt(pCurl, CURLOPT_TIMEOUT_MS, TimeoutMs);
 	curl_easy_setopt(pCurl, CURLOPT_LOW_SPEED_LIMIT, 1L);
 	curl_easy_setopt(pCurl, CURLOPT_LOW_SPEED_TIME, 10L);
-	curl_easy_setopt(pCurl, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(MAX_RESPONSE_SIZE));
+	curl_easy_setopt(pCurl, CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(Limit));
 	curl_easy_setopt(pCurl, CURLOPT_NOSIGNAL, 1L);
 	curl_easy_setopt(pCurl, CURLOPT_SSL_VERIFYPEER, 1L);
 	curl_easy_setopt(pCurl, CURLOPT_SSL_VERIFYHOST, 2L);
@@ -302,14 +325,14 @@ bool CQmServerBrowserService::Fetch(std::string *pBody, std::string *pError)
 	}
 	curl_easy_cleanup(pCurl);
 
-	if(Result == CURLE_ABORTED_BY_CALLBACK && m_Cancel.load(std::memory_order_acquire))
+	if(Result == CURLE_ABORTED_BY_CALLBACK && pCancel && pCancel->load(std::memory_order_acquire))
 	{
 		*pError = "request cancelled";
 		return false;
 	}
 	if(Body.m_TooLarge)
 	{
-		*pError = "server list response too large";
+		*pError = "HTTP response too large";
 		return false;
 	}
 	if(Result != CURLE_OK)

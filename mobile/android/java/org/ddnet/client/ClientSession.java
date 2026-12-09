@@ -18,7 +18,7 @@ final class ClientSession {
 	static final String SKIN_URL = "session.skinUrl";
 	static final String LANGUAGE_FILE = "session.languageFile";
 	static final String BACKEND = "session.backend";
-	static final String GAME_OPTIONS = "session.gameOptions";
+	static final String GAME_OPTIONS = "session.gameOptionsV1";
 	static final String ADMIN_TOKEN = "session.adminToken";
 	public static final String THEME_MODE = "ddnet.themeMode";
 	public static final String DYNAMIC_COLOR = "ddnet.dynamicColor";

@@ -8,13 +8,18 @@ import android.view.Surface;
 import android.view.View;
 import android.view.SurfaceHolder;
 import android.view.WindowManager;
+import androidx.activity.result.ActivityResultRegistry;
+import androidx.activity.result.ActivityResultRegistryOwner;
+import androidx.activity.result.contract.ActivityResultContract;
+import androidx.core.app.ActivityOptionsCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import org.libsdl.app.SDLActivity;
 import java.nio.charset.StandardCharsets;
 
-public class ClientActivity extends SDLActivity {
+public class ClientActivity extends SDLActivity implements ActivityResultRegistryOwner {
+	static native byte[] nativePlayerTeams();
 
 	private static final int COMMAND_RESTART_APP = SDLActivity.COMMAND_USER + 1;
 	static final int RESULT_CONNECTION_FAILED = RESULT_FIRST_USER;
@@ -24,11 +29,19 @@ public class ClientActivity extends SDLActivity {
 	private SpectatorOverlay spectatorOverlay;
 	private boolean sessionReady;
 	private boolean endingSession;
+	private static final long CONNECTION_IDLE_MS = 15_000L;
+	private final ActivityResultRegistry activityResults = new ActivityResultRegistry() {
+		@Override
+		public <I, O> void onLaunch(int requestCode, ActivityResultContract<I, O> contract, I input, ActivityOptionsCompat options) {
+			startActivityForResult(contract.createIntent(ClientActivity.this, input), requestCode,
+				options == null ? null : options.toBundle());
+		}
+	};
 	private final Handler handler = new Handler(Looper.getMainLooper());
 	private final Runnable connectionTimeout = () -> {
 		if(!sessionReady) {
 			nativeSpectatorMenuAction(2);
-			finishFailedConnection("15 秒内未能进入观战。请检查网络或服务器地址。");
+			finishFailedConnection("连接或加载已停滞 15 秒。请检查网络后重试。");
 		}
 	};
 
@@ -56,7 +69,7 @@ public class ClientActivity extends SDLActivity {
 			getWindow().setAttributes(layout);
 		}
 		if(mSurface != null && getIntent().getStringExtra(ClientSession.SERVER) != null)
-			handler.postDelayed(connectionTimeout, 15000);
+			handler.postDelayed(connectionTimeout, CONNECTION_IDLE_MS);
 		requestHighRefreshRate();
 		installWindowInsets();
 		if(mSurface != null) {
@@ -141,6 +154,8 @@ public class ClientActivity extends SDLActivity {
 	public static native byte[] nativeSpectatorMenuServerInfo();
 	public static native boolean nativeSpectatorMenuHideHud();
 	public static native boolean nativeSpectatorMenuVsync();
+	public static native long nativeRequestResourceReload(int action);
+	public static native int nativeResourceReloadResult(long request);
 	public static native int nativeQuickSettings();
 	public static native int nativeRenderFps();
 	public static native void nativeSetRenderFps(int fps);
@@ -203,9 +218,19 @@ public class ClientActivity extends SDLActivity {
 		});
 	}
 
+	public void markConnectionProgress() {
+		runOnUiThread(() -> {
+			if(sessionReady || endingSession || isFinishing() || isDestroyed()) return;
+			handler.removeCallbacks(connectionTimeout);
+			handler.postDelayed(connectionTimeout, CONNECTION_IDLE_MS);
+		});
+	}
+
 	private void finishFailedConnection(String message) {
 		if(isFinishing() || isDestroyed() || endingSession) return;
 		endingSession = true;
+		handler.removeCallbacks(connectionTimeout);
+		getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 		Intent retry = new Intent(getIntent());
 		retry.putExtra(CONNECTION_ERROR, message);
 		setResult(RESULT_CONNECTION_FAILED, retry);
@@ -263,6 +288,17 @@ public class ClientActivity extends SDLActivity {
 	public void onBackPressed() {
 		if(spectatorOverlay != null) spectatorOverlay.onBackPressed();
 		else super.onBackPressed();
+	}
+
+	@Override
+	public ActivityResultRegistry getActivityResultRegistry() {
+		return activityResults;
+	}
+
+	@Override
+	protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+		if(!activityResults.dispatchResult(requestCode, resultCode, data))
+			super.onActivityResult(requestCode, resultCode, data);
 	}
 
 }

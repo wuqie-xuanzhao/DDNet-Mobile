@@ -11,7 +11,7 @@
 
 - 引擎层：`src/engine/client/client.cpp` 读取平台会话参数并连接/回放；移动端禁止唤起 `CMenus` 与 `CEditor`，断线或退出直接回大厅。
 - 移动观战层：`src/mobile/spectator/`。`CQmMobileSpectator` 负责触控、返回栈、计分板、投票条；`mobile_menu.h` 定义原生菜单动作队列；`rcon_session.*` 是 RCON 客户端；HUD `MENU` 只投递原生动作。
-- 桥接层：`src/mobile/spectator/spectator_api.h` 是纯 C ABI v1（opaque `QmSpectator`、状态码、五组接口 `ServerBrowser` / `Friends` / `SpectateSession` / `Settings` / `RconSession`）。当前已实现 `Settings`、异步 Ping、`RconSession`；`ServerBrowser`、`Friends` 仍返回 `UNSUPPORTED`。
+- 桥接层：`src/mobile/spectator/spectator_api.h` 提供 C ABI v1。Android 已调用设置、异步 Ping、RCON、官方好友精确查询和主服务器列表请求。大厅负责解析列表、展示和在线好友匹配。
 - Android 壳：`LobbyActivity`（竖屏 Compose，主进程）+ `ClientActivity`（横屏 SDL，`:client_process`）。原生菜单挂载到游戏窗口，`LiveAdminProvider` 让从管理台打开的横屏会话复用大厅中的 RCON 鉴权连接。
 - HarmonyOS 壳：`EntryAbility` 大厅 + `GameAbility`（`:game`，`landscape`）。NAPI 仍是 `src/harmonyos/session.*`（`prepareSession` + `pingServer`），尚未迁到统一 C ABI。
 - iOS 壳：单进程 SwiftUI 覆盖 SDL，`src/ios/ios_main.h` 回调；1.1 再纳入发布与验收。
@@ -98,6 +98,7 @@ $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
 ## 验证环境
 
 - Android：模拟器 `emulator-5554`（x86_64），用 `-Abi x86_64` 构建与安装；模拟器结果不能等同于真实设备的手感与性能结论。
+- Android 本地开发和模拟器回归使用 Debug，真机验收使用 Release。
 - HarmonyOS：MatePad 平板 `39HUN24612G02832`，无锁屏密码；hdc 在 `D:\DevEco Studio\sdk\default\openharmony\toolchains\hdc.exe`。
 - 构建与自动化测试由 Agent 完成；视觉、触控手感、真机生命周期最终由用户确认。
 - 验证完必须 `force-stop`，不要让游戏在后台长时间亮屏耗电。
@@ -179,8 +180,8 @@ iOS：
 - 平板在「电脑模式」下系统会忽略应用旋转策略；横竖屏结论必须在普通手机 / 平板模式下验证。
 - `EngineAssets.ets` 的热更新需要递增 `ASSET_SCHEMA`，只改 `versionCode` 也可触发；哨兵已包含 `data/game.png`、`data/mapres`、`data/skins/default.png`、`data/skins7`。
 - `CPacker` 构造函数不会调用 `Reset()`；栈上新建后必须显式 `Reset()`。RCON 曾在鸿蒙因未初始化 `m_pCurrent` 直接 SIGTRAP。
-- RCON 不发送 `NETMSG_CLIENTVER`：它是 UUID 消息，依赖大厅进程从未初始化的 `g_UuidManager`，会触发 `PackUuid` 断言；该消息只影响服务端版本统计，不参与握手。
-- 7.x 皮肤资源已打包，但原生大厅头像只支持 0.6 `data/skins/*.png`，0.7 部件皮肤不支持；0.6 自定义颜色已按 body / feet 分区调制。
+- Android RCON 使用已注册的 `g_UuidManager` 发送 `NETMSG_CLIENTVER`，沿用官方客户端的识别流程。其他平台当前保持原握手路径。
+- 大厅头像产品范围为 0.6 图集 `data/skins/*.png`，按 body / feet 分区调制颜色。游戏引擎继续负责会话内皮肤绘制。
 - 鸿蒙大厅头像固定走官方 `skins.ddnet.org`；设置里的「他人皮肤来源」只影响引擎内下载。官方库没有的皮肤（如 `洛天依` 返回 404）会回退 `default`，Android 同样如此。
 - Android `SkinRepository` 的远程皮肤名需要先清洗再编码，空格要转 `%20` 而不是 `+`。
 - Compose `LazyColumn` 预取 + 复杂 item 曾触发 reuse 崩溃；修掉 HSL 崩溃后未复现。若再现，优先给该列表禁用 prefetch。
@@ -214,7 +215,7 @@ iOS：
 ### 0. 参考与外部接口
 
 - [x] 参考客户端固定为 `E:\Coding\DDNet\QmClient`（`https://github.com/wxj881027/QmClient`）；皮肤/工坊重点看 `src/game/client/components/menus_settings_assets.cpp`、`settings_resource_jobs.*`、`assets_resource_registry.*`。
-- [ ] 对齐 QmClient：全局 ID 搜索、无外框 Tee Hero、ddstats.tw 皮肤源、0.6/0.7 回退、Workshop 贴图/音效重载。
+- [x] Android 参照 QmClient 接入官方精确 ID 查询、无外框 Tee Hero、DDStats 皮肤源、工坊贴图和本地音效包会话内重载。
 - Kazumi 参考（自带 GitHub / 镜像双源 + SHA-256 校验 + 临时文件落盘）：
   - `https://github.com/predidit/kazumi`
   - `https://github.com/predidit/kazumi/blob/main/lib/services/update/auto_updater.dart`
@@ -251,7 +252,7 @@ iOS：
 
 ### C. 好友
 
-- [ ] 顶部按名字/ID 全局搜索（参考 QmClient）；结果显示是否已添加，并给一键添加按钮。
+- [x] Android 好友页搜索公开列表中的在线玩家，DDStats 与官方档案提供离线精确 ID 查询。结果显示已添加状态并提供一键添加。
 - [x] Android 好友头像无外框，绘制时先使用内置 `default`。
 - [x] Android 好友离线资料走 DDStats，在线时保存皮肤和配色。
 - [x] Android 一键进入好友所在服务器，连续查找目标并跟随，手动切换视角取消自动跟随。支持置顶与复制 ID。
@@ -270,7 +271,8 @@ iOS：
 - [x] Android 独立竖屏 RCON 页使用 `IP:Port` 和密码，沿用 C ABI `RconSession`。
 - [x] Android 保存常用管理服务器的别名、地址和可选的本地加密密码，已保存密码的项目可一键登录。
 - [x] Android 纯管理态提供玩家 ID 和名字、踢出/封禁/禁言/移入观战、原始命令、服务器输出及手动重试。
-- [ ] 纯管理态队伍数据与重连体验：官方 `status` 输出没有队伍字段。已保存密码的服务器可从列表重新登录，临时连接重试需重新输入密码。
+- [x] Android 断线后可直接重试，匹配的已保存密码在点击时解密；鉴权失败时支持手工更正密码。临时连接重试需重新输入密码。
+- [x] Android 横屏 RCON 从同服游戏快照按玩家 ID 和名字补充队伍。纯管理态沿用官方 `status` 提供的字段。
 - [x] Android 管理列表从 RCON `status` 取玩家 ID 和姓名，头像走 DDStats 和皮肤缓存。
 - [x] Android 「查看实时画面」进入横屏观战，管理浮层复用大厅的 RCON 连接。
 - [ ] 纯管理态聊天待定。RCON 不提供聊天历史；已有实时画面时通过游戏窗口聊天。
@@ -279,14 +281,15 @@ iOS：
 ### F. 设置
 
 - [x] Android 可设置玩家名和战队。
-- [ ] 外观与语言：M3 动态取色 + 手动选色（鸿蒙用原生语义色）；全量游戏语言，默认跟随系统（`cl_languagefile`）。
-- [ ] 显示：帧率、垂直同步、图形后端（Vulkan / Metal / GLES，标注重启生效；Android 仅 Vulkan/GLES）、显示 FPS（`cl_showfps`）。
-- [ ] 皮肤显示：仅官方 / 社区 / 自定义 / ddstats.tw；按需下载 + 本地磁盘 LRU；0.6 优先，仅 0.7 服才用 0.7。
-- [ ] 资源与声音：贴图导入 + Workshop（WebP 预览 / PNG 下载）、音效包导入 + Workshop、主/环境/音效/UI 音量。
+- [x] Android 外观与语言：M3 动态取色、手动选色、随包游戏语言，默认跟随系统。
+- [x] Android 显示：屏幕刷新率、渲染帧率、垂直同步、图形后端 Vulkan/GLES（下次进入会话生效）及 FPS 显示。
+- [ ] 皮肤显示：仅官方 / 社区 / 自定义 / ddstats.tw；按需下载 + 本地磁盘 LRU。大厅头像统一走 0.6 图集。
+- [x] Android 资源与声音：当前贴图预览、分类工坊、PNG 导入与校验下载、DDNet 实体层、本地 WavPack ZIP、恢复默认、横屏会话内重载及主/环境/音效/UI 音量。
+- [x] 音效包支持本地 ZIP 导入与恢复默认。工坊提供贴图。
 - [x] Android 可设置昵称、战队、他人钩索辅助线、非同队玩家、聊天框、击杀提示和地图高细节。
 - [x] Android 提供触控 HUD 显隐、单指拖动、双指缩放和自动录制设置。
 - [x] Android 分项显示地图、皮肤、Workshop 缓存和自动录制占用，可逐项清理或全部清理。
-- [ ] 关于（独立页）：DDNet Mobile 1.0、作者 DYL、应用说明、自动更新（GitHub Releases + 镜像 + 系统代理）。
+- [x] Android 关于页：版本、作者 DYL、说明及更新入口。更新支持 GitHub Releases、镜像及系统代理。
 - [x] Android 普通进服默认进入自由视角，好友跟随入口携带玩家目标。
 
 ### G. 横屏观战与系统增强
@@ -309,8 +312,8 @@ iOS：
 
 ### I. 更新策略
 
-- [ ] 程序本体（外壳 + C++ 引擎）整包更新：GitHub Releases + 镜像源 + 系统代理；不做 `.so`/Framework 分离热更。
-- [ ] 参考 Kazumi：`UpdateDownloadSource` 双源、`mirror_download_url` 字段、SHA-256 校验、临时目录下载后原子替换、缓存命中复用。
+- [x] Android 支持 GitHub Releases 和镜像通过系统网络下载整包更新。
+- [x] Android 支持 `mirror_download_url`、SHA-256 校验、临时文件原子替换和校验后复用缓存。签名覆盖安装单列到 M7 验收。
 - [ ] 贴图/音效/皮肤走在线按需缓存更新，单独校验与清理。
 - [ ] iOS 1.1 走 App Store。
 
@@ -327,7 +330,10 @@ iOS：
 - [x] Android M1 信息架构：五个大厅入口、直进观战、独立管理台与设置重组。
 - [x] Android M2 服务器：直连、收藏、超时与重试。
 - [x] Android M3 回放：自动录制、导入、文件关联、控制条。
-- [ ] M4 好友：全局搜索、Hero 卡、默认皮肤、复制 ID。
-- [ ] M5 设置 + 资源/音效工坊 + 存储清理。
-- [ ] M6 ESC/HUD：引擎聊天、横屏快捷设置、禅模式、WakeLock 与真机窗口验收。
-- [ ] M7 更新与发布：镜像、签名、真机门禁。
+- [x] Android M4 好友：公开服务器玩家搜索、官方与 DDStats 精确 ID 查询、Hero 卡、默认皮肤、复制 ID。
+- [x] Android M5 设置、贴图工坊、本地音效包和存储清理。
+- [x] Android M6 引擎聊天、横屏快捷设置、观战与回放禅模式、常亮策略。模拟器回放入口闭环已验证。
+- [ ] M6 Android 计分板与旁观选人重排：沿用引擎状态与绘制，参考 QmClient 的固定表头、稳定行高和滚动布局，适配触控及高密度名单。
+- [ ] M6 真机窗口验收：挖孔、输入法、RCON 和高密度旁观 HUD。
+- [x] Android M7 更新通道、镜像、完整 APK 校验与安装入口。模拟器已识别 GitHub 预览版。
+- [ ] M7 发布验收：下载校验闭环、发行签名覆盖安装和真机门禁。

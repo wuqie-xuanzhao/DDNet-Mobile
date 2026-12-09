@@ -75,11 +75,11 @@ Checked items have Android implementation paths. Builds, compatibility and devic
 
 - [x] Information architecture: Servers, Friends, Demos, Admin and Settings. Community filters live under Servers, and tapping a server joins directly.
 - [x] Servers: manual `IP:Port` entry, favourites and recent sessions, 15-second join timeout with retry or back to lobby.
-- [ ] Friends: global name/ID search; frameless Tee hero with `default` fallback; follow, pin, copy ID; offline profiles.
+- [x] Friends: online player search, exact ID lookup in DDNet and DDStats, frameless 0.6 Tee avatars, follow, pin, and copy ID.
 - [x] Demos: Android auto-record and retention settings, `.demo` import and file association, ±5-second controls and a player view selector.
 - [ ] Admin: portrait headless admin + "view live"; player skins and chat console reuse.
 - [ ] Settings: M3 colors, full language list, Vulkan/GLES, FPS, skin source, spectator visuals, volume, storage cleanup.
-- [ ] Assets: Android can import textures and sound packs, preview Workshop textures as WebP, and verify PNG downloads. Online sound packs and in-game reloading remain open.
+- [x] Assets: Android previews the active texture, filters DDNet entity textures, checks Workshop PNG downloads, imports local textures and sound packs, and reloads resources in-session.
 - [ ] Landscape: SafeArea, drag camera, scrollable chat, quick panel (FPS/mute/chat/zen), WakeLock.
 - [ ] Updates: Android checks GitHub Releases at startup. About can download the whole APK from GitHub or a configured mirror, verify it and open the system installer. Release acceptance remains open.
 

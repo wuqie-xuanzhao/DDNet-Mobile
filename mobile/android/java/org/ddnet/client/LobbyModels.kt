@@ -91,8 +91,6 @@ sealed interface LobbyState {
 }
 
 object LobbyRepository {
-	private const val MASTER_URL = "https://master1.ddnet.org/ddnet/15/servers.json"
-
 	private val KNOWN_COMMUNITIES = mapOf(
 		"ddnet" to "DDraceNetwork",
 		"kog" to "King of Gores",
@@ -104,24 +102,8 @@ object LobbyRepository {
 	)
 
 	suspend fun load(context: Context): LobbySnapshot = withContext(Dispatchers.IO) {
-		parse(fetch(), MapDifficultyCatalog.cached(context))
-	}
-
-	private fun fetch(): String {
-		val connection = (URL(MASTER_URL).openConnection() as HttpURLConnection).apply {
-			connectTimeout = 10_000
-			readTimeout = 20_000
-			requestMethod = "GET"
-			setRequestProperty("Accept", "application/json")
-			setRequestProperty("User-Agent", "DDNet-Mobile-MVP/0.2")
-		}
-		try {
-			val code = connection.responseCode
-			if(code !in 200..299) throw IOException("主服务器返回 HTTP $code")
-			return connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-		} finally {
-			connection.disconnect()
-		}
+		val body = SpectatorNative.fetchServerList() ?: throw IOException("无法连接 DDNet 主服务器")
+		parse(body, MapDifficultyCatalog.cached(context))
 	}
 
 	private fun parse(body: String, difficulties: MapDifficultyCatalog): LobbySnapshot {
@@ -244,7 +226,7 @@ data class FriendProfile(
 
 object DdStatsClient {
 	private const val PLAYER_URL = "https://ddstats.tw/player/json?player="
-	private const val DATE_PATTERN = "^\\d{4}-\\d{2}-\\d{2}$"
+	private val LastSeenDate = Regex("^\\d{4}-\\d{2}-\\d{2}$")
 
 	suspend fun fetch(name: String): FriendProfile? = withContext(Dispatchers.IO) {
 		if(name.isBlank()) return@withContext null
@@ -277,8 +259,7 @@ object DdStatsClient {
 		for(i in 0 until info.length()) {
 			val entry = info.optJSONObject(i) ?: continue
 			if(entry.optString("name") != name) continue
-			val date = entry.optString("last_seen")
-			if(!Regex(DATE_PATTERN).matches(date)) continue
+			val date = entry.optString("last_seen").takeIf(LastSeenDate::matches).orEmpty()
 			val seconds = entry.optLong("seconds_played", 0L)
 			if(best == null || date > bestDate || (date == bestDate && seconds > bestSeconds)) {
 				best = entry
@@ -286,7 +267,7 @@ object DdStatsClient {
 				bestSeconds = seconds
 			}
 		}
-		val selected = best ?: return FriendProfile(name, fetchedAt = System.currentTimeMillis())
+		val selected = best ?: return null
 		return FriendProfile(
 			name = name,
 			lastSeen = bestDate,
@@ -321,6 +302,21 @@ object SkinRepository {
 	private val cache = android.util.LruCache<String, SkinAtlas>(96)
 	private val missing = android.util.LruCache<String, Long>(256)
 	private var defaultAtlas: SkinAtlas? = null
+	private var bundledNames: Map<String, String>? = null
+
+	private fun skinNameKey(name: String): String = name.lowercase(Locale.ROOT)
+
+	@Synchronized
+	private fun bundledSkinName(context: Context, name: String): String {
+		val names = bundledNames ?: runCatching {
+			context.assets.list(SKIN_ASSET_DIR).orEmpty()
+				.filter { it.endsWith(".png") }
+				.map { it.dropLast(4) }
+				.sortedWith(compareBy<String> { it.none { char -> char in 'A'..'Z' } }.thenBy { it })
+				.distinctBy(::skinNameKey).associateBy(::skinNameKey)
+		}.getOrDefault(emptyMap()).also { bundledNames = it }
+		return names[skinNameKey(name)] ?: name
+	}
 
 	@Synchronized
 	internal fun placeholder(context: Context): SkinAtlas? {
@@ -331,13 +327,14 @@ object SkinRepository {
 
 	suspend fun load(context: Context, skinName: String, needGrayscale: Boolean, offlineProfile: Boolean = false): SkinAtlas? {
 		val name = sanitize(skinName) ?: return null
-		val key = if(offlineProfile) "ddstats:$name" else name
+		val identity = skinNameKey(name)
+		val key = if(offlineProfile) "ddstats:$identity" else identity
 		cache.get(key)?.let { atlas ->
 			if(!needGrayscale || atlas.grayscale != null) return atlas
 		}
 		return withContext(Dispatchers.IO) {
 			val bitmap = loadUserSkin(context, name)
-				?: loadBundled(context, name)
+				?: loadBundled(context, bundledSkinName(context, name))
 				?: loadRemote(context, name, if(offlineProfile) DDSTATS_SKIN_URL else SKIN_URL)
 				?: if(offlineProfile) loadRemote(context, name, SKIN_URL) else null
 			if(bitmap == null) return@withContext null
@@ -356,7 +353,7 @@ object SkinRepository {
 			.asSequence()
 			.mapNotNull { it.toLocalSkin(SkinSource.USER) }
 			.sortedBy { it.name.lowercase(Locale.ROOT) }
-			.forEach { skins[it.name] = it }
+			.forEach { skins.putIfAbsent(skinNameKey(it.name), it) }
 
 		val bundled = try {
 			context.assets.list(SKIN_ASSET_DIR).orEmpty()
@@ -374,7 +371,7 @@ object SkinRepository {
 			}
 			.sortedBy { it.name.lowercase(Locale.ROOT) }
 			.forEach { skin ->
-				if(!skins.containsKey(skin.name)) skins[skin.name] = skin
+				skins.putIfAbsent(skinNameKey(skin.name), skin)
 			}
 
 		skins.values.sortedWith(
@@ -420,8 +417,8 @@ object SkinRepository {
 			} finally {
 				temporary.delete()
 			}
-			cache.remove(importedName)
-			cache.remove("ddstats:$importedName")
+			cache.remove(skinNameKey(importedName))
+			cache.remove("ddstats:${skinNameKey(importedName)}")
 			Result.success(importedName)
 		} catch(exception: CancellationException) {
 			throw exception
@@ -438,8 +435,8 @@ object SkinRepository {
 		if(target.parentFile != root || !target.isFile) return@withContext false
 		val deleted = target.delete()
 		if(deleted) {
-			cache.remove(safeName)
-			cache.remove("ddstats:$safeName")
+			cache.remove(skinNameKey(safeName))
+			cache.remove("ddstats:${skinNameKey(safeName)}")
 		}
 		deleted
 	}
@@ -483,8 +480,13 @@ object SkinRepository {
 	}
 
 	private fun loadUserSkin(context: Context, name: String): Bitmap? {
-		val file = userSkinDir(context)?.resolve("$name.png") ?: return null
-		if(!file.isFile) return null
+		val directory = userSkinDir(context) ?: return null
+		val file = directory.resolve("$name.png").takeIf(File::isFile)
+			?: directory.listFiles()?.asSequence()
+				?.filter { it.isFile && it.extension.equals("png", ignoreCase = true) &&
+					skinNameKey(it.nameWithoutExtension) == skinNameKey(name) }
+				?.minWithOrNull(compareBy<File> { it.nameWithoutExtension.none { char -> char in 'A'..'Z' } }.thenBy { it.name })
+			?: return null
 		return try {
 			file.inputStream().use { stream -> BitmapFactory.decodeStream(stream) }
 		} catch(exception: Exception) {
@@ -622,7 +624,9 @@ object SkinRepository {
 	private fun uniqueSkinName(folder: File, baseName: String): String {
 		var candidate = baseName
 		var suffix = 2
-		while(File(folder, "$candidate.png").exists()) {
+		val existing = folder.listFiles().orEmpty().filter { it.extension.equals("png", ignoreCase = true) }
+			.mapTo(HashSet()) { skinNameKey(it.nameWithoutExtension) }
+		while(skinNameKey(candidate) in existing) {
 			val stem = baseName.take(MAX_SKIN_NAME_LENGTH - 8).trim().trimEnd('.')
 			candidate = "$stem ($suffix)"
 			suffix++
@@ -703,6 +707,15 @@ internal object SpectatorNative {
 	}
 	private var settingsInitialized = false
 
+	suspend fun lookupPlayer(name: String): String? = withContext(Dispatchers.IO) {
+		val bytes = name.toByteArray(Charsets.UTF_8)
+		if(bytes.size !in 1..128) return@withContext null
+		val result = nativeLookupPlayer(bytes) ?: throw IOException("无法查询 DDNet 官方档案")
+		result.toString(Charsets.UTF_8).takeIf(String::isNotEmpty)
+	}
+
+	fun fetchServerList(): String? = nativeFetchServerList()?.toString(Charsets.UTF_8)
+
 	@Synchronized
 	fun initializeSettings(frameRate: Int, autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
 		if(!settingsInitialized) {
@@ -775,6 +788,7 @@ internal object SpectatorNative {
 		val name: String,
 		val address: String,
 		val client: String,
+		val team: Int? = null,
 	)
 
 	fun rconConnect(address: String, timeoutMs: Int = 5_000): Int =
@@ -830,7 +844,14 @@ internal object SpectatorNative {
 
 	fun rconPlayersComplete(): Boolean = nativeSpectatorRconPlayersComplete(handle)
 
+	fun validateSound(data: ByteArray): Int = nativeValidateSound(data)
+	fun validateDemo(path: String): Boolean = nativeValidateDemo(path.toByteArray(Charsets.UTF_8))
+
+	private external fun nativeValidateSound(data: ByteArray): Int
+	private external fun nativeValidateDemo(path: ByteArray): Boolean
 	private external fun nativeSpectatorCreate(): Long
+	private external fun nativeLookupPlayer(name: ByteArray): ByteArray?
+	private external fun nativeFetchServerList(): ByteArray?
 	private external fun nativeSpectatorDestroy(handle: Long)
 	private external fun nativeSpectatorSettingsInit(
 		handle: Long,

@@ -218,6 +218,8 @@ QmSpectatorStatus qm_spectator_server_browser_ping_cancel(QmSpectatorPingRequest
 void qm_spectator_server_browser_ping_destroy(QmSpectatorPingRequest *p_request);
 
 /* Friends */
+/* Blocking exact-ID lookup against the official public DDNet player directory. Use a worker thread. */
+QmSpectatorStatus qm_spectator_friends_lookup_player(const char *p_name, char *p_out, uint32_t capacity);
 QmSpectatorStatus qm_spectator_friends_snapshot(const QmSpectator *p_self, QmSpectatorFriendsSnapshot *p_out);
 /* Command payloads:
  * ADD: utf8_value = name, flags bit QM_SPECTATOR_FRIEND_FLAG_PINNED.

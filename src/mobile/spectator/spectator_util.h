@@ -4,6 +4,7 @@
 #include <base/net.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <string>
@@ -11,6 +12,8 @@
 
 namespace qm_spectator_api
 {
+	bool FetchJson(const char *pUrl, size_t Limit, long TimeoutMs, const std::atomic<bool> *pCancel, std::string *pBody, std::string *pError);
+	bool FetchServerList(const std::atomic<bool> *pCancel, std::string *pBody, std::string *pError);
 
 	template<size_t N>
 	void CopyString(char (&Out)[N], const std::string &Value)

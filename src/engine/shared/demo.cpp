@@ -1314,6 +1314,11 @@ void CDemoPlayer::GetDemoName(char *pBuffer, size_t BufferSize) const
 
 bool CDemoPlayer::GetDemoInfo(IStorage *pStorage, IConsole *pConsole, const char *pFilename, int StorageType, CDemoHeader *pDemoHeader, CTimelineMarkers *pTimelineMarkers, CMapInfo *pMapInfo, IOHANDLE *pFile, char *pErrorMessage, size_t ErrorMessageSize) const
 {
+	return ReadDemoInfo(pStorage->OpenFile(pFilename, IOFLAG_READ, StorageType), pConsole, pDemoHeader, pTimelineMarkers, pMapInfo, pFile, pErrorMessage, ErrorMessageSize);
+}
+
+bool CDemoPlayer::ReadDemoInfo(IOHANDLE File, IConsole *pConsole, CDemoHeader *pDemoHeader, CTimelineMarkers *pTimelineMarkers, CMapInfo *pMapInfo, IOHANDLE *pFile, char *pErrorMessage, size_t ErrorMessageSize)
+{
 	mem_zero(pDemoHeader, sizeof(CDemoHeader));
 	mem_zero(pTimelineMarkers, sizeof(CTimelineMarkers));
 	pMapInfo->m_aName[0] = '\0';
@@ -1321,7 +1326,6 @@ bool CDemoPlayer::GetDemoInfo(IStorage *pStorage, IConsole *pConsole, const char
 	pMapInfo->m_Crc = 0;
 	pMapInfo->m_Size = 0;
 
-	IOHANDLE File = pStorage->OpenFile(pFilename, IOFLAG_READ, StorageType);
 	if(!File)
 	{
 		if(pErrorMessage != nullptr)

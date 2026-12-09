@@ -129,7 +129,7 @@ internal class SpectatorOverlay(
 	fun onBackPressed() = onBackPressedDispatcher.onBackPressed()
 }
 
-private enum class SpectatorPage { Menu, Server, Settings, Admin }
+private enum class SpectatorPage { Menu, Server, Settings, Resources, Admin }
 
 @Composable
 private fun SpectatorMenuOverlay(
@@ -146,12 +146,20 @@ private fun SpectatorMenuOverlay(
 		if(page == SpectatorPage.Menu) onDismiss()
 		else page = SpectatorPage.Menu
 	}
-	BackHandler(enabled = page != SpectatorPage.Admin) { back() }
+	BackHandler(enabled = page != SpectatorPage.Admin && page != SpectatorPage.Resources) { back() }
+	if(page == SpectatorPage.Resources) {
+		Surface(Modifier.fillMaxSize()) {
+			Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+				ResourceScreen(onBack = { page = SpectatorPage.Settings }, liveSession = true)
+			}
+		}
+		return
+	}
 	if(page == SpectatorPage.Admin) {
 		Surface(Modifier.fillMaxSize()) {
 			Box(Modifier.fillMaxSize().safeDrawingPadding()) {
 				when {
-					adminToken.isNullOrEmpty() -> AdminWorkspace(onExit = ::back, initialAddress = serverAddress)
+					adminToken.isNullOrEmpty() -> AdminWorkspace(onExit = ::back, initialAddress = serverAddress, liveGame = true)
 					else -> LiveAdminWorkspace(adminToken, serverAddress, onExit = ::back)
 				}
 			}
@@ -179,7 +187,10 @@ private fun SpectatorMenuOverlay(
 					Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
 						verticalArrangement = Arrangement.spacedBy(4.dp)) {
 						when(page) {
-							SpectatorPage.Settings -> SpectatorSettings()
+							SpectatorPage.Settings -> {
+								SpectatorMenuItem("资源与工坊") { page = SpectatorPage.Resources }
+								SpectatorSettings()
+							}
 							SpectatorPage.Server -> SpectatorServerInfo()
 							else -> {
 								if(!demo) SpectatorMenuItem("服务器信息") { page = SpectatorPage.Server }

@@ -289,6 +289,7 @@ private:
 		void Run() override REQUIRES(!m_Lock);
 
 	private:
+		void DownloadFrom(const char *pBaseUrl) REQUIRES(!m_Lock);
 		CLock m_Lock;
 		std::shared_ptr<IHttpRequest> m_pGetRequest GUARDED_BY(m_Lock);
 	};

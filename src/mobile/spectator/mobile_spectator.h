@@ -26,11 +26,13 @@ class CQmMobileSpectator : public CComponent
 	void RenderMobileVoteBar(const SQmMobileVoteBarLayout &Layout);
 	// 落在投票条上的手指归它所有，不参与镜头拖动；只在新按下时投一次。
 	std::vector<IInput::CTouchFinger> m_vVoteBarFingers;
+	std::vector<IInput::CTouchFinger> m_vPreviousTouchFingers;
 	// 计分板打开时的下滑关闭：从面板顶部区域起手、向下滑过阈值即关闭。
 	std::optional<IInput::CTouchFinger> m_ScoreboardSwipeFinger;
 	// 面板外的候选点击：抬起时才判定，滑动不关闭（避免吃掉三指截图等系统手势）。
 	std::optional<IInput::CTouchFinger> m_ScoreboardOutsideFinger;
 	vec2 m_ScoreboardOutsideStart{};
+	float m_ScoreboardOutsideMaxMove = 0.0f;
 	std::chrono::nanoseconds m_ScoreboardOutsidePressTime{};
 	float m_ScoreboardSwipeStartY = 0.0f;
 	// 左边缘右滑 = 返回；800ms 内再滑一次 = 退出确认。
@@ -83,10 +85,12 @@ class CQmMobileSpectator : public CComponent
 	};
 	SQmAndroidDemoBarLayout AndroidDemoBarLayout(vec2 Screen) const;
 	void RenderAndroidDemoBar(const vec2 &Screen);
+	void RenderZenMenu(const vec2 &Screen);
 	void HandleAndroidDemoBarTouch(std::vector<IInput::CTouchFingerState> &vFingers, const vec2 &Screen);
 	bool AndroidLoadingOverlayVisible() const;
 	SQmAndroidLoadingLayout AndroidLoadingLayout(vec2 Screen) const;
-	void RenderAndroidLoadingOverlay(const vec2 &Screen);
+	void RenderAndroidLoadingOverlay(const vec2 &Screen, const char *pCaption = nullptr, const char *pContent = nullptr, std::optional<float> StageProgress = std::nullopt);
+	void HandleAndroidChatScroll(std::vector<IInput::CTouchFingerState> &vFingers);
 	void HandleAndroidLoadingTouch(std::vector<IInput::CTouchFingerState> &vFingers, const vec2 &Screen);
 	std::vector<IInput::CTouchFinger> m_vDemoBarPreviousFingers;
 	std::vector<IInput::CTouchFinger> m_vDemoBarFingers;
@@ -102,12 +106,18 @@ class CQmMobileSpectator : public CComponent
 	void PerformAction(int Action);
 	// 原生浮层动作只在这里消费，保证 Client()/GameClient() 始终在游戏线程访问。
 	void ProcessMenuActions();
+#if defined(CONF_PLATFORM_ANDROID)
+	void ProcessResourceReload();
+#endif
 	// 原生 demo 控制条动作同样只在游戏线程消费。
 	void ProcessDemoActions();
 	void UpdateMobileDemoSnapshot();
 	void UpdateMobileGameStatus();
 
 public:
+#if defined(CONF_PLATFORM_ANDROID)
+	void RenderAndroidLoadingStage(const char *pCaption, const char *pContent, std::optional<float> Progress);
+#endif
 	int Sizeof() const override { return sizeof(*this); }
 	void OnReset() override;
 	void OnRelease() override { m_Touch.Cancel(); }

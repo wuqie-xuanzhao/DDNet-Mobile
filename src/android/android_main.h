@@ -7,7 +7,28 @@
 #endif
 
 #include <string>
+#include <utility>
 #include <vector>
+
+enum class EAndroidGameOption
+{
+	Fps = 1,
+	Nameplates = 2,
+	Clan = 3,
+	HookGuide = 4,
+	OtherTeams = 5,
+	Chat = 6,
+	KillFeed = 7,
+	HighDetail = 8,
+	AutoDemo = 9,
+	AutoDemoLimit = 10,
+	MainVolume = 11,
+	AmbientVolume = 12,
+	EffectsVolume = 13,
+	UiVolume = 14,
+	ShowMotd = 15,
+	RenderFps = 16,
+};
 
 struct CAndroidSession
 {
@@ -25,7 +46,7 @@ struct CAndroidSession
 	bool m_HideHud = false;
 	bool m_Vsync = false;
 	std::string m_Backend;
-	std::vector<int> m_vGameOptions;
+	std::vector<std::pair<EAndroidGameOption, int>> m_vGameOptions;
 };
 
 const CAndroidSession &AndroidSession();
@@ -86,6 +107,7 @@ void RestartAndroidApp();
  */
 void FinishAndroidApp(const char *pReason);
 void QmAndroidMarkSessionReady();
+void QmAndroidMarkConnectionProgress();
 
 /**
  * Shows the native in-game spectator menu overlay.

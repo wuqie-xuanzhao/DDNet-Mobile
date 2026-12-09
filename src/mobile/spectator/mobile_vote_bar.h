@@ -21,12 +21,12 @@ struct SQmMobileVoteBarLayout
 	float m_ButtonFontSize = 11.0f;
 };
 
-inline SQmMobileVoteBarLayout QmMobileVoteBarLayout(vec2 Screen)
+inline SQmMobileVoteBarLayout QmMobileVoteBarLayout(const CUIRect &Area)
 {
 	SQmMobileVoteBarLayout Layout{};
-	const float Width = std::min(Screen.x * 0.72f, 520.0f);
+	const float Width = std::min(Area.w * 0.72f, 520.0f);
 	const float Height = 86.0f;
-	Layout.m_Panel = {(Screen.x - Width) * 0.5f, 10.0f, Width, Height};
+	Layout.m_Panel = {Area.Center().x - Width * 0.5f, Area.y + 10.0f, Width, Height};
 
 	CUIRect Body = Layout.m_Panel;
 	Body.Margin(8.0f, &Body);

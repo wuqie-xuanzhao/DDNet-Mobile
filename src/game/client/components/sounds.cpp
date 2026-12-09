@@ -12,7 +12,11 @@
 #include <engine/sound.h>
 #if defined(CONF_PLATFORM_ANDROID)
 #include <base/io.h>
+
 #include <engine/storage.h>
+
+#include <mobile/spectator/mobile_menu.h>
+
 #include <cstring>
 #endif
 
@@ -23,9 +27,18 @@
 #include <game/client/gameclient.h>
 #include <game/localization.h>
 
-CSoundLoading::CSoundLoading(CGameClient *pGameClient, bool Render) :
+CSoundLoading::CSoundLoading(CGameClient *pGameClient, bool Render
+#if defined(CONF_PLATFORM_ANDROID)
+	,
+	bool StageForReload
+#endif
+	) :
 	m_pGameClient(pGameClient),
 	m_Render(Render)
+#if defined(CONF_PLATFORM_ANDROID)
+	,
+	m_StageForReload(StageForReload)
+#endif
 {
 	Abortable(true);
 }
@@ -61,12 +74,26 @@ void CSoundLoading::Run()
 				char aPath[256];
 				str_format(aPath, sizeof(aPath), "assets/mobile-audio/%s/%s", aPack, pFilename + 6);
 				if(m_pGameClient->Storage()->FileExists(aPath, IStorage::TYPE_SAVE))
+				{
 					Id = m_pGameClient->Sound()->LoadWV(aPath, IStorage::TYPE_SAVE);
+					if(Id < 0 && m_StageForReload)
+						return;
+				}
 			}
 #endif
 			if(Id < 0)
 				Id = m_pGameClient->Sound()->LoadWV(pFilename);
-			g_pData->m_aSounds[s].m_aSounds[i].m_Id = Id;
+			auto &Sample = g_pData->m_aSounds[s].m_aSounds[i];
+#if defined(CONF_PLATFORM_ANDROID)
+			if(m_StageForReload)
+			{
+				if(Id < 0)
+					return;
+				m_vStagedSamples.emplace_back(&Sample, Id);
+			}
+			else
+#endif
+				Sample.m_Id = Id;
 			// try to render a frame
 			if(m_Render)
 				m_pGameClient->m_Menus.RenderLoading(pLoadingCaption, pLoadingContent, 0);
@@ -75,7 +102,39 @@ void CSoundLoading::Run()
 		if(m_Render)
 			m_pGameClient->m_Menus.RenderLoading(pLoadingCaption, pLoadingContent, 1);
 	}
+#if defined(CONF_PLATFORM_ANDROID)
+	m_Staged = m_StageForReload;
+#endif
 }
+
+#if defined(CONF_PLATFORM_ANDROID)
+bool CSoundLoading::FinishStagedSamples(bool Commit)
+{
+	const bool Applied = Commit && m_Staged;
+	for(const auto &[pSample, Id] : m_vStagedSamples)
+	{
+		if(Applied)
+		{
+			m_pGameClient->Sound()->UnloadSample(pSample->m_Id);
+			pSample->m_Id = Id;
+		}
+		else
+			m_pGameClient->Sound()->UnloadSample(Id);
+	}
+	m_vStagedSamples.clear();
+	return Applied;
+}
+
+void CSounds::RequestReload(int64_t Request)
+{
+	if(m_ReloadRequest != 0 || !Sound()->IsSoundEnabled())
+	{
+		QmMobileFinishResourceReload(Request, false);
+		return;
+	}
+	m_ReloadRequest = Request;
+}
+#endif
 
 void CSounds::UpdateChannels()
 {
@@ -176,6 +235,20 @@ void CSounds::OnRender()
 		else
 			return;
 	}
+
+#if defined(CONF_PLATFORM_ANDROID)
+	if(m_pReloadJob && m_pReloadJob->State() == IJob::STATE_DONE)
+	{
+		const bool Applied = m_pReloadJob->FinishStagedSamples(QmMobileResourceReloadResult(m_ReloadRequest) == 0);
+		m_pReloadJob.reset();
+		QmMobileFinishResourceReload(std::exchange(m_ReloadRequest, 0), Applied);
+	}
+	if(m_ReloadRequest != 0 && !m_pReloadJob)
+	{
+		m_pReloadJob = std::make_shared<CSoundLoading>(GameClient(), false, true);
+		GameClient()->Engine()->AddJob(m_pReloadJob);
+	}
+#endif
 
 	Sound()->SetListenerPosition(GameClient()->m_Camera.m_Center);
 	UpdateChannels();

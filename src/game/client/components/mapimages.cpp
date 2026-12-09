@@ -288,6 +288,15 @@ IGraphics::CTextureHandle CMapImages::GetEntities(EMapImageEntityLayerType Entit
 		{
 			str_format(aPath, sizeof(aPath), "%s.png", m_aEntitiesPath);
 			Graphics()->LoadPng(ImgInfo, aPath, IStorage::TYPE_ALL);
+#if defined(CONF_PLATFORM_ANDROID)
+			if(ImgInfo.m_pData != nullptr)
+			{
+				if(ImgInfo.m_Width % 16 != 0 || ImgInfo.m_Height % 16 != 0)
+					ImgInfo.Free();
+				else
+					ConvertToRgba(ImgInfo);
+			}
+#endif
 		}
 
 		// try default
@@ -381,6 +390,7 @@ IGraphics::CTextureHandle CMapImages::GetEntities(EMapImageEntityLayerType Entit
 					float Hue = std::fmod((TileIndex - 1) * normalized_golden_angle, 1.0f);
 					ColorizeWithHueRect(TuneMapInfo, Hue, 0.75f, StartX, StartY, CopyWidth, CopyHeight);
 				}
+				Graphics()->UnloadTexture(&m_TuneColorMapTexture);
 				m_TuneColorMapTexture = Graphics()->LoadTextureRawMove(TuneMapInfo, TextureLoadFlag);
 				m_TuneColorsIsLoaded = true;
 			}
@@ -442,6 +452,8 @@ IGraphics::CTextureHandle CMapImages::GetOverlayCenter()
 
 void CMapImages::ChangeEntitiesPath(const char *pPath)
 {
+	Graphics()->UnloadTexture(&m_TuneColorMapTexture);
+	m_TuneColorsIsLoaded = false;
 	if(str_comp(pPath, "default") == 0)
 		str_copy(m_aEntitiesPath, DEFAULT_ENTITIES_PATH);
 	else

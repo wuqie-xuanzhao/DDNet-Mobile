@@ -5307,31 +5307,66 @@ int main(int argc, const char **argv)
 	str_copy(g_Config.m_ClAssetParticles, pStorage->FileExists("assets/particles/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
 	str_copy(g_Config.m_ClAssetEmoticons, pStorage->FileExists("assets/emoticons/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
 	str_copy(g_Config.m_ClAssetExtras, pStorage->FileExists("assets/extras/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+	str_copy(g_Config.m_ClAssetsEntities, pStorage->FileExists("assets/entities/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
 	if(Session.m_Backend == "GLES" || Session.m_Backend == "Vulkan")
 		str_copy(g_Config.m_GfxBackend, Session.m_Backend.c_str());
-	if(Session.m_vGameOptions.size() >= 14)
+	for(const auto &[Option, Value] : Session.m_vGameOptions)
 	{
-		const auto &vOptions = Session.m_vGameOptions;
-		g_Config.m_ClShowfps = vOptions[0] != 0;
-		g_Config.m_ClNamePlates = vOptions[1] != 0;
-		g_Config.m_ClNamePlatesClan = vOptions[2] != 0;
-		g_Config.m_ClShowHookCollOther = vOptions[3] != 0;
-		g_Config.m_ClShowOthers = vOptions[4] == 0 ? 2 : 1;
-		g_Config.m_ClShowOthersAlpha = vOptions[4] == 0 ? 0 : vOptions[4] == 1 ? 100 :
-											 40;
-		g_Config.m_ClShowChat = vOptions[5] != 0;
-		g_Config.m_ClShowKillMessages = vOptions[6] != 0;
-		g_Config.m_GfxHighDetail = vOptions[7] != 0;
-		g_Config.m_ClAutoDemoRecord = vOptions[8] != 0;
-		g_Config.m_ClAutoDemoMax = std::clamp(vOptions[9], 1, 1000);
-		g_Config.m_SndVolume = std::clamp(vOptions[10], 0, 100);
-		g_Config.m_SndMapVolume = std::clamp(vOptions[11], 0, 100);
-		g_Config.m_SndGameVolume = std::clamp(vOptions[12], 0, 100);
-		g_Config.m_SndChatVolume = std::clamp(vOptions[13], 0, 100);
-		if(vOptions.size() >= 15)
-			g_Config.m_ClMotdTime = vOptions[14] != 0 ? 10 : 0;
-		if(vOptions.size() >= 16)
-			g_Config.m_GfxRefreshRate = std::clamp(vOptions[15], 0, 1000);
+		switch(Option)
+		{
+		case EAndroidGameOption::Fps:
+			g_Config.m_ClShowfps = Value != 0;
+			break;
+		case EAndroidGameOption::Nameplates:
+			g_Config.m_ClNamePlates = Value != 0;
+			break;
+		case EAndroidGameOption::Clan:
+			g_Config.m_ClNamePlatesClan = Value != 0;
+			break;
+		case EAndroidGameOption::HookGuide:
+			g_Config.m_ClShowHookCollOther = Value != 0;
+			break;
+		case EAndroidGameOption::OtherTeams:
+			g_Config.m_ClShowOthers = Value == 0 ? 2 : 1;
+			g_Config.m_ClShowOthersAlpha = Value == 0 ? 0 : Value == 1 ? 100 :
+										     40;
+			break;
+		case EAndroidGameOption::Chat:
+			g_Config.m_ClShowChat = Value != 0;
+			break;
+		case EAndroidGameOption::KillFeed:
+			g_Config.m_ClShowKillMessages = Value != 0;
+			break;
+		case EAndroidGameOption::HighDetail:
+			g_Config.m_GfxHighDetail = Value != 0;
+			break;
+		case EAndroidGameOption::AutoDemo:
+			g_Config.m_ClAutoDemoRecord = Value != 0;
+			break;
+		case EAndroidGameOption::AutoDemoLimit:
+			g_Config.m_ClAutoDemoMax = std::clamp(Value, 1, 1000);
+			break;
+		case EAndroidGameOption::MainVolume:
+			g_Config.m_SndVolume = std::clamp(Value, 0, 100);
+			break;
+		case EAndroidGameOption::AmbientVolume:
+			g_Config.m_SndMapVolume = std::clamp(Value, 0, 100);
+			break;
+		case EAndroidGameOption::EffectsVolume:
+			g_Config.m_SndGameVolume = std::clamp(Value, 0, 100);
+			break;
+		case EAndroidGameOption::UiVolume:
+			g_Config.m_SndChatVolume = std::clamp(Value, 0, 100);
+			break;
+		case EAndroidGameOption::ShowMotd:
+			g_Config.m_ClMotdTime = Value != 0 ? 10 : 0;
+			break;
+		case EAndroidGameOption::RenderFps:
+			g_Config.m_GfxRefreshRate = std::clamp(Value, 0, 1000);
+			break;
+		default:
+			break;
+		}
 	}
 	str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
 	str_copy(g_Config.m_PlayerName, Session.m_PlayerName.c_str());

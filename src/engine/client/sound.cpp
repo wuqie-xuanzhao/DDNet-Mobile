@@ -24,10 +24,12 @@ extern "C" {
 #include <wavpack.h>
 }
 
+#include <algorithm>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio> // SEEK_*
 #include <limits>
+#include <memory>
 
 static constexpr int SAMPLE_INDEX_USED = -2;
 static constexpr int SAMPLE_INDEX_FULL = -1;
@@ -444,8 +446,13 @@ void CSound::RateConvert(CSample &Sample) const
 		return;
 
 	// allocate new data
-	const int NumFrames = (int)((Sample.m_NumFrames / (float)Sample.m_Rate) * m_MixingRate);
+	const double ResampledFrames = static_cast<double>(Sample.m_NumFrames) * m_MixingRate / Sample.m_Rate;
+	if(ResampledFrames > std::numeric_limits<int>::max() / Sample.m_Channels)
+		return;
+	const int NumFrames = std::max(1, static_cast<int>(ResampledFrames));
 	short *pNewData = (short *)calloc((size_t)NumFrames * Sample.m_Channels, sizeof(short));
+	if(!pNewData)
+		return;
 
 	for(int i = 0; i < NumFrames; i++)
 	{
@@ -624,14 +631,9 @@ public:
 	}
 };
 
-bool CSound::DecodeWV(CSample &Sample, const void *pData, unsigned DataSize, const char *pContextName) const
+int CSound::DecodeWV(CSample *pSample, const void *pData, unsigned DataSize, const char *pContextName)
 {
-	// no need to load sound when we are running with no sound
-	if(!m_SoundEnabled)
-		return false;
-
 	char aError[100];
-
 	CWavpackReader Reader(pData, DataSize);
 	WavpackStreamReader Callback = {};
 	Callback.can_seek = CWavpackReader::CanSeek;
@@ -641,66 +643,69 @@ bool CSound::DecodeWV(CSample &Sample, const void *pData, unsigned DataSize, con
 	Callback.read_bytes = CWavpackReader::ReadData;
 	Callback.set_pos_abs = CWavpackReader::SetPosAbs;
 	Callback.set_pos_rel = CWavpackReader::SetPosRel;
-	WavpackContext *pContext = WavpackOpenFileInputEx(&Callback, &Reader, nullptr, aError, 0, 0);
-	if(pContext)
-	{
-		const int BitsPerSample = WavpackGetBitsPerSample(pContext);
-		const unsigned int SampleRate = WavpackGetSampleRate(pContext);
-		const int NumChannels = WavpackGetNumChannels(pContext);
-
-		if(NumChannels > 2)
-		{
-			log_error("sound/wv", "File is not mono or stereo. Filename='%s'", pContextName);
-			return false;
-		}
-
-		if(BitsPerSample != 16)
-		{
-			log_error("sound/wv", "Bits per sample is %d, not 16. Filename='%s'", BitsPerSample, pContextName);
-			return false;
-		}
-
-		// wavpack reports -1 when the length of the stream is unknown
-		const int64_t NumSamples = WavpackGetNumSamples64(pContext);
-		if(NumSamples <= 0 || NumSamples > std::numeric_limits<int>::max())
-		{
-			log_error("sound/wv", "Number of samples is %" PRId64 ", not supported. Filename='%s'", NumSamples, pContextName);
-			WavpackCloseFile(pContext);
-			return false;
-		}
-
-		int *pBuffer = (int *)calloc((size_t)NumSamples * NumChannels, sizeof(int));
-		if(!WavpackUnpackSamples(pContext, pBuffer, NumSamples))
-		{
-			free(pBuffer);
-			log_error("sound/wv", "WavpackUnpackSamples failed. NumSamples=%" PRId64 " NumChannels=%d Filename='%s'", NumSamples, NumChannels, pContextName);
-			return false;
-		}
-
-		Sample.m_pData = (short *)calloc((size_t)NumSamples * NumChannels, sizeof(short));
-
-		int *pSrc = pBuffer;
-		short *pDst = Sample.m_pData;
-		for(int64_t i = 0; i < NumSamples * NumChannels; i++)
-			*pDst++ = (short)*pSrc++;
-
-		free(pBuffer);
-		WavpackCloseFile(pContext);
-
-		Sample.m_NumFrames = NumSamples;
-		Sample.m_Rate = SampleRate;
-		Sample.m_Channels = NumChannels;
-		Sample.m_LoopStart = 0;
-		Sample.m_PausedAt = 0;
-	}
-	else
+	const std::unique_ptr<WavpackContext, decltype(&WavpackCloseFile)> pContext(
+		WavpackOpenFileInputEx(&Callback, &Reader, nullptr, aError, 0, 0), WavpackCloseFile);
+	if(!pContext)
 	{
 		log_error("sound/wv", "Failed to decode sample (%s). Filename='%s'", aError, pContextName);
-		return false;
+		return -1;
 	}
 
-	return true;
+	const int Channels = WavpackGetNumChannels(pContext.get());
+	const unsigned Rate = WavpackGetSampleRate(pContext.get());
+	const int64_t Frames = WavpackGetNumSamples64(pContext.get());
+	if(Channels < 1 || Channels > 2 || Rate == 0 || Rate > 384000 || Frames <= 0 ||
+		Frames > std::numeric_limits<int>::max() / Channels || WavpackGetBitsPerSample(pContext.get()) != 16)
+	{
+		log_error("sound/wv", "Unsupported WavPack format. Filename='%s'", pContextName);
+		return -1;
+	}
+#if defined(CONF_PLATFORM_ANDROID)
+	// Limit imported samples before allocation and limit expansion during rate conversion.
+	if(Rate < 8000 || Frames * Channels > 4 * 1024 * 1024 || Frames > 60LL * Rate)
+		return -1;
+#endif
+	const int Values = static_cast<int>(Frames) * Channels;
+	const auto Free = [](short *pMemory) { free(pMemory); };
+	std::unique_ptr<short, decltype(Free)> pDecoded(nullptr, Free);
+	if(pSample != nullptr)
+	{
+		pDecoded.reset(static_cast<short *>(calloc(Values, sizeof(short))));
+		if(!pDecoded)
+			return -1;
+	}
+	constexpr uint32_t BLOCK_FRAMES = 4096;
+	int32_t aBuffer[BLOCK_FRAMES * 2];
+	for(int64_t Offset = 0; Offset < Frames;)
+	{
+		const auto Count = static_cast<uint32_t>(std::min<int64_t>(BLOCK_FRAMES, Frames - Offset));
+		if(WavpackUnpackSamples(pContext.get(), aBuffer, Count) != Count || WavpackGetNumErrors(pContext.get()) != 0)
+		{
+			log_error("sound/wv", "Incomplete or damaged WavPack sample. Filename='%s'", pContextName);
+			return -1;
+		}
+		if(pDecoded)
+			std::copy_n(aBuffer, Count * Channels, pDecoded.get() + Offset * Channels);
+		Offset += Count;
+	}
+	if(pSample != nullptr)
+	{
+		pSample->m_pData = pDecoded.release();
+		pSample->m_NumFrames = Frames;
+		pSample->m_Rate = Rate;
+		pSample->m_Channels = Channels;
+		pSample->m_LoopStart = 0;
+		pSample->m_PausedAt = 0;
+	}
+	return Values;
 }
+
+#if defined(CONF_PLATFORM_ANDROID)
+int CSound::ValidateWV(const void *pData, unsigned DataSize)
+{
+	return DecodeWV(nullptr, pData, DataSize, "imported sound");
+}
+#endif
 
 int CSound::LoadOpus(const char *pFilename, int StorageType)
 {
@@ -761,7 +766,7 @@ int CSound::LoadWV(const char *pFilename, int StorageType)
 		return -1;
 	}
 
-	const bool DecodeSuccess = DecodeWV(*pSample, pData, DataSize, pFilename);
+	const bool DecodeSuccess = DecodeWV(pSample, pData, DataSize, pFilename) >= 0;
 	free(pData);
 	if(!DecodeSuccess)
 	{
@@ -806,7 +811,7 @@ int CSound::LoadWVFromMem(const void *pData, unsigned DataSize, bool ForceLoad, 
 	if(!pSample)
 		return -1;
 
-	if(!DecodeWV(*pSample, pData, DataSize, pContextName))
+	if(DecodeWV(pSample, pData, DataSize, pContextName) < 0)
 	{
 		UnloadSample(pSample->m_Index);
 		return -1;

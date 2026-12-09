@@ -8,6 +8,8 @@
 #include <base/net.h>
 
 #include <engine/shared/masterserver.h>
+#include <engine/shared/network.h>
+#include <engine/shared/packer.h>
 
 #include <algorithm>
 #include <atomic>
@@ -188,6 +190,55 @@ static bool ParsePingResponse(const unsigned char *p_data, int length, unsigned 
 	return true;
 }
 
+static void RunSixupPing(QmSpectatorPingRequest *pRequest, NETADDR Address, NETADDR BindAddress)
+{
+	using namespace std::chrono;
+	CNetClient Client;
+	if(!Client.Open(BindAddress))
+	{
+		pRequest->State.store(QM_SPECTATOR_PING_STATE_FAILED, std::memory_order_release);
+		return;
+	}
+	const auto Start = steady_clock::now();
+	const auto Deadline = Start + milliseconds(pRequest->TimeoutMs);
+	const int Token = Start.time_since_epoch().count() & 0xffffff;
+	Address.type |= NETTYPE_TW7;
+	CPacker Packer;
+	Packer.Reset();
+	Packer.AddRaw(SERVERBROWSE_GETINFO, SERVERBROWSE_SIZE);
+	Packer.AddInt(Token);
+	CNetChunk Request{};
+	Request.m_ClientId = -1;
+	Request.m_Address = Address;
+	Request.m_Flags = NETSENDFLAG_CONNLESS;
+	Request.m_DataSize = Packer.Size();
+	Request.m_pData = Packer.Data();
+	Client.Send(&Request);
+	while(!pRequest->Cancel.load(std::memory_order_acquire) && steady_clock::now() < Deadline)
+	{
+		if(net_socket_read_wait(Client.m_Socket, milliseconds(5)) <= 0)
+			continue;
+		CNetChunk Reply;
+		SECURITY_TOKEN ResponseToken;
+		while(Client.Recv(&Reply, &ResponseToken, true) && steady_clock::now() < Deadline)
+		{
+			if(net_addr_comp(&Reply.m_Address, &Address) != 0 || Reply.m_DataSize <= SERVERBROWSE_SIZE ||
+				std::memcmp(Reply.m_pData, SERVERBROWSE_INFO, SERVERBROWSE_SIZE) != 0)
+				continue;
+			CUnpacker Unpacker;
+			Unpacker.Reset(static_cast<const unsigned char *>(Reply.m_pData) + SERVERBROWSE_SIZE, Reply.m_DataSize - SERVERBROWSE_SIZE);
+			if(Unpacker.GetInt() != Token || Unpacker.Error())
+				continue;
+			pRequest->LatencyMs.store(duration_cast<milliseconds>(steady_clock::now() - Start).count(), std::memory_order_release);
+			pRequest->State.store(QM_SPECTATOR_PING_STATE_READY, std::memory_order_release);
+			Client.Close();
+			return;
+		}
+	}
+	Client.Close();
+	pRequest->State.store(pRequest->Cancel.load(std::memory_order_acquire) ? QM_SPECTATOR_PING_STATE_CANCELLED : QM_SPECTATOR_PING_STATE_TIMEOUT, std::memory_order_release);
+}
+
 static void RunPing(QmSpectatorPingRequest *p_request)
 {
 	if(p_request == nullptr)
@@ -202,8 +253,13 @@ static void RunPing(QmSpectatorPingRequest *p_request)
 
 	std::call_once(s_NetInitOnce, []() { net_init(); });
 
+	const bool Sixup = qm_spectator_api::HasPrefix(p_request->Address, "tw-0.7+udp://");
+	std::string Endpoint = p_request->Address;
+	const size_t Scheme = Endpoint.find("://");
+	if(Scheme != std::string::npos)
+		Endpoint.erase(0, Scheme + 3);
 	NETADDR Address;
-	if(!ResolveAddress(p_request->Address, &Address))
+	if(!ResolveAddress(Endpoint, &Address))
 	{
 		p_request->State.store(QM_SPECTATOR_PING_STATE_FAILED, std::memory_order_release);
 		return;
@@ -211,6 +267,11 @@ static void RunPing(QmSpectatorPingRequest *p_request)
 
 	NETADDR BindAddress = NETADDR_ZEROED;
 	BindAddress.type = (Address.type & NETTYPE_IPV6) != 0 ? NETTYPE_IPV6 : NETTYPE_IPV4;
+	if(Sixup)
+	{
+		RunSixupPing(p_request, Address, BindAddress);
+		return;
+	}
 	NETSOCKET Socket = net_udp_create(BindAddress);
 	if(Socket == nullptr)
 	{
@@ -262,7 +323,7 @@ static void RunPing(QmSpectatorPingRequest *p_request)
 				break;
 			}
 
-			if(ParsePingResponse(p_data, length, token))
+			if(net_addr_comp(&From, &Address) == 0 && ParsePingResponse(p_data, length, token))
 			{
 				p_request->LatencyMs.store(static_cast<int32_t>(duration_cast<milliseconds>(steady_clock::now() - start).count()), std::memory_order_release);
 				p_request->State.store(QM_SPECTATOR_PING_STATE_READY, std::memory_order_release);

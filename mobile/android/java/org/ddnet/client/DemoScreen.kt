@@ -21,6 +21,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.coroutines.coroutineContext
 import java.io.File
 
 private fun demoFolder(context: Context): File? =
@@ -37,18 +41,27 @@ fun DemoScreen(externalImportError: String?, onPlay: (File) -> Unit) {
 	val context = LocalContext.current
 	val scope = rememberCoroutineScope()
 	var files by remember { mutableStateOf<Map<DemoFolder, List<File>>?>(null) }
+	var readError by remember { mutableStateOf<String?>(null) }
 	var message by rememberSaveable { mutableStateOf(externalImportError.orEmpty()) }
 	var exporting by rememberSaveable { mutableStateOf<String?>(null) }
 	var working by remember { mutableStateOf(false) }
 
 	suspend fun refresh() {
-		files = withContext(Dispatchers.IO) {
-			val root = demoFolder(context)
-			DemoFolder.entries.associateWith { folder ->
-				root?.resolve(folder.path)?.listFiles { file ->
-					file.isFile && file.extension.equals("demo", ignoreCase = true)
-				}?.sortedByDescending { it.lastModified() }.orEmpty()
+		readError = null
+		try {
+			files = withContext(Dispatchers.IO) {
+				val root = demoFolder(context) ?: error("回放存储不可用")
+				DemoFolder.entries.associateWith { folder ->
+					val directory = root.resolve(folder.path)
+					if(!directory.exists()) emptyList()
+					else (directory.listFiles { file -> file.isFile && file.extension.equals("demo", ignoreCase = true) }
+						?: error("无法读取${folder.label}目录")).sortedByDescending { it.lastModified() }
+				}
 			}
+		} catch(exception: CancellationException) {
+			throw exception
+		} catch(exception: Exception) {
+			readError = exception.message ?: "无法读取回放"
 		}
 	}
 
@@ -99,7 +112,16 @@ fun DemoScreen(externalImportError: String?, onPlay: (File) -> Unit) {
 		}
 		if(working) LinearProgressIndicator(Modifier.fillMaxWidth())
 		if(message.isNotEmpty()) Text(message, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall)
-		if(currentFiles == null) return@Column
+		val failure = readError
+		if(failure != null) {
+			TextButton(onClick = { scope.launch { refresh() } }) { Text("重试") }
+			EmptyState(failure, "检查存储是否可用后重试")
+			return@Column
+		}
+		if(currentFiles == null) {
+			if(!working) LinearProgressIndicator(Modifier.fillMaxWidth())
+			return@Column
+		}
 		if(currentFiles.values.all { it.isEmpty() }) {
 			EmptyState("暂无回放", "观战录制或导入的 Demo 会显示在这里。")
 			return@Column
@@ -135,8 +157,9 @@ fun DemoScreen(externalImportError: String?, onPlay: (File) -> Unit) {
 	}
 }
 
-@Synchronized
-internal fun importDemoFile(context: Context, uri: Uri) {
+private val demoImportMutex = Mutex()
+
+internal suspend fun importDemoFile(context: Context, uri: Uri) = demoImportMutex.withLock {
 	val resolver = context.contentResolver
 	val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
 		if(cursor.moveToFirst()) cursor.getString(0) else null
@@ -157,9 +180,19 @@ internal fun importDemoFile(context: Context, uri: Uri) {
 			require(header.contentEquals(byteArrayOf(84, 87, 68, 69, 77, 79, 0))) { "文件不是 DDNet Demo" }
 			partial.outputStream().use { output ->
 				output.write(header)
-				source.copyTo(output)
+				val buffer = ByteArray(64 * 1024)
+				var size = header.size.toLong()
+				while(true) {
+					coroutineContext.ensureActive()
+					val count = source.read(buffer)
+					if(count < 0) break
+					size += count
+					require(size <= 512L * 1024 * 1024) { "回放文件超过 512 MiB" }
+					output.write(buffer, 0, count)
+				}
 			}
 		}
+		require(SpectatorNative.validateDemo(partial.absolutePath)) { "回放文件不完整或版本不受支持" }
 		check(partial.renameTo(target)) { "无法保存回放" }
 	} finally {
 		partial.delete()

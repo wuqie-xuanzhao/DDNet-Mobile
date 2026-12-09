@@ -8,7 +8,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,64 +28,112 @@ import java.util.UUID
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
-private enum class TextureSlot(val folder: String, val label: String) {
-	Game("game", "游戏"), Hud("hud", "HUD"), Particles("particles", "粒子"),
-	Emoticons("emoticons", "表情"), Extras("extras", "其他"),
+private enum class TextureSlot(val folder: String, val label: String, val columns: Int, val rows: Int, val reloadAction: Int) {
+	Game("game", "游戏", 32, 16, 9),
+	Entities("entities", "DDNet 实体层", 16, 16, 10),
+	Hud("hud", "HUD", 16, 16, 11),
+	Particles("particles", "粒子", 8, 8, 12),
+	Emoticons("emoticons", "表情", 4, 4, 13),
+	Extras("extras", "其他", 16, 16, 14);
+
+	val defaultImage get() = if(this == Entities) "mapres/entities_clear/ddnet.png" else "$folder.png"
+	val category get() = if(this == Entities) "实体层" else label
 }
 
 private data class WorkshopTexture(val key: String, val name: String, val author: String, val hash: String,
 	val category: String, val original: String, val preview: String)
 
 private const val TEXTURE_LIMIT = 12 * 1024 * 1024
+private const val RELOAD_SOUNDS = 15
+
+private enum class ResourceReload { Applied, Rejected, Unconfirmed }
 
 @Composable
-internal fun ResourceScreen(onBack: () -> Unit) {
+internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false) {
 	val context = LocalContext.current
 	val scope = rememberCoroutineScope()
 	var slot by rememberSaveable { mutableStateOf(TextureSlot.Game) }
 	var query by rememberSaveable { mutableStateOf("") }
 	var catalog by remember { mutableStateOf<List<WorkshopTexture>?>(null) }
 	var busy by remember { mutableStateOf(false) }
-	var selected by remember { mutableStateOf<WorkshopTexture?>(null) }
+	var selected by remember { mutableStateOf<Pair<TextureSlot, WorkshopTexture>?>(null) }
 	var error by remember { mutableStateOf("") }
+	var notice by remember { mutableStateOf("") }
 	var refresh by remember { mutableIntStateOf(0) }
+	val listState = rememberLazyListState()
 	val root = context.getExternalFilesDir(null)?.resolve("user/assets")
 
-	fun perform(operation: suspend () -> Unit) {
+	fun perform(reloadAction: Int? = null, operation: suspend () -> Unit) {
 		if(busy) return
 		scope.launch {
 			busy = true
 			error = ""
+			notice = ""
 			try {
+				val selection = reloadAction?.let { action ->
+					val assets = root ?: error("存储不可用")
+					if(action == RELOAD_SOUNDS) assets.resolve("mobile-audio/active")
+					else assets.resolve("${TextureSlot.entries.first { it.reloadAction == action }.folder}/mobile.png")
+				}
+				if(liveSession && selection != null) {
+					check(ClientActivity.nativeResourceReloadResult(0) != 0) { "上一项资源仍在应用" }
+				}
+				val previous = if(liveSession && selection != null) withContext(Dispatchers.IO) {
+					if(selection.isFile) selection.inputStream().use { readAsset(it, TEXTURE_LIMIT) } else null
+				} else null
 				operation()
-				refresh++
+				if(selection != null && reloadAction != null) {
+					val result = if(liveSession) {
+						notice = "正在应用到当前会话"
+						waitForResourceReload(reloadAction)
+					} else ResourceReload.Applied
+					when(result) {
+						ResourceReload.Applied -> {
+							if(reloadAction == RELOAD_SOUNDS) withContext(Dispatchers.IO) { pruneSoundPacks(selection) }
+							notice = if(liveSession) "已应用到当前会话" else "已保存，下次进入观战或回放时生效"
+						}
+						ResourceReload.Rejected -> {
+							withContext(Dispatchers.IO) {
+								if(previous != null) writeResource(selection, previous)
+								else check(!selection.exists() || selection.delete()) { "恢复上一个资源失败" }
+								if(reloadAction == RELOAD_SOUNDS) pruneSoundPacks(selection)
+							}
+							error("引擎未能应用资源，已恢复上一次选择")
+						}
+						ResourceReload.Unconfirmed -> notice = "资源已保存，当前会话的应用结果尚未确认"
+					}
+				}
 			} catch(exception: CancellationException) {
 				throw exception
 			} catch(exception: Exception) {
+				notice = ""
 				error = exception.message ?: "操作失败"
 			} finally {
+				refresh++
 				busy = false
 			}
 		}
 	}
 
 	val importTexture = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-		val folder = slot.folder
-		if(uri != null) perform {
+		val destination = slot
+		if(uri != null) perform(destination.reloadAction) {
 			withContext(Dispatchers.IO) {
 				val bytes = context.contentResolver.openInputStream(uri)?.use { readAsset(it, TEXTURE_LIMIT) }
 					?: error("无法打开贴图")
-				writeTexture(root?.resolve(folder) ?: error("存储不可用"), bytes)
+				writeTexture(root ?: error("存储不可用"), destination, bytes)
 			}
 		}
 	}
 	val importSounds = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-		if(uri != null) perform {
+		if(uri != null) perform(RELOAD_SOUNDS) {
 			withContext(Dispatchers.IO) {
 				val audio = root?.resolve("mobile-audio") ?: error("存储不可用")
 				context.contentResolver.openInputStream(uri)?.use { importSoundPack(context, audio, it) }
@@ -91,89 +141,159 @@ internal fun ResourceScreen(onBack: () -> Unit) {
 			}
 		}
 	}
-	BackHandler(onBack = onBack)
+	fun leave() {
+		if(!busy) onBack()
+	}
+	BackHandler(onBack = ::leave)
 	Column(Modifier.fillMaxSize()) {
-		ScreenHeader("资源与工坊", "下次进入观战或回放时生效") {
-			TextButton(onClick = onBack) { Text("返回") }
+		ScreenHeader("资源与工坊", "贴图与音效") {
+			TextButton(onClick = ::leave, enabled = !busy) { Text("返回") }
 		}
-		androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
+		LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
 			horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 			items(TextureSlot.entries) { option ->
-				FilterChip(selected = slot == option, onClick = { slot = option }, label = { Text(option.label) }, enabled = !busy)
+				FilterChip(selected = slot == option, onClick = {
+					slot = option
+					scope.launch { listState.scrollToItem(0) }
+				}, label = { Text(option.label) }, enabled = !busy)
 			}
 		}
 		val target = root?.resolve("${slot.folder}/mobile.png")
 		val customized = remember(slot, refresh) { target?.isFile == true }
-		Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-			TextButton(onClick = { importTexture.launch(arrayOf("image/png", "application/octet-stream")) }, enabled = !busy) {
-				Text("导入 PNG")
-			}
-			TextButton(onClick = { perform {
-				withContext(Dispatchers.IO) { check(target?.delete() == true || target?.exists() != true) { "无法恢复默认" } }
-			} }, enabled = !busy && customized) { Text("恢复默认") }
-			TextButton(onClick = { perform { catalog = loadWorkshop(context) } }, enabled = !busy) {
-				Text(if(catalog == null) "浏览工坊" else "刷新工坊")
-			}
-		}
-		Text(if(customized) "当前使用自定义${slot.label}贴图" else "当前使用默认${slot.label}贴图",
-			Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall)
 		val soundSelection = root?.resolve("mobile-audio/active")
 		val customSound = remember(refresh) { soundSelection?.isFile == true }
-		Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-			TextButton(enabled = !busy, onClick = {
-				importSounds.launch(arrayOf("application/zip", "application/octet-stream"))
-			}) { Text("导入音效 ZIP") }
-			TextButton(enabled = !busy && customSound, onClick = {
-				perform {
-					withContext(Dispatchers.IO) {
-						check(soundSelection?.delete() == true || soundSelection?.exists() != true) { "无法恢复默认音效" }
-						soundSelection?.parentFile?.listFiles()?.filter { it.isDirectory }?.forEach { it.deleteRecursively() }
-					}
-				}
-			}) { Text("恢复默认音效") }
+		val visible = remember(catalog, slot, query) {
+			val term = query.trim()
+			catalog.orEmpty().filter { it.category == slot.category && (it.name.contains(term, true) || it.author.contains(term, true)) }
 		}
 		if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-		if(error.isNotEmpty()) Text(error, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.error)
-		catalog?.let { textures ->
-			OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-				label = { Text("搜索名称或作者") }, singleLine = true)
-			val visible = remember(textures, slot, query) {
-				textures.filter { it.category == slot.label && (it.name.contains(query.trim(), true) || it.author.contains(query.trim(), true)) }
+		if(error.isNotEmpty() || notice.isNotEmpty()) {
+			Text(error.ifEmpty { notice }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+				color = if(error.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+		}
+		LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+			item(key = "current") {
+				CurrentTexture(slot, target?.takeIf { customized }, refresh)
 			}
-			if(visible.isEmpty()) EmptyState("没有匹配的贴图", "换一个类别或关键词")
-			else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp)) {
+			item(key = "texture-actions") {
+				Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+					TextButton(onClick = { importTexture.launch(arrayOf("image/png", "application/octet-stream")) }, enabled = !busy) {
+						Text("导入 PNG")
+					}
+					TextButton(onClick = {
+						perform(slot.reloadAction) {
+							withContext(Dispatchers.IO) { check(target?.delete() == true || target?.exists() != true) { "无法恢复默认" } }
+						}
+					}, enabled = !busy && customized) { Text("恢复默认") }
+					TextButton(onClick = { perform { catalog = loadWorkshop(context) } }, enabled = !busy) {
+						Text(if(catalog == null) "浏览工坊" else "刷新工坊")
+					}
+				}
+			}
+			item(key = "sound-actions") {
+				Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+					TextButton(enabled = !busy, onClick = {
+						importSounds.launch(arrayOf("application/zip", "application/octet-stream"))
+					}) { Text("导入音效 ZIP") }
+					TextButton(enabled = !busy && customSound, onClick = {
+						perform(RELOAD_SOUNDS) {
+							withContext(Dispatchers.IO) {
+								check(soundSelection?.delete() == true || soundSelection?.exists() != true) { "无法恢复默认音效" }
+							}
+						}
+					}) { Text("恢复默认音效") }
+				}
+			}
+			if(catalog != null) {
+				item(key = "search") {
+					OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+						label = { Text("搜索名称或作者") }, singleLine = true)
+				}
+				if(visible.isEmpty()) item(key = "empty") { EmptyState("没有匹配的贴图", "换一个类别或关键词") }
 				items(visible, key = { it.key }) { texture ->
 					ListItem(
 						headlineContent = { Text(texture.name, maxLines = 2) },
 						supportingContent = { Text(texture.author, maxLines = 1) },
 						leadingContent = { TexturePreview(texture) },
-						trailingContent = { TextButton(onClick = { selected = texture }, enabled = !busy) { Text("应用") } },
+						trailingContent = { TextButton(onClick = { selected = slot to texture }, enabled = !busy) { Text("应用") } },
 					)
 				}
 			}
 		}
 	}
-	selected?.let { texture ->
+	selected?.let { (destination, texture) ->
 		AlertDialog(
 			onDismissRequest = { selected = null },
 			title = { Text("应用 ${texture.name}？") },
-			text = { Text("将替换当前使用的${slot.label}贴图") },
+			text = { Text("将替换当前使用的${destination.label}贴图") },
 			confirmButton = {
 				TextButton(onClick = {
 					selected = null
-					val folder = slot.folder
-					perform {
+					perform(destination.reloadAction) {
 						withContext(Dispatchers.IO) {
 							val bytes = fetchAsset(texture.original, TEXTURE_LIMIT)
 							val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 							check(hash.startsWith(texture.hash)) { "工坊贴图校验失败" }
-							writeTexture(root?.resolve(folder) ?: error("存储不可用"), bytes)
+							writeTexture(root ?: error("存储不可用"), destination, bytes)
 						}
 					}
 				}) { Text("下载并应用") }
 			},
 			dismissButton = { TextButton(onClick = { selected = null }) { Text("取消") } },
 		)
+	}
+}
+
+private suspend fun waitForResourceReload(action: Int): ResourceReload {
+	val request = ClientActivity.nativeRequestResourceReload(action)
+	if(request == 0L) return ResourceReload.Unconfirmed
+	val result = withTimeoutOrNull(20_000) {
+		var status = ClientActivity.nativeResourceReloadResult(request)
+		while(status == 0) {
+			delay(100)
+			status = ClientActivity.nativeResourceReloadResult(request)
+		}
+		status
+	}
+	return when(result) {
+		1 -> ResourceReload.Applied
+		-1 -> ResourceReload.Rejected
+		else -> ResourceReload.Unconfirmed
+	}
+}
+
+private fun pruneSoundPacks(selection: File) {
+	val active = if(selection.isFile) selection.readText(Charsets.US_ASCII) else null
+	selection.parentFile?.listFiles()?.filter {
+		it.isDirectory && it.name != active && runCatching { UUID.fromString(it.name).toString() == it.name }.getOrDefault(false)
+	}?.forEach { it.deleteRecursively() }
+}
+
+@Composable
+private fun CurrentTexture(slot: TextureSlot, file: File?, revision: Int) {
+	val context = LocalContext.current
+	val image by produceState<android.graphics.Bitmap?>(null, slot, file, revision) {
+		value = null
+		value = withContext(Dispatchers.IO) {
+			val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+			fun decode() = if(file != null) BitmapFactory.decodeFile(file.path, options) else
+				context.assets.open("asset_integrity_files/data/${slot.defaultImage}").use { BitmapFactory.decodeStream(it, null, options) }
+			try {
+				decode()
+				options.inJustDecodeBounds = false
+				options.inSampleSize = (maxOf(options.outWidth, options.outHeight) / 512).coerceAtLeast(1)
+				decode()
+			} catch(exception: java.io.IOException) {
+				null
+			}
+		}
+	}
+	OutlinedCard(Modifier.fillMaxWidth()) {
+		Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+			Text("当前${slot.label}贴图 · ${if(file == null) "默认" else "自定义"}",
+				style = MaterialTheme.typography.titleSmall)
+			image?.let { Image(it.asImageBitmap(), contentDescription = "当前${slot.label}贴图", modifier = Modifier.fillMaxWidth().height(104.dp)) }
+		}
 	}
 }
 
@@ -241,7 +361,7 @@ private suspend fun loadWorkshop(context: Context): List<WorkshopTexture> = with
 		val item = assets.optJSONObject(index) ?: return@mapNotNull null
 		val hash = item.optString("h").takeIf { it.matches(Regex("[0-9a-f]{12}")) } ?: return@mapNotNull null
 		val category = item.optString("c")
-		if(item.optString("x", "png") != "png" || TextureSlot.entries.none { it.label == category }) return@mapNotNull null
+		if(item.optString("x", "png") != "png" || TextureSlot.entries.none { it.category == category }) return@mapNotNull null
 		val original = item.optString("u").ifBlank { "$base$hash.png" }
 		val thumbnail = item.optString("w").takeIf { it.matches(Regex("[0-9a-f]{12}")) }
 		val preview = item.optString("i").ifBlank { thumbnail?.let { "$base$it.png$suffix" } ?: "$original$suffix" }
@@ -278,13 +398,19 @@ private suspend fun readAsset(input: InputStream, limit: Int): ByteArray = withC
 	output.toByteArray()
 }
 
-private fun writeTexture(directory: File, bytes: ByteArray) {
+private fun writeTexture(root: File, slot: TextureSlot, bytes: ByteArray) {
 	val signature = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
 	require(bytes.size >= signature.size && bytes.copyOfRange(0, signature.size).contentEquals(signature)) { "请选择 PNG 贴图" }
 	val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
 	BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-	require(options.outWidth in 1..4096 && options.outHeight in 1..4096) { "贴图尺寸无效" }
-	writeResource(directory.resolve("mobile.png"), bytes)
+	require(options.outWidth in slot.columns..4096 && options.outHeight in slot.rows..4096 &&
+		options.outWidth % slot.columns == 0 && options.outHeight % slot.rows == 0) {
+		"${slot.label}贴图的宽高必须分别是 ${slot.columns} 和 ${slot.rows} 的倍数，且不超过 4096 像素"
+	}
+	val decodeOptions = BitmapFactory.Options().apply { inSampleSize = 4 }
+	val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions) ?: error("PNG 贴图损坏")
+	decoded.recycle()
+	writeResource(root.resolve("${slot.folder}/mobile.png"), bytes)
 }
 
 private fun writeResource(target: File, bytes: ByteArray) {
@@ -306,6 +432,7 @@ private suspend fun importSoundPack(context: Context, root: File, input: InputSt
 	try {
 		var count = 0
 		var total = 0
+		var decodedSamples = 0L
 		val seen = HashSet<String>()
 		ZipInputStream(input).use { zip ->
 			while(true) {
@@ -317,7 +444,10 @@ private suspend fun importSoundPack(context: Context, root: File, input: InputSt
 				check(total <= 32 * 1024 * 1024) { "解压后音效超过大小限制" }
 				if(entry.isDirectory || path !in allowed || !path.endsWith(".wv")) continue
 				check(seen.add(path)) { "音效包中有重复的文件名" }
-				check(bytes.size >= 32 && bytes.copyOfRange(0, 4).contentEquals("wvpk".toByteArray())) { "$path 不是 WavPack 音效" }
+				val samples = SpectatorNative.validateSound(bytes)
+				check(samples > 0) { "$path 无法解码或超出音效格式限制" }
+				decodedSamples += samples
+				check(decodedSamples <= 16L * 1024 * 1024) { "音效包解码后超过大小限制" }
 				pack.resolve(path).writeBytes(bytes)
 			}
 		}
@@ -327,5 +457,4 @@ private suspend fun importSoundPack(context: Context, root: File, input: InputSt
 		pack.deleteRecursively()
 		throw exception
 	}
-	root.listFiles()?.filter { it.isDirectory && it != pack }?.forEach { it.deleteRecursively() }
 }

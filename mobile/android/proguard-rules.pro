@@ -20,7 +20,9 @@
 	*;
 }
 
--keepclassmembers, allowoptimization public class org.libsdl.app.* {
+# SDL resolves Java classes and callbacks by name from its native library.
+# This includes package-private classes such as SDLAudioManager.
+-keep,allowoptimization class org.libsdl.app.** {
 	*;
 }
 

@@ -10,14 +10,32 @@
 
 #include <game/client/component.h>
 
+#include <utility>
+#include <vector>
+
+struct CDataSound;
+
 class CSoundLoading : public IJob
 {
 	CGameClient *m_pGameClient;
 	bool m_Render;
+#if defined(CONF_PLATFORM_ANDROID)
+	bool m_StageForReload;
+	bool m_Staged = false;
+	std::vector<std::pair<CDataSound *, int>> m_vStagedSamples;
+#endif
 
 public:
-	CSoundLoading(CGameClient *pGameClient, bool Render);
+	CSoundLoading(CGameClient *pGameClient, bool Render
+#if defined(CONF_PLATFORM_ANDROID)
+		,
+		bool StageForReload = false
+#endif
+	);
 	void Run() override;
+#if defined(CONF_PLATFORM_ANDROID)
+	bool FinishStagedSamples(bool Commit);
+#endif
 };
 
 class CSounds : public CComponent
@@ -37,6 +55,10 @@ class CSounds : public CComponent
 	int64_t m_QueueWaitTime;
 	std::shared_ptr<CSoundLoading> m_pSoundJob;
 	bool m_WaitForSoundJob;
+#if defined(CONF_PLATFORM_ANDROID)
+	int64_t m_ReloadRequest = 0;
+	std::shared_ptr<CSoundLoading> m_pReloadJob;
+#endif
 
 	void UpdateChannels();
 	int GetSampleId(int SetId);
@@ -62,6 +84,9 @@ public:
 	void OnReset() override;
 	void OnStateChange(int NewState, int OldState) override;
 	void OnRender() override;
+#if defined(CONF_PLATFORM_ANDROID)
+	void RequestReload(int64_t Request);
+#endif
 
 	void ClearQueue();
 	void Enqueue(int Channel, int SetId);

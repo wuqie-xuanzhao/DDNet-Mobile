@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -84,6 +85,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -166,8 +168,8 @@ internal fun ServersScreen(
 	}
 	val rows = remember(bookmarks, servers, serversByAddress, query) {
 		bookmarks?.filter { bookmark ->
-			query.isBlank() || bookmark.name.contains(query.trim(), true) ||
-				serversByAddress[bookmark.key]?.mapName?.contains(query.trim(), true) == true
+			serversByAddress[bookmark.key]?.matchesLobbySearch(query.trim())
+				?: bookmark.name.contains(query.trim(), true)
 		}?.map { bookmark ->
 			serversByAddress[bookmark.key] ?: ServerInfo(
 				address = bookmark.key, name = bookmark.name, mapName = "", gameType = "",
@@ -322,7 +324,7 @@ internal fun ServersScreen(
 
 @Composable
 private fun CommunityFilterRow(title: String, selected: Boolean, onClick: () -> Unit) {
-	ListItem(headlineContent = { Text(title) }, modifier = Modifier.clickable(onClick = onClick),
+	ListItem(headlineContent = { Text(title) }, modifier = Modifier.selectable(selected, role = Role.RadioButton, onClick = onClick),
 		trailingContent = { RadioButton(selected, onClick = null) })
 }
 
@@ -369,6 +371,10 @@ private fun LobbySearchField(query: String, onQueryChange: (String) -> Unit, lab
 }
 
 private val ChinaServerName = Regex("""^DDNet\s+CHN\s*(\d+)\s+(.+?)\s+[-–—]\s+.+$""", RegexOption.IGNORE_CASE)
+
+internal fun ServerInfo.matchesLobbySearch(query: String): Boolean =
+	query.isEmpty() || name.contains(query, ignoreCase = true) ||
+		displayName().contains(query, ignoreCase = true) || mapName.contains(query, ignoreCase = true)
 
 internal fun ServerInfo.displayName(): String {
 	val match = name.takeIf { it.startsWith("DDNet CHN", ignoreCase = true) }
@@ -466,19 +472,29 @@ fun FriendsScreen(
 			}
 		}
 	}
-	var profileSearching by remember(query) { mutableStateOf(false) }
+	var profileSearching by remember(query) { mutableStateOf(query.isNotBlank()) }
 	var profileMatch by remember(query) { mutableStateOf<FriendProfile?>(null) }
+	var officialMatch by remember(query) { mutableStateOf<FriendProfile?>(null) }
+	var officialLookupFailed by remember(query) { mutableStateOf(false) }
 	LaunchedEffect(query) {
 		if(query.isBlank()) return@LaunchedEffect
-		delay(400)
-		profileSearching = true
 		try {
-			profileMatch = DdStatsClient.fetch(query)?.takeIf { it.lastSeen.isNotBlank() }
+			delay(400)
+			kotlinx.coroutines.coroutineScope {
+				launch {
+					try {
+						SpectatorNative.lookupPlayer(query)?.let { officialMatch = FriendProfile(it) }
+					} catch(exception: java.io.IOException) {
+						officialLookupFailed = true
+					}
+				}
+				profileMatch = DdStatsClient.fetch(query)
+			}
 		} finally {
 			profileSearching = false
 		}
 	}
-	val offlineMatch = profileMatch?.takeUnless { profile -> matches.any { it.client.name.equals(profile.name, true) } }
+	val offlineMatch = (profileMatch ?: officialMatch)?.takeUnless { profile -> matches.any { it.client.name.equals(profile.name, true) } }
 	val visible = remember(friends, presenceMap, search, filter) {
 		val query = search.trim()
 		friends.filter { friend ->
@@ -582,13 +598,18 @@ fun FriendsScreen(
 			)
 		}
 		if(visible.isEmpty() && matches.isEmpty() && offlineMatch == null && profileSearching) {
-			Box(modifier = Modifier.weight(1f)) { LoadingState() }
+			Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+				Text("正在查询玩家…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+			}
 		} else if(friends.isEmpty() && query.isBlank()) {
 			Box(modifier = Modifier.weight(1f)) {
 				EmptyState("还没有好友", "添加好友或导入 PC 上的 CFG 文件。")
 			}
 		} else if(visible.isEmpty() && matches.isEmpty() && offlineMatch == null) {
-			Box(modifier = Modifier.weight(1f)) { EmptyState("没有匹配的好友", "换个关键词或状态筛选") }
+			Box(modifier = Modifier.weight(1f)) {
+				if(officialLookupFailed) EmptyState("暂时无法查询玩家", "检查网络连接后重试")
+				else EmptyState("没有匹配的好友", "换个关键词或状态筛选")
+			}
 		} else {
 			LazyColumn(
 				contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
@@ -620,7 +641,8 @@ fun FriendsScreen(
 							TeeAvatar(profile.skinName, profile.colorBody, profile.colorFeet, offlineProfile = true)
 							Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
 								CopyPlayerName(profile.name)
-								Text("最近在线 ${profile.lastSeen}", style = MaterialTheme.typography.bodySmall)
+								Text(if(profile.lastSeen.isBlank()) "已找到官方档案" else "最近在线 ${profile.lastSeen}",
+									style = MaterialTheme.typography.bodySmall)
 							}
 							TextButton(onClick = { onAddFriend(profile.name) }, enabled = !added) {
 								Text(if(added) "已添加" else "添加")
@@ -734,7 +756,7 @@ private fun FriendCard(
 					Text(
 						text = status,
 						style = MaterialTheme.typography.bodySmall,
-						color = if(online) PingGood else MaterialTheme.colorScheme.onSurfaceVariant,
+						color = if(online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
 					)
 				}
 				IconButton(onClick = onTogglePin) {
@@ -1034,7 +1056,7 @@ fun SettingsScreen(
 				SectionCard("玩家") {
 					OutlinedTextField(
 						value = settings.playerName,
-						onValueChange = { onSettingsChange(settings.copy(playerName = it.take(16))) },
+						onValueChange = { onSettingsChange(settings.copy(playerName = fitGameUtf8(it, 15))) },
 						modifier = Modifier.fillMaxWidth(),
 						label = { Text("玩家名") },
 						singleLine = true,
@@ -1042,7 +1064,7 @@ fun SettingsScreen(
 					)
 					OutlinedTextField(
 						value = settings.playerClan,
-						onValueChange = { onSettingsChange(settings.copy(playerClan = it.take(12))) },
+						onValueChange = { onSettingsChange(settings.copy(playerClan = fitGameUtf8(it, 11))) },
 						modifier = Modifier.fillMaxWidth(),
 						label = { Text("战队") },
 						singleLine = true,

@@ -27,6 +27,7 @@ namespace
 	constexpr size_t MAX_LOG_LINES = 1024;
 	constexpr size_t MAX_STATUS_PLAYERS = 256;
 	constexpr int64_t STATUS_IDLE_TICKS = time_freq() * 600 / 1000;
+	constexpr int64_t STATUS_FIRST_LINE_TICKS = time_freq() * 3;
 
 	void EnsureNetworkInitialized()
 	{
@@ -197,6 +198,14 @@ namespace
 
 	void SendInfo(CNetClient *pClient)
 	{
+#if defined(CONF_PLATFORM_ANDROID)
+		const CUuid ConnectionId = RandomUuid();
+		CMsgPacker Version(NETMSG_CLIENTVER, true);
+		Version.AddRaw(&ConnectionId, sizeof(ConnectionId));
+		Version.AddInt(DDNET_VERSION_NUMBER);
+		Version.AddString(GAME_VERSION);
+		SendMessage(pClient, &Version, true);
+#endif
 		CMsgPacker Msg(NETMSG_INFO, true);
 		Msg.AddString(GAME_NETVERSION);
 		Msg.AddString("");
@@ -321,6 +330,10 @@ bool CQmRconSession::Execute(const std::string &Command, bool CaptureStatus)
 	}
 	if(CaptureStatus)
 	{
+		if(m_StatusActive || std::any_of(m_PendingCommands.begin(), m_PendingCommands.end(), [](const SPendingCommand &Pending) {
+			   return Pending.m_CaptureStatus;
+		   }))
+			return true;
 		m_StatusComplete = false;
 		m_StatusPlayers.clear();
 	}
@@ -665,11 +678,18 @@ void CQmRconSession::HandlePacket(CNetClient *pClient, const unsigned char *pDat
 		else
 		{
 			const std::lock_guard<std::mutex> Lock(m_Mutex);
-			if(m_State == EState::Authenticating)
+			if(m_State == EState::Authenticating || m_State == EState::Authenticated)
 			{
+				const bool Revoked = m_State == EState::Authenticated;
 				m_State = EState::AuthFailed;
 				m_Connected = false;
-				m_LastError = "rcon authentication rejected";
+				m_LastError = Revoked ? "rcon authorization revoked" : "rcon authentication rejected";
+				m_PendingCommands.clear();
+				m_Players.clear();
+				m_StatusPlayers.clear();
+				m_StatusActive = false;
+				m_StatusComplete = false;
+				ClearCredentialsLocked();
 				m_Revision++;
 				m_Stop = true;
 			}
@@ -785,7 +805,21 @@ void CQmRconSession::FinishStatusCaptureIfIdle(int64_t Now)
 	bool Finish = false;
 	{
 		const std::lock_guard<std::mutex> Lock(m_Mutex);
-		if(m_StatusActive && Now - m_StatusLastLineTime > STATUS_IDLE_TICKS)
+		if(!m_StatusActive)
+			return;
+		if(m_StatusPlayers.empty() && Now - m_StatusLastLineTime > STATUS_FIRST_LINE_TICKS)
+		{
+			m_StatusActive = false;
+			m_StatusComplete = false;
+			if(m_LogLines.size() >= MAX_LOG_LINES)
+			{
+				m_LogLines.pop_front();
+				m_DroppedLogLines++;
+			}
+			m_LogLines.emplace_back("status: no player response received");
+			m_Revision++;
+		}
+		else if(!m_StatusPlayers.empty() && Now - m_StatusLastLineTime > STATUS_IDLE_TICKS)
 		{
 			Finish = true;
 		}

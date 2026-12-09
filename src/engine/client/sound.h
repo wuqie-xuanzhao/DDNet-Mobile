@@ -113,11 +113,14 @@ class CSound : public IEngineSound
 
 	// pContextName used for error
 	bool DecodeOpus(CSample &Sample, const void *pData, unsigned DataSize, const char *pContextName) const;
-	bool DecodeWV(CSample &Sample, const void *pData, unsigned DataSize, const char *pContextName) const;
+	static int DecodeWV(CSample *pSample, const void *pData, unsigned DataSize, const char *pContextName);
 
 	void UpdateVolume();
 
 public:
+#if defined(CONF_PLATFORM_ANDROID)
+	static int ValidateWV(const void *pData, unsigned DataSize);
+#endif
 	int Init() override REQUIRES(!m_SoundLock);
 	int Update() override REQUIRES(!m_SoundLock);
 	void Shutdown() override REQUIRES(!m_SoundLock);

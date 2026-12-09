@@ -115,6 +115,9 @@ void CMenus::RenderLoadingDirect(const char *pCaption, const char *pContent, std
 	if(Now - m_LoadingState.m_LastRender < std::chrono::milliseconds(16))
 		return;
 	m_LoadingState.m_LastRender = Now;
+#if defined(CONF_PLATFORM_ANDROID)
+	GameClient()->m_MobileSpectator.RenderAndroidLoadingStage(pCaption, pContent, Progress);
+#endif
 	Client()->UpdateAndSwap();
 }
 

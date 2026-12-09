@@ -67,6 +67,7 @@
 #include <engine/engine.h>
 #include <engine/favorites.h>
 #include <engine/friends.h>
+#include <engine/gfx/image_manipulation.h>
 #include <engine/graphics.h>
 #include <engine/map.h>
 #include <engine/serverbrowser.h>
@@ -588,7 +589,6 @@ void CGameClient::OnConnected()
 	m_SpectateOnJoinTeamRequested = false;
 	m_SpectateOnJoinFreeViewRequested = false;
 #if defined(CONF_PLATFORM_ANDROID)
-	m_MobileFollowCancelled = false;
 	m_MobileFollowNextRequest = 0;
 #endif
 	const char *pConnectCaption = DemoPlayer()->IsPlaying() ? Localize("Preparing demo playback") : Localize("Connected");
@@ -1369,6 +1369,10 @@ void CGameClient::OnMessage(int MsgId, CUnpacker *pUnpacker, int Conn, bool Dumm
 
 void CGameClient::OnStateChange(int NewState, int OldState)
 {
+#if defined(CONF_PLATFORM_ANDROID)
+	if(NewState == IClient::STATE_OFFLINE || NewState == IClient::STATE_CONNECTING)
+		m_MobileFollowCancelled = false;
+#endif
 	// reset everything when not already connected (to keep gathered stuff)
 	if(NewState < IClient::STATE_ONLINE)
 		OnReset();
@@ -4140,6 +4144,11 @@ CGameClient::CImageAsset CGameClient::LoadAssetFromPath(const char *pPath, bool 
 	}
 
 	Graphics()->LoadPng(LoadedAsset.m_ImageInfo, LoadedAsset.m_aPath, IStorage::TYPE_ALL);
+
+#if defined(CONF_PLATFORM_ANDROID)
+	if(!AsDir && str_comp(pPath, "mobile") == 0 && LoadedAsset.IsLoaded())
+		ConvertToRgba(LoadedAsset.m_ImageInfo);
+#endif
 
 	if(!LoadedAsset.m_IsDefault && LoadedAsset.IsLoaded())
 	{

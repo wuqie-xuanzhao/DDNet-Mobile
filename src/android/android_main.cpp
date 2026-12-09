@@ -6,12 +6,15 @@
 #include <base/log.h>
 #include <base/str.h>
 
+#include <engine/client/sound.h>
+#include <engine/shared/demo.h>
 #include <engine/shared/linereader.h>
 
 #include <SDL3/SDL.h>
 #include <jni.h>
 #include <mobile/spectator/mobile_menu.h>
 #include <mobile/spectator/spectator_api.h>
+#include <mobile/spectator/spectator_util.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -386,13 +389,18 @@ extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nat
 		CopyUtf8(pEnv, Demo), CopyUtf8(pEnv, PlayerName), CopyUtf8(pEnv, PlayerClan),
 		CopyUtf8(pEnv, SkinUrl), CopyUtf8(pEnv, LanguageFile, 255), FrameRate, SkinSource, AutoSpectate == JNI_TRUE, HideHud == JNI_TRUE,
 		Vsync == JNI_TRUE, CopyUtf8(pEnv, Backend, 16), {}};
-	if(GameOptions && pEnv->GetArrayLength(GameOptions) > 0)
-	{
-		const jsize NumOptions = std::min<jsize>(pEnv->GetArrayLength(GameOptions), 32);
-		jint aOptions[32];
-		pEnv->GetIntArrayRegion(GameOptions, 0, NumOptions, aOptions);
-		gs_AndroidSession.m_vGameOptions.assign(aOptions, aOptions + NumOptions);
-	}
+	if(!GameOptions)
+		return;
+	constexpr jsize MAX_WORDS = 129;
+	const jsize NumWords = pEnv->GetArrayLength(GameOptions);
+	if(NumWords < 1 || NumWords > MAX_WORDS || NumWords % 2 == 0)
+		return;
+	jint aWords[MAX_WORDS];
+	pEnv->GetIntArrayRegion(GameOptions, 0, NumWords, aWords);
+	if(pEnv->ExceptionCheck() || aWords[0] != 1)
+		return;
+	for(jsize i = 1; i < NumWords; i += 2)
+		gs_AndroidSession.m_vGameOptions.emplace_back(static_cast<EAndroidGameOption>(aWords[i]), aWords[i + 1]);
 }
 
 static QmSpectator *SpectatorFromJlong(jlong Handle)
@@ -413,6 +421,35 @@ static QmSpectatorStatus ApplySettingsCommand(QmSpectator *pHandle, uint32_t Com
 	NativeCommand.command = Command;
 	NativeCommand.int_value = Value;
 	return qm_spectator_settings_command(pHandle, &NativeCommand);
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeValidateSound)(JNIEnv *pEnv, jobject Object, jbyteArray Data)
+{
+	if(!Data)
+		return -1;
+	const jsize Size = pEnv->GetArrayLength(Data);
+	if(Size <= 0 || Size > 4 * 1024 * 1024)
+		return -1;
+	std::vector<jbyte> vData(Size);
+	pEnv->GetByteArrayRegion(Data, 0, Size, vData.data());
+	if(pEnv->ExceptionCheck())
+		return -1;
+	return CSound::ValidateWV(vData.data(), Size);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeValidateDemo)(JNIEnv *pEnv, jobject Object, jbyteArray Path)
+{
+	const std::string Filename = CopyUtf8(pEnv, Path);
+	CDemoHeader Header;
+	CTimelineMarkers Markers;
+	CMapInfo Map;
+	IOHANDLE File;
+	if(!CDemoPlayer::ReadDemoInfo(io_open(Filename.c_str(), IOFLAG_READ), nullptr, &Header, &Markers, &Map, &File))
+		return JNI_FALSE;
+	const auto Position = io_tell(File);
+	const auto Length = io_length(File);
+	io_close(File);
+	return Position >= 0 && Length >= Position && static_cast<uint64_t>(Length - Position) > Map.m_Size ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorAbiVersion)(JNIEnv *pEnv, jobject Object)
@@ -541,6 +578,25 @@ static jbyteArray BytesFromString(JNIEnv *pEnv, const std::string &Value)
 	return Result;
 }
 
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeFetchServerList)(JNIEnv *pEnv, jobject Object)
+{
+	std::string Body, Error;
+	if(!qm_spectator_api::FetchServerList(nullptr, &Body, &Error))
+		return nullptr;
+	return BytesFromString(pEnv, Body);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeLookupPlayer)(
+	JNIEnv *pEnv, jobject Object, jbyteArray Name)
+{
+	const std::string Player = CopyUtf8(pEnv, Name, 129);
+	char aResult[129];
+	const auto Status = qm_spectator_friends_lookup_player(Player.c_str(), aResult, sizeof(aResult));
+	if(Status == QM_SPECTATOR_STATUS_OK)
+		return BytesFromString(pEnv, aResult);
+	return Status == QM_SPECTATOR_STATUS_NOT_FOUND ? pEnv->NewByteArray(0) : nullptr;
+}
+
 static void ClearString(std::string &Value)
 {
 	if(!Value.empty())
@@ -552,6 +608,11 @@ static void ClearString(std::string &Value)
 		}
 	}
 	Value.clear();
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativePlayerTeams)(JNIEnv *pEnv, jclass Class)
+{
+	return BytesFromString(pEnv, QmMobileRequestPlayerTeams());
 }
 
 extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuAction)(
@@ -568,6 +629,18 @@ extern "C" JNIEXPORT jint JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nat
 extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSetRenderFps)(JNIEnv *pEnv, jclass cls, jint Fps)
 {
 	QmMobileSetRenderFps(Fps);
+}
+
+extern "C" JNIEXPORT jlong JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeRequestResourceReload)(
+	JNIEnv *pEnv, jclass Class, jint Action)
+{
+	return QmMobileRequestResourceReload(Action);
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeResourceReloadResult)(
+	JNIEnv *pEnv, jclass Class, jlong Request)
+{
+	return QmMobileResourceReloadResult(Request);
 }
 
 extern "C" JNIEXPORT jint JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeQuickSettings)(
@@ -754,17 +827,27 @@ extern "C" JNIEXPORT jboolean JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_J
 	return Snapshot.complete != 0 ? JNI_TRUE : JNI_FALSE;
 }
 
-void QmAndroidMarkSessionReady()
+static void NotifyAndroidActivity(const char *pMethod)
 {
 	JNIEnv *pEnv = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
 	jobject Activity = static_cast<jobject>(SDL_GetAndroidActivity());
 	if(!pEnv || !Activity)
 		return;
 	jclass ActivityClass = pEnv->GetObjectClass(Activity);
-	jmethodID Method = pEnv->GetMethodID(ActivityClass, "markSessionReady", "()V");
+	jmethodID Method = pEnv->GetMethodID(ActivityClass, pMethod, "()V");
 	pEnv->CallVoidMethod(Activity, Method);
 	pEnv->DeleteLocalRef(ActivityClass);
 	pEnv->DeleteLocalRef(Activity);
+}
+
+void QmAndroidMarkSessionReady()
+{
+	NotifyAndroidActivity("markSessionReady");
+}
+
+void QmAndroidMarkConnectionProgress()
+{
+	NotifyAndroidActivity("markConnectionProgress");
 }
 
 void FinishAndroidApp(const char *pReason)

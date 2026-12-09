@@ -89,6 +89,12 @@ private fun sanitizeReason(raw: String): String =
 		.replace(Regex("\\s+"), " ")
 		.take(120)
 
+private fun encodeReason(raw: String): String =
+	"\"" + sanitizeReason(raw).replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+private fun List<SpectatorNative.RconPlayer>.containsPlayer(player: SpectatorNative.RconPlayer): Boolean =
+	any { it.id == player.id && it.name == player.name && it.address == player.address && it.client == player.client }
+
 private fun sanitizeRconError(raw: String, secret: String): String {
 	var value = raw.replace('\r', ' ').replace('\n', ' ').trim()
 	if(value.isEmpty()) return ""
@@ -121,7 +127,7 @@ private fun rconResultLabel(status: Int): String = when(status) {
 }
 
 private fun isStatusOutputLine(line: String): Boolean =
-	line.startsWith("id=") && line.contains(" addr=<{")
+	("id=" in line) && line.contains(" addr=<{")
 
 private fun isErrorLogLine(line: String): Boolean {
 	val lower = line.lowercase()
@@ -131,6 +137,7 @@ private fun isErrorLogLine(line: String): Boolean {
 		lower.startsWith("ban error") ||
 		lower.startsWith("unknown command") ||
 		lower.startsWith("permission denied") ||
+		("access for command " in lower && " denied" in lower) ||
 		lower.contains("authentication failed") ||
 		lower.contains("not authorized") ||
 		lower.contains("invalid client id") ||
@@ -154,6 +161,7 @@ internal fun AdminWorkspace(
 	onExit: () -> Unit,
 	initialAddress: String? = null,
 	onViewLive: ((String, String) -> Unit)? = null,
+	liveGame: Boolean = false,
 ) {
 	val context = LocalContext.current
 	val savedStore = remember(context) { SavedAdminServers(context) }
@@ -242,6 +250,27 @@ internal fun AdminWorkspace(
 		}
 	}
 
+	fun useSavedServer(server: SavedAdminServer) {
+		if(sessionRunning || updatingSaved) return
+		updatingSaved = true
+		scope.launch {
+			address = server.address.substringAfter("://")
+			password = ""
+			try {
+				if(server.encrypted != null) {
+					password = withContext(Dispatchers.IO) { savedStore.decrypt(server) }
+					startSession(server.address)
+				}
+			} catch(exception: CancellationException) {
+				throw exception
+			} catch(exception: Exception) {
+				snackbarHostState.showSnackbar("已保存的密码无法读取，请重新输入")
+			} finally {
+				updatingSaved = false
+			}
+		}
+	}
+
 	fun requestStatusNow() {
 		if(phase != AdminPhase.Connected) return
 		lastStatusRequestAt = SystemClock.elapsedRealtime()
@@ -275,11 +304,19 @@ internal fun AdminWorkspace(
 
 	fun runPlayerAction(commandText: String, successMessage: String) {
 		if(actionBusy) return
+		val target = selectedPlayer ?: return
+		if(phase != AdminPhase.Connected || !players.containsPlayer(target)) {
+			actionError = "玩家列表已变更，请返回列表重新选择。"
+			return
+		}
 		actionBusy = true
 		actionError = ""
 		scope.launch {
 			val result = withContext(Dispatchers.IO) {
-				runCatching { SpectatorNative.rconExecute(commandText) }.getOrDefault(-1)
+				runCatching {
+					if(!SpectatorNative.rconPlayers().containsPlayer(target)) 3
+					else SpectatorNative.rconExecute(commandText)
+				}.getOrDefault(-1)
 			}
 			if(result == RCON_OK) {
 				lastStatusRequestAt = SystemClock.elapsedRealtime()
@@ -299,7 +336,7 @@ internal fun AdminWorkspace(
 	fun kickSelected(reason: String) {
 		val player = selectedPlayer ?: return
 		val cleanReason = sanitizeReason(reason).ifBlank { "管理员移出" }
-		runPlayerAction("kick ${player.id} $cleanReason", "已发送踢出命令：${player.name}")
+		runPlayerAction("kick ${player.id} ${encodeReason(cleanReason)}", "已发送踢出命令：${player.name}")
 	}
 
 	fun banSelected(minutesText: String, reason: String) {
@@ -310,7 +347,7 @@ internal fun AdminWorkspace(
 			return
 		}
 		val cleanReason = sanitizeReason(reason).ifBlank { "违反服务器规则" }
-		runPlayerAction("ban ${player.id} $minutes $cleanReason", "已发送封禁命令：${player.name}")
+		runPlayerAction("ban ${player.id} $minutes ${encodeReason(cleanReason)}", "已发送封禁命令：${player.name}")
 	}
 
 	fun muteSelected(secondsText: String, reason: String) {
@@ -321,7 +358,7 @@ internal fun AdminWorkspace(
 			return
 		}
 		val cleanReason = sanitizeReason(reason).ifBlank { "违反服务器规则" }
-		runPlayerAction("muteid ${player.id} $seconds $cleanReason", "已发送禁言命令：${player.name}")
+		runPlayerAction("muteid ${player.id} $seconds ${encodeReason(cleanReason)}", "已发送禁言命令：${player.name}")
 	}
 
 	fun moveSelectedToSpectate() {
@@ -680,7 +717,10 @@ internal fun AdminWorkspace(
 
 	val consoleVisible = authorized && (phase == AdminPhase.Connected || phase == AdminPhase.Authenticating ||
 		phase == AdminPhase.Joining || phase == AdminPhase.Connecting)
-	val canConnect = !sessionRunning && isAddressUsable(address.trim())
+	val savedPasswordServer = savedServers.firstOrNull {
+		it.encrypted != null && adminAddress(it.address) == adminAddress(address)
+	}?.takeUnless { phase == AdminPhase.AuthFailed }
+	val canConnect = !sessionRunning && !updatingSaved && isAddressUsable(address.trim())
 
 	Scaffold(
 		topBar = {
@@ -711,7 +751,7 @@ internal fun AdminWorkspace(
 				AdminConsoleScreen(
 					address = connectedAddress.ifBlank { address.trim() },
 					phase = phase,
-					players = players,
+					players = if(liveGame) rememberLiveTeams(connectedAddress, players) else players,
 					playersComplete = playersComplete,
 					logLines = logLines,
 					showStatusLog = showStatusLog,
@@ -739,9 +779,14 @@ internal fun AdminWorkspace(
 					errorText = errorText,
 					sessionRunning = sessionRunning,
 					canConnect = canConnect,
+					savedPasswordAvailable = savedPasswordServer != null,
 					onAddressChange = { address = it },
 					onPasswordChange = { password = it },
-					onConnect = { startSession() },
+					onConnect = {
+						if(password.isEmpty() && savedPasswordServer != null)
+							useSavedServer(savedPasswordServer)
+						else startSession()
+					},
 					onCancel = { cancelSession() },
 					savedServers = savedServers,
 					saving = updatingSaved,
@@ -750,25 +795,7 @@ internal fun AdminWorkspace(
 						savePassword = false
 						saveOpen = true
 					},
-					onLoadServer = { server ->
-						scope.launch {
-							updatingSaved = true
-							try {
-								address = server.address.substringAfter("://")
-								password = ""
-								if(server.encrypted != null) {
-									password = withContext(Dispatchers.IO) { savedStore.decrypt(server) }
-									startSession(server.address)
-								}
-							} catch(exception: CancellationException) {
-								throw exception
-							} catch(exception: Exception) {
-								snackbarHostState.showSnackbar("已保存的密码无法读取，请重新输入")
-							} finally {
-								updatingSaved = false
-							}
-						}
-					},
+					onLoadServer = ::useSavedServer,
 					onDeleteServer = { server ->
 						scope.launch {
 							updatingSaved = true
@@ -866,6 +893,7 @@ private fun AdminConnectScreen(
 	errorText: String,
 	sessionRunning: Boolean,
 	canConnect: Boolean,
+	savedPasswordAvailable: Boolean,
 	onAddressChange: (String) -> Unit,
 	onPasswordChange: (String) -> Unit,
 	onConnect: () -> Unit,
@@ -909,7 +937,7 @@ private fun AdminConnectScreen(
 			label = { Text("服务器地址") },
 			placeholder = { Text("127.0.0.1:8303") },
 			singleLine = true,
-			enabled = !sessionRunning,
+			enabled = !sessionRunning && !saving,
 			keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
 			supportingText = { Text("格式为 IP:端口；省略端口时使用 8303") },
 		)
@@ -919,7 +947,7 @@ private fun AdminConnectScreen(
 			modifier = Modifier.fillMaxWidth(),
 			label = { Text("管理员密码") },
 			singleLine = true,
-			enabled = !sessionRunning,
+			enabled = !sessionRunning && !saving,
 			visualTransformation = PasswordVisualTransformation(),
 			keyboardOptions = KeyboardOptions(
 				keyboardType = KeyboardType.Password,
@@ -928,10 +956,10 @@ private fun AdminConnectScreen(
 			keyboardActions = KeyboardActions(onDone = { if(canConnect) onConnect() }),
 			supportingText = {
 				Text(
-					if(password.isEmpty() && (phase == AdminPhase.Disconnected || phase == AdminPhase.Failed || phase == AdminPhase.Timeout)) {
-						"鉴权成功后密码已从内存清除，重连时需重新输入"
-					} else {
-						"可在保存服务器时选择加密保存"
+					when {
+						password.isEmpty() && savedPasswordAvailable -> "连接时使用本机保存的密码"
+						password.isEmpty() && phase in setOf(AdminPhase.Disconnected, AdminPhase.Failed, AdminPhase.Timeout) -> "重试时请输入密码"
+						else -> "可为常用服务器加密保存密码"
 					},
 				)
 			},
@@ -1056,12 +1084,15 @@ internal fun LiveAdminWorkspace(token: String, address: String, onExit: () -> Un
 	var selected by remember { mutableStateOf<SpectatorNative.RconPlayer?>(null) }
 	var actionError by remember { mutableStateOf("") }
 
-	fun send(text: String, onSuccess: () -> Unit) {
+	fun send(text: String, target: SpectatorNative.RconPlayer? = null, onSuccess: () -> Unit) {
 		if(busy || text.isBlank() || state?.connected != true) return
 		busy = true
 		scope.launch {
 			try {
-				val result = withContext(Dispatchers.IO) { bridge.execute(text) }
+				val result = withContext(Dispatchers.IO) {
+					if(target != null && !bridge.snapshot().players.containsPlayer(target)) 3
+					else bridge.execute(text)
+				}
 				if(result == RCON_OK) onSuccess()
 				else if(selected != null) actionError = rconResultLabel(result)
 				else snackbars.showSnackbar("发送失败 · ${rconResultLabel(result)}")
@@ -1076,7 +1107,12 @@ internal fun LiveAdminWorkspace(token: String, address: String, onExit: () -> Un
 	}
 
 	fun manage(text: String) {
-		send(text) {
+		val player = selected ?: return
+		if(state?.players?.containsPlayer(player) != true || state?.connected != true) {
+			actionError = "玩家列表已变更，请返回列表重新选择。"
+			return
+		}
+		send(text, player) {
 			selected = null
 			actionError = ""
 		}
@@ -1107,7 +1143,7 @@ internal fun LiveAdminWorkspace(token: String, address: String, onExit: () -> Un
 				else -> AdminConsoleScreen(
 					address = address,
 					phase = AdminPhase.Connected,
-					players = snapshot.players,
+					players = rememberLiveTeams(address, snapshot.players),
 					playersComplete = snapshot.complete,
 					logLines = snapshot.log.filter { it.id > hiddenLogThrough },
 					showStatusLog = false,
@@ -1130,16 +1166,16 @@ internal fun LiveAdminWorkspace(token: String, address: String, onExit: () -> Un
 		ModalBottomSheet(onDismissRequest = { if(!busy) selected = null }) {
 			AdminPlayerSheet(
 				player, busy, actionError,
-				onKick = { reason -> manage("kick ${player.id} ${sanitizeReason(reason)}") },
+				onKick = { reason -> manage("kick ${player.id} ${encodeReason(reason)}") },
 				onBan = { minutes, reason ->
 					val duration = minutes.toIntOrNull()
 					if(duration == null || duration !in 0..525600) actionError = "封禁时长需为 0–525600 分钟"
-					else manage("ban ${player.id} $duration ${sanitizeReason(reason)}")
+					else manage("ban ${player.id} $duration ${encodeReason(reason)}")
 				},
 				onMute = { seconds, reason ->
 					val duration = seconds.toIntOrNull()
 					if(duration == null || duration !in 1..86400) actionError = "禁言时长需为 1–86400 秒"
-					else manage("muteid ${player.id} $duration ${sanitizeReason(reason)}")
+					else manage("muteid ${player.id} $duration ${encodeReason(reason)}")
 				},
 				onSetTeam = { manage("set_team ${player.id} -1") },
 				onUnmute = { manage("unmuteid ${player.id}") },
@@ -1341,6 +1377,28 @@ private fun AdminConsoleScreen(
 }
 
 @Composable
+private fun rememberLiveTeams(address: String, players: List<SpectatorNative.RconPlayer>): List<SpectatorNative.RconPlayer> {
+	val teams by produceState(emptyMap<Pair<Int, String>, Int>(), address) {
+		value = emptyMap()
+		val target = adminAddress(address)
+		while(isActive && target != null) {
+			val lines = ClientActivity.nativePlayerTeams().toString(Charsets.UTF_8).lines()
+			value = if(adminAddress(lines.first()) == target) {
+				lines.drop(1).mapNotNull { line ->
+					val parts = line.split('\t', limit = 3)
+					if(parts.size != 3) return@mapNotNull null
+					val id = parts[0].toIntOrNull() ?: return@mapNotNull null
+					val team = parts[1].toIntOrNull() ?: return@mapNotNull null
+					(id to parts[2]) to team
+				}.toMap()
+			} else emptyMap()
+			delay(650)
+		}
+	}
+	return remember(players, teams) { players.map { it.copy(team = teams[it.id to it.name]) } }
+}
+
+@Composable
 private fun AdminPlayerRow(player: SpectatorNative.RconPlayer, onClick: () -> Unit) {
 	val profile by produceState<FriendProfile?>(null, player.name) { value = DdStatsClient.fetch(player.name) }
 	Surface(
@@ -1375,7 +1433,11 @@ private fun AdminPlayerRow(player: SpectatorNative.RconPlayer, onClick: () -> Un
 					overflow = TextOverflow.Ellipsis,
 				)
 				Text(
-					"${player.address.ifBlank { "未知地址" }} · ${player.client}",
+					listOfNotNull(
+						player.team?.let { if(it == -1) "旁观" else "队伍 $it" },
+						player.address.ifBlank { "未知地址" },
+						player.client,
+					).joinToString(" · "),
 					style = MaterialTheme.typography.bodySmall,
 					color = MaterialTheme.colorScheme.onSurfaceVariant,
 					maxLines = 1,

@@ -62,6 +62,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -244,15 +246,17 @@ class LobbyActivity : ComponentActivity() {
 	private fun launchSession(server: String?, target: ServerClient?, demo: String?, settings: LobbySettings, adminToken: String? = null) {
 		val spectator = SpectatorNative.settingsSnapshot()
 		val frameRate = spectator.frameRate.takeIf { it > 0 } ?: supportedRefreshRates(this).first()
-		val skinUrl = settings.skinUrl.takeIf {
-			settings.skinSource != SkinSourceMode.CUSTOM ||
-				it.startsWith("https://") || it.startsWith("http://")
-		} ?: "https://skins.ddnet.org/skin/"
-		val languageFile = resolveGameLanguage(settings.language, gameLanguages(this), resources.configuration.locales[0])
+		val skinUri = android.net.Uri.parse(settings.skinUrl.trim())
+		val skinUrl = skinUri.takeIf {
+			it.scheme in setOf("https", "http") && !it.host.isNullOrBlank() &&
+				it.userInfo == null && it.query == null && it.fragment == null
+		}?.toString()?.trimEnd('/')?.plus('/')
+			?.takeIf { it.toByteArray(Charsets.UTF_8).size < 100 } ?: "https://skins.ddnet.org/skin/"
+		val languageFile = resolveGameLanguage(settings.language, gameLanguages(this), resources.configuration.locales)
 		startSession(ClientSession.intent(this, server, target?.name, target?.clan, demo, frameRate,
-			true, spectator.hideHud, settings.playerName, settings.playerClan,
+			true, spectator.hideHud, fitGameUtf8(settings.playerName, 15), fitGameUtf8(settings.playerClan, 11),
 			settings.skinSource.ordinal, skinUrl, spectator.vsync, languageFile, settings.backend,
-			GamePreference.entries.map { settings.gameOptions.gameValue(it) }.toIntArray())
+			settings.gameOptions.encodeGameOptions())
 			.putExtra(ClientSession.ADMIN_TOKEN, adminToken)
 			.putExtra(ClientSession.THEME_MODE, settings.themeMode.ordinal)
 			.putExtra(ClientSession.DYNAMIC_COLOR, settings.dynamicColor)
@@ -303,7 +307,16 @@ internal fun DdnetLobbyTheme(
 		else -> LobbyLightColorScheme
 	}
 	val colorScheme = if(!dynamicColor && accentColor != null) {
-		baseScheme.copy(primary = Color(accentColor), onPrimary = Color.Black)
+		val accent = Color(accentColor)
+		val primary = lerp(accent, if(dark) Color.White else Color.Black, if(dark) 0.28f else 0.25f)
+		val container = lerp(baseScheme.surface, accent, if(dark) 0.28f else 0.22f)
+		val secondaryContainer = lerp(baseScheme.surface, accent, 0.14f)
+		fun foreground(background: Color): Color =
+			if(background.luminance() > 0.179f) Color.Black else Color.White
+		baseScheme.copy(primary = primary, onPrimary = foreground(primary),
+			primaryContainer = container, onPrimaryContainer = foreground(container),
+			secondaryContainer = secondaryContainer, onSecondaryContainer = foreground(secondaryContainer),
+			surfaceTint = primary)
 	} else baseScheme
 	MaterialExpressiveTheme(colorScheme = colorScheme, shapes = LobbyExpressiveShapes, motionScheme = MotionScheme.expressive(), content = content)
 }
@@ -337,7 +350,9 @@ private fun LobbyApp(
 	var pingGeneration by remember { mutableIntStateOf(0) }
 	val pings = remember { mutableStateMapOf<String, Int?>() }
 	val pendingPings = remember { mutableMapOf<String, Int?>() }
+	val pingExpiry = remember { mutableMapOf<String, Long>() }
 	val serverListState = rememberLazyListState()
+	var nearbyServers by remember { mutableStateOf<List<String>>(emptyList()) }
 	suspend fun awaitServerListIdle() {
 		if(serverListState.isScrollInProgress) {
 			snapshotFlow { serverListState.isScrollInProgress }.first { !it }
@@ -435,18 +450,18 @@ private fun LobbyApp(
 		withContext(Dispatchers.IO) { MapDifficultyCatalog.refresh(context.applicationContext) }
 	}
 	val communitiesById = remember(snapshot) { snapshot?.communities.orEmpty().associateBy { it.id } }
-	val filtered = remember(snapshot, query, selectedCommunity, settings.onlyNonEmpty) {
-		val normalizedQuery = query.trim().lowercase(Locale.ROOT)
-		snapshot?.servers.orEmpty().filter { server ->
-			(!settings.onlyNonEmpty || server.players > 0) &&
-				(selectedCommunity == "all" || server.communityId == selectedCommunity) &&
-				(
-					normalizedQuery.isEmpty() ||
-						server.name.lowercase(Locale.ROOT).contains(normalizedQuery) ||
-						server.displayName().lowercase(Locale.ROOT).contains(normalizedQuery) ||
-						server.mapName.lowercase(Locale.ROOT).contains(normalizedQuery)
-					)
+	val filtered by produceState(emptyList<ServerInfo>(), snapshot, query, selectedCommunity, settings.onlyNonEmpty) {
+		val onlyNonEmpty = settings.onlyNonEmpty
+		val community = selectedCommunity
+		val search = query.trim()
+		val filteredServers = withContext(Dispatchers.Default) {
+			snapshot?.servers.orEmpty().filter { server ->
+				(!onlyNonEmpty || server.players > 0) &&
+					(community == "all" || server.communityId == community) && server.matchesLobbySearch(search)
+			}
 		}
+		awaitServerListIdle()
+		value = filteredServers
 	}
 	var populationSort by rememberSaveable { mutableStateOf(false) }
 	var reverseSort by rememberSaveable { mutableStateOf(false) }
@@ -482,7 +497,10 @@ private fun LobbyApp(
 		}
 	}
 
-	val presenceMap = remember(snapshot, friends) { buildPresenceMap(snapshot?.servers.orEmpty(), friends) }
+	val presenceMap by produceState(emptyMap<String, List<FriendPresence>>(), snapshot, friends) {
+		val entries = friends
+		value = withContext(Dispatchers.Default) { buildPresenceMap(snapshot?.servers.orEmpty(), entries) }
+	}
 	val serversByAddress = remember(snapshot) { snapshot?.servers.orEmpty().associateBy { it.address } }
 	fun join(server: ServerInfo, target: ServerClient? = null) {
 		val bookmark = ServerBookmark(server.connectAddress, server.name)
@@ -497,9 +515,10 @@ private fun LobbyApp(
 			clients = emptyList(), connectAddress = bookmark.address,
 		))
 	}
-	val pingAddresses = remember(currentTab, presenceMap, filtered, settings.sortByPing, populationSort) {
+	val pingAddresses = remember(currentTab, presenceMap, filtered, nearbyServers, favorites, recent, settings.sortByPing, populationSort) {
 		when(currentTab) {
-			LobbyTab.Servers -> (if(settings.sortByPing || populationSort) filtered else filtered.take(80)).map { it.address }
+			LobbyTab.Servers -> (nearbyServers + favorites.map { it.key } + recent.map { it.key } +
+				(if(settings.sortByPing || populationSort) filtered else filtered.take(80)).map { it.address }).distinct()
 			LobbyTab.Friends -> presenceMap.values.flatten().map { it.server.address }.distinct()
 			else -> emptyList()
 		}
@@ -511,18 +530,31 @@ private fun LobbyApp(
 		pendingPings.clear()
 	}
 	LaunchedEffect(serverListState) {
-		snapshotFlow { serverListState.isScrollInProgress }.collect { scrolling ->
-			if(!scrolling) publishPings()
+		snapshotFlow {
+			if(serverListState.isScrollInProgress) null
+			else serverListState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }
+		}.collect { addresses ->
+			if(addresses != null) {
+				publishPings()
+				nearbyServers = addresses
+			}
 		}
 	}
 	LaunchedEffect(pingAddresses, pingGeneration) {
 		var lastPublish = 0L
-		pingAddresses.filterNot { pings.containsKey(it) || pendingPings.containsKey(it) }.chunked(12).forEach { chunk ->
+		val now = SystemClock.elapsedRealtime()
+		val bookmarkEndpoints = (favorites + recent).associate { it.key to it.address }
+		pingAddresses.filter { (pingExpiry[it] ?: 0L) <= now }.chunked(12).forEach { chunk ->
 			val results = coroutineScope {
-				chunk.map { address -> async { address to ServerPing.ping(address) } }.awaitAll()
+				chunk.map { address ->
+					async {
+						address to ServerPing.ping(serversByAddress[address]?.connectAddress ?: bookmarkEndpoints[address] ?: address)
+					}
+				}.awaitAll()
 			}
 			pendingPings.putAll(results)
-			val now = SystemClock.uptimeMillis()
+			val now = SystemClock.elapsedRealtime()
+			for((address, value) in results) pingExpiry[address] = now + (if(value == null) 30_000L else 180_000L)
 			if(!serverListState.isScrollInProgress && now - lastPublish >= 500) {
 				publishPings()
 				lastPublish = now
@@ -645,7 +677,11 @@ private fun LobbyApp(
 						settingsStore.save(settings)
 					},
 					pings = pings,
-					onRefresh = { reloadToken++ },
+					onRefresh = {
+						pingExpiry.clear()
+						pingGeneration++
+						reloadToken++
+					},
 					sortByPing = settings.sortByPing,
 					onSort = { population, reverse ->
 						populationSort = population == true
@@ -733,6 +769,7 @@ private fun LobbyApp(
 					},
 					onClearPings = {
 						pendingPings.clear()
+						pingExpiry.clear()
 						pings.clear()
 						pingGeneration++
 					},
