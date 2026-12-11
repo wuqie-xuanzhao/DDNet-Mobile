@@ -158,7 +158,9 @@ struct LobbyTabs: View {
             .tabItem { Label("服务器", systemImage: "server.rack") }
             .tag(Tab.servers)
 
-            NavigationStack { FriendList(servers: servers, directoryLoaded: directoryLoaded, pings: $pings) }
+            NavigationStack {
+                FriendList(servers: servers, directoryLoaded: directoryLoaded, pings: $pings, settings: $settings)
+            }
                 .tabItem { Label("好友", systemImage: "person.2") }
                 .tag(Tab.friends)
 
@@ -173,11 +175,15 @@ struct LobbyTabs: View {
                     }
                 }
                 .navigationTitle("社区")
+                .toolbar {
+                    Button("设置", systemImage: "gearshape") { settings = true }
+                        .labelStyle(.iconOnly)
+                }
             }
             .tabItem { Label("社区", systemImage: "square.grid.2x2") }
             .tag(Tab.community)
 
-            NavigationStack { DemoLibrary() }
+            NavigationStack { DemoLibrary(settings: $settings) }
                 .tabItem { Label("回放", systemImage: "play.rectangle") }
                 .tag(Tab.demos)
         }
@@ -539,6 +545,7 @@ private struct FriendList: View {
     let servers: [Server]
     let directoryLoaded: Bool
     @Binding var pings: [String: Int]
+    @Binding var settings: Bool
     @AppStorage("pingCacheRevision") private var pingCacheRevision = 0
     @AppStorage("friends") private var saved = ""
     @AppStorage("pinnedFriends") private var savedPins = ""
@@ -608,6 +615,8 @@ private struct FriendList: View {
         .navigationTitle("好友")
         .searchable(text: $search, prompt: "玩家名")
         .toolbar {
+            Button("设置", systemImage: "gearshape") { settings = true }
+                .labelStyle(.iconOnly)
             Button("导入好友", systemImage: "square.and.arrow.down") {
                 importing = true
             }
@@ -808,6 +817,7 @@ private struct DemoLibrary: View {
     }
 
     @EnvironmentObject private var session: LobbySession
+    @Binding var settings: Bool
     @State private var files: [Folder: [URL]] = [:]
     @State private var importing = false
     @State private var error: String?
@@ -835,6 +845,8 @@ private struct DemoLibrary: View {
         }
         .navigationTitle("回放")
         .toolbar {
+            Button("设置", systemImage: "gearshape") { settings = true }
+                .labelStyle(.iconOnly)
             Button("导入回放", systemImage: "square.and.arrow.down") { importing = true }
                 .labelStyle(.iconOnly)
         }
