@@ -339,6 +339,11 @@ void CVoting::Render()
 {
 	if((!g_Config.m_ClShowVotesAfterVoting && !GameClient()->m_Scoreboard.IsActive() && TakenChoice()) || !IsVoting())
 		return;
+#if defined(CONF_PLATFORM_ANDROID)
+	// 计分板/旁观选择器是模态面板：打开时不绘制投票条，避免压在面板上方。
+	if(GameClient()->m_Scoreboard.IsActive() || GameClient()->m_Spectator.IsActive())
+		return;
+#endif
 	const int Seconds = SecondsLeft();
 	if(Seconds < 0)
 	{

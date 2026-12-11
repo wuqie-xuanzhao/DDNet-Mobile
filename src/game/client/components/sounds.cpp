@@ -239,7 +239,7 @@ void CSounds::OnRender()
 #if defined(CONF_PLATFORM_ANDROID)
 	if(m_pReloadJob && m_pReloadJob->State() == IJob::STATE_DONE)
 	{
-		const bool Applied = m_pReloadJob->FinishStagedSamples(QmMobileResourceReloadResult(m_ReloadRequest) == 0);
+		const bool Applied = m_pReloadJob->FinishStagedSamples(QmMobileBeginResourceCommit(m_ReloadRequest));
 		m_pReloadJob.reset();
 		QmMobileFinishResourceReload(std::exchange(m_ReloadRequest, 0), Applied);
 	}

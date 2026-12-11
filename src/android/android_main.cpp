@@ -382,13 +382,13 @@ extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nat
 
 extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeConfigureSession)(
 	JNIEnv *pEnv, jclass Class, jbyteArray Server, jbyteArray Name, jbyteArray Clan, jbyteArray Demo,
-	jint FrameRate, jboolean AutoSpectate, jboolean HideHud,
+	jboolean AutoSpectate, jboolean HideHud,
 	jbyteArray PlayerName, jbyteArray PlayerClan, jint SkinSource, jbyteArray SkinUrl, jboolean Vsync,
 	jbyteArray LanguageFile, jbyteArray Backend, jintArray GameOptions)
 {
 	gs_AndroidSession = {CopyUtf8(pEnv, Server), CopyUtf8(pEnv, Name), CopyUtf8(pEnv, Clan),
 		CopyUtf8(pEnv, Demo), CopyUtf8(pEnv, PlayerName), CopyUtf8(pEnv, PlayerClan),
-		CopyUtf8(pEnv, SkinUrl), CopyUtf8(pEnv, LanguageFile, 255), FrameRate, SkinSource, AutoSpectate == JNI_TRUE, HideHud == JNI_TRUE,
+		CopyUtf8(pEnv, SkinUrl), CopyUtf8(pEnv, LanguageFile, 255), 0, SkinSource, AutoSpectate == JNI_TRUE, HideHud == JNI_TRUE,
 		Vsync == JNI_TRUE, CopyUtf8(pEnv, Backend, 16), {}};
 	if(!GameOptions)
 		return;
@@ -666,10 +666,10 @@ extern "C" JNIEXPORT jint JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nat
 	return QmMobileResourceReloadResult(Request);
 }
 
-extern "C" JNIEXPORT jboolean JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeCancelQueuedResourceReload)(
+extern "C" JNIEXPORT jboolean JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeCancelResourceReload)(
 	JNIEnv *pEnv, jclass Clazz, jlong Request)
 {
-	return QmMobileCancelQueuedResourceReload(Request);
+	return QmMobileCancelResourceReload(Request);
 }
 
 extern "C" JNIEXPORT jint JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeQuickSettings)(
@@ -682,6 +682,18 @@ extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nat
 	JNIEnv *pEnv, jclass Class, jint Flag, jboolean Enabled)
 {
 	QmMobileSetQuickSetting(Flag, Enabled == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativePanelOpacity)(
+	JNIEnv *pEnv, jclass Class)
+{
+	return QmMobilePanelOpacity();
+}
+
+extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSetPanelOpacity)(
+	JNIEnv *pEnv, jclass Class, jint Percent)
+{
+	QmMobileSetPanelOpacity(Percent);
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuServerAddress)(

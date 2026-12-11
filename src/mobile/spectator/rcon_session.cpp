@@ -518,26 +518,22 @@ void CQmRconSession::RunInternal(std::string Address, uint32_t TimeoutMs)
 			ClearString(Password);
 		}
 
-		std::deque<SPendingCommand> Commands;
 		{
 			const std::lock_guard<std::mutex> Lock(m_Mutex);
-			if(m_State == EState::Authenticated)
+			while(!m_Stop && m_State == EState::Authenticated && !m_PendingCommands.empty())
 			{
-				Commands.swap(m_PendingCommands);
+				const SPendingCommand &Command = m_PendingCommands.front();
+				if(Command.m_CaptureStatus)
+				{
+					m_StatusPlayers.clear();
+					m_StatusActive = true;
+					m_StatusComplete = false;
+					m_StatusLastLineTime = time_get();
+					m_Revision++;
+				}
+				SendRconCommand(&Client, Command.m_Text);
+				m_PendingCommands.pop_front();
 			}
-		}
-		for(const SPendingCommand &Command : Commands)
-		{
-			if(Command.m_CaptureStatus)
-			{
-				const std::lock_guard<std::mutex> Lock(m_Mutex);
-				m_StatusPlayers.clear();
-				m_StatusActive = true;
-				m_StatusComplete = false;
-				m_StatusLastLineTime = time_get();
-				m_Revision++;
-			}
-			SendRconCommand(&Client, Command.m_Text);
 		}
 
 		FinishStatusCaptureIfIdle(time_get());
@@ -646,19 +642,22 @@ void CQmRconSession::HandlePacket(CNetClient *pClient, const unsigned char *pDat
 			return;
 		}
 
-		m_AuthSent = false;
-		SendReady(pClient);
 		{
 			const std::lock_guard<std::mutex> Lock(m_Mutex);
+			if(m_Stop)
+				return;
+			m_AuthSent = false;
 			m_State = EState::Ready;
 			m_Connected = false;
 			m_AuthRequested = m_HasCredentials;
+			m_PendingCommands.clear();
 			m_StatusPlayers.clear();
 			m_StatusActive = false;
 			m_StatusComplete = false;
 			m_Players.clear();
 			m_Revision++;
 		}
+		SendReady(pClient);
 		break;
 	}
 	case NETMSG_RCON_AUTH_STATUS:

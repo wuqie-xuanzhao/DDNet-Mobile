@@ -1178,6 +1178,12 @@ void CChat::OnRender()
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
+#if defined(CONF_PLATFORM_ANDROID)
+	// 计分板和旁观选择器是模态面板：打开时不再绘制聊天，避免半透明面板透出聊天文字。
+	if(!IsActive() && (GameClient()->m_Scoreboard.IsActive() || GameClient()->m_Spectator.IsActive()))
+		return;
+#endif
+
 	// send pending chat messages
 	if(m_PendingChatCounter > 0 && m_LastChatSend + time_freq() < time())
 	{

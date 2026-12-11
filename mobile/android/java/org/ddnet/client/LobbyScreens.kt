@@ -981,8 +981,6 @@ fun SettingsScreen(
 	active: Boolean,
 	aboutRequest: Int,
 	onConsumeAboutRequest: () -> Unit,
-	refreshRates: List<Int>,
-	frameRate: Int,
 	onSettingsChange: (LobbySettings) -> Unit,
 	onClearPings: () -> Unit,
 ) {
@@ -1192,25 +1190,10 @@ fun SettingsScreen(
 			if(category == "观战帧率") item {
 				SectionCard("屏幕刷新与渲染") {
 					Text(
-						text = "屏幕刷新率 · 应用于横屏观战与回放",
+						text = "屏幕刷新率跟随系统；游戏只限制引擎渲染帧率",
 						style = MaterialTheme.typography.bodySmall,
 						color = MaterialTheme.colorScheme.onSurfaceVariant,
 					)
-					Row(
-						modifier = Modifier
-							.fillMaxWidth()
-							.horizontalScroll(rememberScrollState())
-							.padding(top = 8.dp),
-						horizontalArrangement = Arrangement.spacedBy(8.dp),
-					) {
-						refreshRates.forEach { rate ->
-							FilterChip(
-								selected = rate == frameRate,
-								onClick = { onSettingsChange(settings.copy(frameRate = rate)) },
-								label = { Text("$rate Hz") },
-							)
-						}
-					}
 					RenderFpsSetting(settings.gameOptions.gameValue(GamePreference.RenderFps)) {
 						change(GamePreference.RenderFps, it)
 					}
@@ -1220,6 +1203,9 @@ fun SettingsScreen(
 						checked = settings.vsync,
 						onCheckedChange = { onSettingsChange(settings.copy(vsync = it)) },
 					)
+					PanelOpacitySetting(settings.panelOpacity) {
+						onSettingsChange(settings.copy(panelOpacity = it))
+					}
 					SettingSwitch(GamePreference.Fps.label, "", settings.gameOptions.gameValue(GamePreference.Fps) != 0) {
 						change(GamePreference.Fps, if(it) 1 else 0)
 					}
@@ -1277,6 +1263,25 @@ internal fun RenderFpsSetting(value: Int, onChange: (Int) -> Unit) {
 				editing = false
 			}) { Text("确定") } },
 			dismissButton = { TextButton(onClick = { editing = false }) { Text("取消") } })
+	}
+}
+
+@Composable
+private fun PanelOpacitySetting(value: Int, onChange: (Int) -> Unit) {
+	var opacity by remember(value) { mutableStateOf(value.toFloat()) }
+	Column(Modifier.fillMaxWidth()) {
+		Text(
+			text = "面板不透明度 · ${opacity.toInt()}%",
+			style = MaterialTheme.typography.bodySmall,
+			color = MaterialTheme.colorScheme.onSurfaceVariant,
+		)
+		Slider(
+			value = opacity,
+			onValueChange = { opacity = it },
+			onValueChangeFinished = { onChange(opacity.toInt()) },
+			valueRange = 30f..100f,
+			steps = 13,
+		)
 	}
 }
 

@@ -131,6 +131,7 @@ MACRO_CONFIG_INT(ClSpectatorMouseclicks, cl_spectator_mouseclicks, 1, 0, 1, CFGF
 MACRO_CONFIG_INT(ClSpectateOnJoin, cl_spectate_on_join, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Automatically switch to free-view spectator mode after joining a server")
 MACRO_CONFIG_INT(ClSpectateHideTouchControls, cl_spectate_hide_touch_controls, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Hide touch controls while spectating")
 MACRO_CONFIG_INT(QmMobileCameraMode, qm_mobile_camera_mode, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Mobile spectator camera: 0=joystick, 1=drag")
+MACRO_CONFIG_INT(QmPanelOpacity, qm_panel_opacity, 70, 0, 100, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Scoreboard and spectator panel opacity in percent")
 MACRO_CONFIG_STR(ClSpectateFollow, cl_spectate_follow, MAX_NAME_LENGTH, "", CFGFLAG_CLIENT, "Player name to follow automatically after joining a server")
 MACRO_CONFIG_INT(ClSmoothSpectatingTime, cl_smooth_spectating_time, 300, 0, 5000, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Time of smooth camera switch animation when spectating in ms (0 for off)")
 

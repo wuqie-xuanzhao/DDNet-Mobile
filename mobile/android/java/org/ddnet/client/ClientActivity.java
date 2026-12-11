@@ -4,9 +4,7 @@ import android.app.AlertDialog;
 import android.content.*;
 import android.content.pm.ActivityInfo;
 import android.os.*;
-import android.view.Surface;
 import android.view.View;
-import android.view.SurfaceHolder;
 import android.view.WindowManager;
 import androidx.activity.result.ActivityResultRegistry;
 import androidx.activity.result.ActivityResultRegistryOwner;
@@ -25,7 +23,6 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 	static final int RESULT_CONNECTION_FAILED = RESULT_FIRST_USER;
 	static final String CONNECTION_ERROR = "session.connectionError";
 
-	private int frameRate = 120;
 	private SpectatorOverlay spectatorOverlay;
 	private boolean sessionReady;
 	private boolean endingSession;
@@ -56,8 +53,6 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 	public void onCreate(Bundle savedInstanceState) {
 		setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
 
-		frameRate = Math.max(30, getIntent().getIntExtra(ClientSession.FRAME_RATE, 120));
-
 		super.onCreate(savedInstanceState);
 		getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 		getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -70,15 +65,7 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 		}
 		if(mSurface != null && getIntent().getStringExtra(ClientSession.SERVER) != null)
 			handler.postDelayed(connectionTimeout, CONNECTION_IDLE_MS);
-		requestHighRefreshRate();
 		installWindowInsets();
-		if(mSurface != null) {
-			mSurface.getHolder().addCallback(new SurfaceHolder.Callback() {
-				public void surfaceCreated(SurfaceHolder holder) { requestHighRefreshRate(); }
-				public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { requestHighRefreshRate(); }
-				public void surfaceDestroyed(SurfaceHolder holder) {}
-			});
-		}
 	}
 
 	private void installWindowInsets() {
@@ -118,35 +105,12 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 		return Math.max(0, Math.min(pixels, size)) / (float)size;
 	}
 
-	private void requestHighRefreshRate() {
-		if(Build.VERSION.SDK_INT < Build.VERSION_CODES.R || mSurface == null) {
-			return;
-		}
-		WindowManager.LayoutParams attributes = getWindow().getAttributes();
-		attributes.preferredRefreshRate = frameRate;
-		getWindow().setAttributes(attributes);
-		Surface surface = mSurface.getHolder().getSurface();
-		if(surface != null && surface.isValid()) {
-			if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-				surface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ALWAYS);
-			} else {
-				surface.setFrameRate(frameRate, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
-			}
-		}
-	}
-
-	@Override
-	protected void onResume() {
-		super.onResume();
-		requestHighRefreshRate();
-	}
-
 	private static byte[] utf8(String value) {
 		return value == null ? new byte[0] : value.getBytes(StandardCharsets.UTF_8);
 	}
 
 	public static native void nativeConfigureSession(byte[] server, byte[] name, byte[] clan,
-		byte[] demo, int frameRate, boolean autoSpectate, boolean hideHud,
+		byte[] demo, boolean autoSpectate, boolean hideHud,
 		byte[] playerName, byte[] playerClan, int skinSource, byte[] skinUrl, boolean vsync,
 		byte[] languageFile, byte[] backend, int[] gameOptions);
 	public static native void nativeSpectatorMenuAction(int action);
@@ -154,9 +118,11 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 	public static native byte[] nativeSpectatorMenuServerInfo();
 	public static native long nativeRequestResourceReload(int action);
 	public static native int nativeResourceReloadResult(long request);
-	public static native boolean nativeCancelQueuedResourceReload(long request);
+	public static native boolean nativeCancelResourceReload(long request);
 	public static native int nativeQuickSettings();
 	public static native void nativeSetQuickSetting(int flag, boolean enabled);
+	public static native int nativePanelOpacity();
+	public static native void nativeSetPanelOpacity(int percent);
 	public static native int nativeRenderFps();
 	public static native void nativeSetRenderFps(int fps);
 	private static native void nativeSetWindowInsets(float left, float top, float right, float bottom);
@@ -166,7 +132,7 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 		Intent request = getIntent();
 		nativeConfigureSession(utf8(request.getStringExtra(ClientSession.SERVER)),
 			utf8(request.getStringExtra(ClientSession.FOLLOW_NAME)), utf8(request.getStringExtra(ClientSession.FOLLOW_CLAN)),
-			utf8(request.getStringExtra(ClientSession.DEMO)), frameRate,
+			utf8(request.getStringExtra(ClientSession.DEMO)),
 			request.getBooleanExtra(ClientSession.AUTO_SPECTATE, true), request.getBooleanExtra(ClientSession.HIDE_HUD, false),
 			utf8(request.getStringExtra(ClientSession.PLAYER_NAME)),
 			utf8(request.getStringExtra(ClientSession.PLAYER_CLAN)),
@@ -176,6 +142,7 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 			utf8(request.getStringExtra(ClientSession.LANGUAGE_FILE)),
 			utf8(request.getStringExtra(ClientSession.BACKEND)),
 			request.getIntArrayExtra(ClientSession.GAME_OPTIONS));
+		nativeSetPanelOpacity(request.getIntExtra(ClientSession.PANEL_OPACITY, 70));
 		super.main();
 	}
 

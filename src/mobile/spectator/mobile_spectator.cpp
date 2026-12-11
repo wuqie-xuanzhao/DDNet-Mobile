@@ -98,11 +98,14 @@ namespace
 	int64_t s_ResourceRequest = 0;
 	int s_ResourceAction = 0;
 	int s_ResourceResult = -2;
+	bool s_ResourceCommitting = false;
 	int s_QuickSettings = 0;
 	int s_PendingQuickMask = 0;
 	int s_PendingQuickValues = 0;
 	int s_RenderFps = 0;
 	std::optional<int> s_PendingRenderFps;
+	int s_PanelOpacity = 70;
+	std::optional<int> s_PendingPanelOpacity;
 	bool s_Zen = false;
 	int s_VolumeBeforeMute = 30;
 	std::atomic<bool> s_PlayerTeamsRequested{false};
@@ -193,6 +196,7 @@ int64_t QmMobileRequestResourceReload(int Action)
 		return 0;
 	s_ResourceAction = Action;
 	s_ResourceResult = 0;
+	s_ResourceCommitting = false;
 	return ++s_ResourceRequest;
 }
 
@@ -202,14 +206,33 @@ int QmMobileResourceReloadResult(int64_t Request)
 	return Request == 0 || Request == s_ResourceRequest ? s_ResourceResult : -2;
 }
 
-bool QmMobileCancelQueuedResourceReload(int64_t Request)
+bool QmMobileCancelResourceReload(int64_t Request)
 {
 	const std::lock_guard Lock(s_MobileMenuMutex);
-	if(Request != s_ResourceRequest || s_ResourceAction == 0)
+	if(Request != s_ResourceRequest || s_ResourceResult != 0 || s_ResourceCommitting)
 		return false;
 	s_ResourceAction = 0;
 	s_ResourceResult = -1;
 	return true;
+}
+
+bool QmMobileBeginResourceCommit(int64_t Request)
+{
+	const std::lock_guard Lock(s_MobileMenuMutex);
+	if(Request != s_ResourceRequest || s_ResourceResult != 0 || s_ResourceCommitting)
+		return false;
+	s_ResourceCommitting = true;
+	return true;
+}
+
+void QmMobileResetResourceReload()
+{
+	const std::lock_guard Lock(s_MobileMenuMutex);
+	if(s_ResourceResult == 0 && !s_ResourceCommitting)
+	{
+		s_ResourceAction = 0;
+		s_ResourceResult = -1;
+	}
 }
 
 void QmMobileFinishResourceReload(int64_t Request, bool Applied)
@@ -379,11 +402,13 @@ void CQmMobileSpectator::ProcessMenuActions()
 	int Mask;
 	int Values;
 	std::optional<int> Fps;
+	std::optional<int> PanelOpacity;
 	{
 		const std::lock_guard Lock(s_MobileMenuMutex);
 		Mask = std::exchange(s_PendingQuickMask, 0);
 		Values = std::exchange(s_PendingQuickValues, 0);
 		Fps = std::exchange(s_PendingRenderFps, std::nullopt);
+		PanelOpacity = std::exchange(s_PendingPanelOpacity, std::nullopt);
 	}
 	if(Client()->State() == IClient::STATE_ONLINE || Client()->State() == IClient::STATE_DEMOPLAYBACK)
 	{
@@ -410,8 +435,12 @@ void CQmMobileSpectator::ProcessMenuActions()
 		if(Fps)
 			g_Config.m_GfxRefreshRate = *Fps;
 	}
+	// 面板不透明度只影响绘制，离线时也要应用，避免开局前设置被丢弃。
+	if(PanelOpacity)
+		g_Config.m_QmPanelOpacity = *PanelOpacity;
 	const std::lock_guard Lock(s_MobileMenuMutex);
 	s_RenderFps = g_Config.m_GfxRefreshRate;
+	s_PanelOpacity = g_Config.m_QmPanelOpacity;
 	s_QuickSettings = (g_Config.m_ClShowfps ? QM_MOBILE_QUICK_FPS : 0) |
 			  (g_Config.m_SndVolume == 0 ? QM_MOBILE_QUICK_MUTE : 0) |
 			  (g_Config.m_ClShowChat ? QM_MOBILE_QUICK_CHAT : 0) |
@@ -454,6 +483,18 @@ void QmMobileSetRenderFps(int Fps)
 	s_PendingRenderFps = std::clamp(Fps, 0, 1000);
 }
 
+int QmMobilePanelOpacity()
+{
+	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
+	return s_PanelOpacity;
+}
+
+void QmMobileSetPanelOpacity(int Percent)
+{
+	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
+	s_PendingPanelOpacity = std::clamp(Percent, 30, 100);
+}
+
 #endif
 
 #if defined(CONF_PLATFORM_ANDROID)
@@ -494,6 +535,8 @@ void CQmMobileSpectator::ProcessResourceReload()
 			if(!Valid)
 				return false;
 		}
+		if(!QmMobileBeginResourceCommit(Request))
+			return false;
 		str_copy(Config, Custom ? "mobile" : "default");
 		Apply(Config);
 		return true;
@@ -1061,6 +1104,7 @@ void CQmMobileSpectator::OnReset()
 		const std::lock_guard Lock(s_MobileMenuMutex);
 		s_PlayerTeams.clear();
 	}
+	QmMobileResetResourceReload();
 	m_vDemoBarPreviousFingers.clear();
 	m_vDemoBarFingers.clear();
 	m_DemoSeekFinger.reset();

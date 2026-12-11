@@ -8,7 +8,6 @@ import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
-import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.AtomicFile
@@ -29,7 +28,6 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.Collections
-import kotlin.math.roundToInt
 
 @Immutable
 data class ServerClient(
@@ -74,17 +72,6 @@ data class LobbySnapshot(
 	val communities: List<CommunityInfo>,
 	val servers: List<ServerInfo>,
 )
-
-fun supportedRefreshRates(context: Context): List<Int> {
-	val display = context.getSystemService(DisplayManager::class.java)?.displays?.firstOrNull()
-		?: return listOf(60)
-	val rates = display.supportedModes
-		.map { it.refreshRate.roundToInt() }
-		.filter { it >= 30 }
-		.distinct()
-		.sortedDescending()
-	return rates.ifEmpty { listOf(60) }
-}
 
 sealed interface LobbyState {
 	data object Loading : LobbyState
@@ -712,7 +699,6 @@ object ServerPing {
 }
 
 internal data class SpectatorSettingsSnapshot(
-	val frameRate: Int,
 	val autoSpectate: Boolean,
 	val hideHud: Boolean,
 	val vsync: Boolean,
@@ -741,7 +727,6 @@ internal object SpectatorNative {
 	const val RCON_STATE_FAILED = 8
 	const val RCON_STATE_TIMEOUT = 9
 
-	private const val SETTINGS_COMMAND_SET_FRAME_RATE = 1
 	private const val SETTINGS_COMMAND_SET_AUTO_SPECTATE = 2
 	private const val SETTINGS_COMMAND_SET_HIDE_HUD = 3
 	private const val SETTINGS_COMMAND_SET_VSYNC = 4
@@ -768,10 +753,10 @@ internal object SpectatorNative {
 	fun fetchServerList(): ByteArray? = nativeFetchServerList()
 
 	@Synchronized
-	fun initializeSettings(frameRate: Int, autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
+	fun initializeSettings(autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
 		if(!settingsInitialized) {
 			check(
-				nativeSpectatorSettingsInit(handle, frameRate, autoSpectate, hideHud, vsync) == STATUS_OK,
+				nativeSpectatorSettingsInit(handle, 0, autoSpectate, hideHud, vsync) == STATUS_OK,
 			) { "初始化 spectator 设置失败" }
 			settingsInitialized = true
 		}
@@ -779,10 +764,7 @@ internal object SpectatorNative {
 	}
 
 	@Synchronized
-	fun commitSettings(frameRate: Int, autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
-		check(nativeSpectatorSettingsCommand(handle, SETTINGS_COMMAND_SET_FRAME_RATE, frameRate) == STATUS_OK) {
-			"设置帧率失败"
-		}
+	fun commitSettings(autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
 		check(nativeSpectatorSettingsCommand(handle, SETTINGS_COMMAND_SET_AUTO_SPECTATE, if(autoSpectate) 1 else 0) == STATUS_OK) {
 			"设置自动观战失败"
 		}
@@ -801,7 +783,6 @@ internal object SpectatorNative {
 		val values = checkNotNull(nativeSpectatorSettingsSnapshot(handle)) { "读取 spectator 设置失败" }
 		check(values.size >= 4) { "spectator 设置快照不完整" }
 		return SpectatorSettingsSnapshot(
-			frameRate = values[0],
 			autoSpectate = values[1] != 0,
 			hideHud = values[2] != 0,
 			vsync = values[3] != 0,

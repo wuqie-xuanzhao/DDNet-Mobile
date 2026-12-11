@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -267,10 +268,12 @@ private enum class QuickSetting(val flag: Int, val label: String) {
 private fun SpectatorSettings() {
 	var quick by remember { mutableStateOf(ClientActivity.nativeQuickSettings()) }
 	var renderFps by remember { mutableStateOf(ClientActivity.nativeRenderFps()) }
+	var panelOpacity by remember { mutableStateOf(ClientActivity.nativePanelOpacity()) }
 	LaunchedEffect(Unit) {
 		while(true) {
 			quick = ClientActivity.nativeQuickSettings()
 			renderFps = ClientActivity.nativeRenderFps()
+			panelOpacity = ClientActivity.nativePanelOpacity()
 			delay(100)
 		}
 	}
@@ -282,6 +285,20 @@ private fun SpectatorSettings() {
 			ClientActivity.nativeSetQuickSetting(setting.flag, it)
 		}
 	}
+	Text(
+		text = "面板不透明度 · $panelOpacity%",
+		style = MaterialTheme.typography.bodySmall,
+		color = MaterialTheme.colorScheme.onSurfaceVariant,
+	)
+	Slider(
+		value = panelOpacity.toFloat(),
+		onValueChange = {
+			panelOpacity = it.toInt()
+			ClientActivity.nativeSetPanelOpacity(panelOpacity)
+		},
+		valueRange = 30f..100f,
+		steps = 13,
+	)
 }
 
 @Composable

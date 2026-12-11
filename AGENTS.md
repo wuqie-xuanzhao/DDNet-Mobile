@@ -158,7 +158,7 @@ iOS：
 ## 关键不变量
 
 - 观战端不打包服务端：保持 `SERVER=OFF`，不恢复 `ServerService`。
-- Android 屏幕刷新率使用设备支持值并通过 `Surface.setFrameRate(FIXED_SOURCE, ALWAYS)` 请求。`gfx_refresh_rate` 是独立渲染上限，0 表示不限帧，垂直同步单独配置。
+- Android 不主动请求屏幕刷新率，由系统按设备上限与省电策略决定；`gfx_refresh_rate` 是独立渲染上限（0 表示不限帧），垂直同步单独配置。
 - Android 保持 `LobbyActivity` + `ClientActivity` 两个 Activity、两个进程，不合并。
 - HarmonyOS 1.0 保持 `EntryAbility` + `GameAbility` 两个 Ability：SDL3 OHOS 后端在 `SDL_main` 返回后直接 `exit(rc)`，单 Ability 会导致退出游戏即杀大厅。
 - 断线或主动退出必须回到大厅；HUD `MENU`、返回键、游戏内菜单按钮只能走原生浮层，禁止 `CMenus` / `CEditor`。
@@ -282,7 +282,7 @@ iOS：
 
 - [x] Android 可设置玩家名和战队。
 - [x] Android 外观与语言：M3 动态取色、手动选色、随包游戏语言，默认跟随系统。
-- [x] Android 显示：屏幕刷新率、渲染帧率、垂直同步、图形后端 Vulkan/GLES（下次进入会话生效）及 FPS 显示。
+- [x] Android 显示：渲染帧率上限、垂直同步、图形后端 Vulkan/GLES（下次进入会话生效）及 FPS 显示；屏幕刷新率跟随系统。
 - [ ] 皮肤显示：仅官方 / 社区 / 自定义 / ddstats.tw；按需下载 + 本地磁盘 LRU。大厅头像统一走 0.6 图集。
 - [x] Android 资源与声音：当前贴图预览、分类工坊、PNG 导入与校验下载、DDNet 实体层、本地 WavPack ZIP、恢复默认、横屏会话内重载及主/环境/音效/UI 音量。
 - [x] 音效包支持本地 ZIP 导入与恢复默认。工坊提供贴图。
@@ -319,7 +319,7 @@ iOS：
 
 ### J. 配置映射（实现时核对）
 
-- 显示：`gfx_screen_refresh_rate`、`gfx_refresh_rate`、`gfx_vsync`、`gfx_backend`、`cl_showfps`。
+- 显示：`gfx_refresh_rate`、`gfx_vsync`、`gfx_backend`、`cl_showfps`。
 - 观战画面：`cl_nameplates`、`cl_nameplates_clan`、`cl_show_guide`、`cl_show_others`（0/1/2）、`cl_show_chat`、`cl_show_killfeed`、`gfx_high_detail`。
 - 回放：`cl_auto_demo_record`、`cl_auto_demo_max`。
 - 声音：`snd_volume_global`、`snd_volume_ambient`、`snd_volume_effect`、`snd_volume_ui`；`snd_nonactive_mute` 写死 1。
@@ -334,7 +334,7 @@ iOS：
 - [x] Android M5 设置、贴图工坊、本地音效包和存储清理。
 - [x] Android M5 资源校验与应用回执：模拟器验证了正确 PNG 导入、损坏 PNG 和 WavPack 拒绝后保留原资源，以及回放内应用和恢复默认的确认。
 - [x] Android M6 引擎聊天、横屏快捷设置、观战与回放禅模式、常亮策略。模拟器回放入口闭环已验证。
-- [x] M6 Android 计分板与旁观选人重排：沿用引擎状态与绘制，参考 QmClient 的固定表头、稳定行高和滚动布局。已在模拟器验证官方服名单滚动、回放选人、快捷设置确认及聊天键盘收起后再次唤起。
+- [x] M6 Android 计分板与旁观选人重排：沿用引擎状态与绘制，参考 QmClient 的固定表头与紧凑多列布局。按安全区和人数调整列数、行高，单面板完整展示名单；旁观选人的绘制与点击共用行矩形。
 - [ ] M6 真机窗口验收：挖孔、输入法、RCON 和高密度旁观 HUD。
 - [x] Android M7 更新通道、镜像、完整 APK 校验与安装入口。模拟器已识别 GitHub 预览版。
 - [ ] M7 发布验收：下载校验闭环、发行签名覆盖安装和真机门禁。

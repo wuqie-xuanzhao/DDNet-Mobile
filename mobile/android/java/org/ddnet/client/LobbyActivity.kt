@@ -245,7 +245,6 @@ class LobbyActivity : ComponentActivity() {
 
 	private fun launchSession(server: String?, target: ServerClient?, demo: String?, settings: LobbySettings, adminToken: String? = null) {
 		val spectator = SpectatorNative.settingsSnapshot()
-		val frameRate = spectator.frameRate.takeIf { it > 0 } ?: supportedRefreshRates(this).first()
 		val skinUri = android.net.Uri.parse(settings.skinUrl.trim())
 		val skinUrl = skinUri.takeIf {
 			it.scheme in setOf("https", "http") && !it.host.isNullOrBlank() &&
@@ -253,10 +252,10 @@ class LobbyActivity : ComponentActivity() {
 		}?.toString()?.trimEnd('/')?.plus('/')
 			?.takeIf { it.toByteArray(Charsets.UTF_8).size < 100 } ?: "https://skins.ddnet.org/skin/"
 		val languageFile = resolveGameLanguage(settings.language, gameLanguages(this), resources.configuration.locales)
-		startSession(ClientSession.intent(this, server, target?.name, target?.clan, demo, frameRate,
+		startSession(ClientSession.intent(this, server, target?.name, target?.clan, demo,
 			true, spectator.hideHud, fitGameUtf8(settings.playerName, 15), fitGameUtf8(settings.playerClan, 11),
 			settings.skinSource.ordinal, skinUrl, spectator.vsync, languageFile, settings.backend,
-			settings.gameOptions.encodeGameOptions())
+			settings.gameOptions.encodeGameOptions(), settings.panelOpacity)
 			.putExtra(ClientSession.ADMIN_TOKEN, adminToken)
 			.putExtra(ClientSession.THEME_MODE, settings.themeMode.ordinal)
 			.putExtra(ClientSession.DYNAMIC_COLOR, settings.dynamicColor)
@@ -407,17 +406,6 @@ private fun LobbyApp(
 			}
 		}
 	}
-	val refreshRates = remember(context) { supportedRefreshRates(context) }
-	val frameRate = settings.frameRate.takeIf { it in refreshRates } ?: refreshRates.first()
-
-	LaunchedEffect(frameRate) {
-		if(settings.frameRate != frameRate) {
-			val updated = commitSpectatorSettings(settings.copy(frameRate = frameRate))
-			settings = updated
-			settingsStore.save(updated)
-		}
-	}
-
 	LaunchedEffect(reloadToken) {
 		refreshing = true
 		refreshError = null
@@ -785,8 +773,6 @@ private fun LobbyApp(
 					active = currentTab == tab,
 					aboutRequest = aboutRequest,
 					onConsumeAboutRequest = { aboutRequest = 0 },
-					refreshRates = refreshRates,
-					frameRate = frameRate,
 					onSettingsChange = {
 						val updated = commitSpectatorSettings(it)
 						settings = updated
@@ -817,13 +803,11 @@ private const val PROFILE_RETRY_MS = 30L * 60L * 1000L
 
 private fun commitSpectatorSettings(settings: LobbySettings): LobbySettings {
 	val spectator = SpectatorNative.commitSettings(
-		settings.frameRate,
 		settings.autoSpectate,
 		settings.hideHud,
 		settings.vsync,
 	)
 	return settings.copy(
-		frameRate = spectator.frameRate,
 		autoSpectate = spectator.autoSpectate,
 		hideHud = spectator.hideHud,
 		vsync = spectator.vsync,

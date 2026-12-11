@@ -40,7 +40,8 @@ struct CAndroidSession
 	std::string m_PlayerClan;
 	std::string m_SkinUrl;
 	std::string m_LanguageFile;
-	int m_FrameRate = 120;
+	// 0 = 跟随系统刷新率；不再由会话参数强制屏幕 Hz。
+	int m_FrameRate = 0;
 	int m_SkinSource = 0;
 	bool m_AutoSpectate = true;
 	bool m_HideHud = false;

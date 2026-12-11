@@ -24,8 +24,8 @@ data class LobbySettings(
 	val autoSpectate: Boolean = true,
 	val hideHud: Boolean = false,
 	val sortByPing: Boolean = false,
-	val frameRate: Int = 0,
 	val vsync: Boolean = false,
+	val panelOpacity: Int = 70,
 	val themeMode: ThemeMode = ThemeMode.SYSTEM,
 	val dynamicColor: Boolean = true,
 	val playerName: String = "",
@@ -47,8 +47,8 @@ class LobbySettingsStore(context: Context) {
 			autoSpectate = prefs.getBoolean("auto_spectate", true),
 			hideHud = prefs.getBoolean("hide_spectator_icons", false),
 			sortByPing = prefs.getBoolean("sort_by_ping", false),
-			frameRate = prefs.getInt("frame_rate", 0),
 			vsync = prefs.getBoolean("vsync", false),
+			panelOpacity = prefs.getInt("panel_opacity", 70),
 			themeMode = ThemeMode.entries.getOrElse(prefs.getInt("theme_mode", 0)) { ThemeMode.SYSTEM },
 			dynamicColor = prefs.getBoolean("dynamic_color", true),
 			playerName = prefs.getString("player_name", "") ?: "",
@@ -66,13 +66,11 @@ class LobbySettingsStore(context: Context) {
 			},
 		)
 		val spectator = SpectatorNative.initializeSettings(
-			persisted.frameRate,
 			persisted.autoSpectate,
 			persisted.hideHud,
 			persisted.vsync,
 		)
 		return persisted.copy(
-			frameRate = spectator.frameRate,
 			autoSpectate = spectator.autoSpectate,
 			hideHud = spectator.hideHud,
 			vsync = spectator.vsync,
@@ -85,8 +83,8 @@ class LobbySettingsStore(context: Context) {
 			.putBoolean("auto_spectate", settings.autoSpectate)
 			.putBoolean("hide_spectator_icons", settings.hideHud)
 			.putBoolean("sort_by_ping", settings.sortByPing)
-			.putInt("frame_rate", settings.frameRate)
 			.putBoolean("vsync", settings.vsync)
+			.putInt("panel_opacity", settings.panelOpacity)
 			.putInt("theme_mode", settings.themeMode.ordinal)
 			.putBoolean("dynamic_color", settings.dynamicColor)
 			.putString("player_name", settings.playerName)

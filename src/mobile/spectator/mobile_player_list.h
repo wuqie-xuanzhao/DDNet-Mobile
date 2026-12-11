@@ -8,7 +8,6 @@
 #include <android/android_main.h>
 
 #include <algorithm>
-#include <cmath>
 #include <optional>
 
 namespace qm_mobile_spectator
@@ -27,6 +26,34 @@ namespace qm_mobile_spectator
 		return Panel;
 	}
 
+	inline int PlayerRows(int Count, int Columns)
+	{
+		return (Count + Columns - 1) / Columns;
+	}
+
+	struct SPlayerGrid
+	{
+		CUIRect m_Area{};
+		int m_Columns = 1;
+		int m_Rows = 1;
+		float m_RowHeight = 0.0f;
+
+		CUIRect Entry(int Index) const
+		{
+			const float Width = m_Area.w / m_Columns;
+			return {m_Area.x + (Index / m_Rows) * Width, m_Area.y + (Index % m_Rows) * m_RowHeight, Width, m_RowHeight};
+		}
+	};
+
+	inline SPlayerGrid FitPlayerGrid(const CUIRect &Area, int Count, float MinWidth, float PreferredHeight)
+	{
+		const int PreferredRows = std::max(1, static_cast<int>(Area.h / PreferredHeight));
+		const int MaxColumns = std::max(1, static_cast<int>(Area.w / MinWidth));
+		const int Columns = std::clamp(PlayerRows(Count, PreferredRows), 1, MaxColumns);
+		const int Rows = std::max(1, PlayerRows(Count, Columns));
+		return {Area, Columns, Rows, std::min(PreferredHeight, Area.h / Rows)};
+	}
+
 	class CPlayerListTouch
 	{
 		std::optional<IInput::CTouchFinger> m_Finger;
@@ -34,8 +61,6 @@ namespace qm_mobile_spectator
 		vec2 m_Last;
 		bool m_AwaitRelease = true;
 		bool m_Dragging = false;
-		bool m_CanScroll = false;
-		bool m_VerticalDrag = false;
 
 	public:
 		struct SUpdate
@@ -46,7 +71,7 @@ namespace qm_mobile_spectator
 
 		void Reset() { *this = CPlayerListTouch{}; }
 
-		SUpdate Update(const std::vector<IInput::CTouchFingerState> &vFingers, vec2 ScreenSize, bool CanScroll, float &Scroll)
+		SUpdate Update(const std::vector<IInput::CTouchFingerState> &vFingers, vec2 ScreenSize)
 		{
 			if(vFingers.empty())
 			{
@@ -68,30 +93,12 @@ namespace qm_mobile_spectator
 			{
 				m_Finger = Finger.m_Finger;
 				m_Start = m_Last = Position;
-				m_CanScroll = CanScroll;
 				return {true, std::nullopt};
 			}
-			if(!m_Dragging && distance(m_Start, Position) >= 9.0f)
-			{
-				m_Dragging = true;
-				m_VerticalDrag = std::abs(Position.y - m_Start.y) >= std::abs(Position.x - m_Start.x);
-				m_Last = m_Start;
-			}
-			if(m_VerticalDrag && m_CanScroll)
-				Scroll -= Position.y - m_Last.y;
+			m_Dragging = m_Dragging || distance(m_Start, Position) >= 9.0f;
 			m_Last = Position;
 			return {};
 		}
 	};
-
-	inline void DrawPlayerListScrollbar(const CUIRect &Viewport, float Scroll, float ContentHeight)
-	{
-		if(ContentHeight <= Viewport.h || Viewport.h <= 0.0f)
-			return;
-		const float ThumbHeight = std::max(18.0f, Viewport.h * Viewport.h / ContentHeight);
-		const float Y = Viewport.y + (Viewport.h - ThumbHeight) * Scroll / (ContentHeight - Viewport.h);
-		CUIRect Thumb{Viewport.x + Viewport.w - 4.0f, Y, 3.0f, ThumbHeight};
-		Thumb.Draw(ColorRGBA(1, 1, 1, 0.45f), 0, 0.0f);
-	}
 }
 #endif

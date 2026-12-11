@@ -120,9 +120,6 @@ void CScoreboard::OnReset()
 	m_LastMousePos = std::nullopt;
 #if defined(CONF_PLATFORM_ANDROID)
 	m_MobileListTouch.Reset();
-	m_aMobileScroll[0] = m_aMobileScroll[1] = 0.0f;
-	m_MobileScrollTeam = TEAM_RED;
-	m_MobileClosePressed = false;
 #endif
 }
 
@@ -485,7 +482,6 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 	const bool MillisecondScore = GameClient()->m_ReceivedDDNetPlayerFinishTimes;
 	const bool TrueMilliseconds = GameClient()->m_ReceivedDDNetPlayerFinishTimesMillis;
 	const int NumPlayers = NumPlayersForSize >= 0 ? NumPlayersForSize : (CountEnd - CountStart);
-	const bool LowScoreboardWidth = Scoreboard.w < 350.0f;
 
 	bool Race7 = Client()->IsSixup() && pGameInfoObj && pGameInfoObj->m_GameFlags & protocol7::GAMEFLAG_RACE;
 
@@ -497,6 +493,17 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 	float Spacing;
 	float RoundRadius;
 	float FontSize;
+#if defined(CONF_PLATFORM_ANDROID)
+	(void)State;
+	const float HeadlineHeight = 23.0f;
+	const float RowPitch = std::min(40.0f, (Scoreboard.h - HeadlineHeight) / std::max(1, NumPlayers));
+	Spacing = std::min(2.0f, RowPitch * 0.08f);
+	LineHeight = RowPitch - Spacing;
+	TeeSizeMod = std::min(LineHeight / 70.0f, Scoreboard.w / 530.0f);
+	RoundRadius = std::min(6.0f, LineHeight * 0.25f);
+	FontSize = std::min({17.0f, LineHeight * 0.68f, Scoreboard.w / 18.0f});
+#else
+	const bool LowScoreboardWidth = Scoreboard.w < 350.0f;
 	if(NumPlayers <= 8)
 	{
 		LineHeight = 30.0f;
@@ -554,15 +561,33 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 		FontSize = 5.0f;
 	}
 
-	const float ScoreOffset = Scoreboard.x + MARGIN;
-#if defined(CONF_PLATFORM_ANDROID)
-	LineHeight = 46.0f;
-	Spacing = 3.0f;
-	TeeSizeMod = 0.54f;
-	RoundRadius = 6.0f;
-	FontSize = 18.0f;
 #endif
 
+#if defined(CONF_PLATFORM_ANDROID)
+	const float Inset = std::min(5.0f, Scoreboard.w * 0.02f);
+	const float TeamGutter = FontSize * 2.0f;
+	const float ScoreOffset = Scoreboard.x + Inset + TeamGutter;
+	// 该服最长时间形如 02:03:44 / 45:23.38，共 8 个字符；按 12 字符测量会吞掉名字列。
+	const float ScoreLength = TextRender()->TextWidth(FontSize, UseTime ? "00:00:00" : "99999");
+	const float TeeOffset = ScoreOffset + ScoreLength + Inset;
+	const float TeeLength = 60.0f * TeeSizeMod;
+	const float NameOffset = TeeOffset + TeeLength;
+	const float PingLength = std::max(FontSize * 2.4f, TextRender()->TextWidth(FontSize, "999"));
+	const float PingOffset = Scoreboard.x + Scoreboard.w - Inset - PingLength;
+	const float CountryLength = std::min((LineHeight - TeeSizeMod * 5.0f) * 2.0f, Scoreboard.w * 0.08f);
+	const float CountryOffset = PingOffset - Inset - CountryLength;
+	const float AvailableMiddle = std::max(0.0f, CountryOffset - NameOffset - Inset * 2.0f);
+	float NameLength = AvailableMiddle * 0.72f;
+	float ClanLength = AvailableMiddle - NameLength;
+	// 战队列窄到放不下几个字符时把宽度让给名字，避免两列都只剩省略号。
+	if(ClanLength < FontSize * 3.0f)
+	{
+		NameLength = AvailableMiddle;
+		ClanLength = 0.0f;
+	}
+	const float ClanOffset = NameOffset + NameLength + Inset;
+#else
+	const float ScoreOffset = Scoreboard.x + MARGIN;
 	const float ScoreLength = TextRender()->TextWidth(FontSize, UseTime ? "00:00:00" : "99999");
 	const float TeeOffset = ScoreOffset + ScoreLength + MARGIN;
 	const float TeeLength = 60.0f * TeeSizeMod;
@@ -584,14 +609,26 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 	const float ClanOffset = NameOffset + NameLength + 2.5f;
 	const float ClanLength = std::max(0.0f, CountryOffset - ClanOffset - 2.5f);
 
-	// render headlines
-	const float HeadlineFontsize =
-#if defined(CONF_PLATFORM_ANDROID)
-		16.0f;
-#else
-		11.0f;
 #endif
+
+	// render headlines
 	CUIRect Headline;
+#if defined(CONF_PLATFORM_ANDROID)
+	const float HeadlineFontsize = std::min(13.0f, FontSize);
+	Scoreboard.HSplitTop(HeadlineHeight, &Headline, &Scoreboard);
+	const auto DrawHeading = [&](float X, float Width, const char *pLabel, int Alignment) {
+		const CUIRect Label{X, Headline.y, Width, Headline.h};
+		Ui()->DoLabel(&Label, pLabel, HeadlineFontsize, Alignment, {.m_StopAtEnd = true});
+	};
+	DrawHeading(ScoreOffset, ScoreLength, UseTime ? Localize("Time") : Localize("Score"), TEXTALIGN_MR);
+	DrawHeading(NameOffset, NameLength, Localize("Name"), TEXTALIGN_ML);
+	if(ClanLength > 0.0f)
+		DrawHeading(ClanOffset, ClanLength, Localize("Clan"), TEXTALIGN_MC);
+	DrawHeading(PingOffset, PingLength, Localize("Ping"), TEXTALIGN_MR);
+	const CUIRect HeadlineDivider{Headline.x, Headline.y + Headline.h - 0.5f, Headline.w, 0.5f};
+	HeadlineDivider.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.10f), IGraphics::CORNER_NONE, 0.0f);
+#else
+	const float HeadlineFontsize = 11.0f;
 	Scoreboard.HSplitTop(HeadlineFontsize * 2.0f, &Headline, &Scoreboard);
 	const float HeadlineY = Headline.y + Headline.h / 2.0f - HeadlineFontsize / 2.0f;
 	const ColorRGBA HeadlineColor = TextRender()->DefaultTextColor();
@@ -604,23 +641,19 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 	m_HeadlineClan.Render(TextRender(), vec2(ClanOffset + (ClanLength - m_HeadlineClan.Width()) / 2.0f, HeadlineY), HeadlineColor);
 	m_HeadlinePing.Render(TextRender(), vec2(PingOffset + PingLength - m_HeadlinePing.Width(), HeadlineY), HeadlineColor);
 
-#if defined(CONF_PLATFORM_ANDROID)
-	const CUIRect Viewport = Scoreboard;
-	const float ContentHeight = NumPlayers * (LineHeight + Spacing);
-	float &Scroll = m_aMobileScroll[Team];
-	Scroll = std::clamp(Scroll, 0.0f, std::max(0.0f, ContentHeight - Viewport.h));
-	Scoreboard.y -= Scroll;
-	Scoreboard.h = std::max(Scoreboard.h + Scroll, ContentHeight);
-	Ui()->ClipEnable(&Viewport);
 #endif
 
 	// render player entries
 	int CountRendered = 0;
 	int PrevDDTeam = -1;
+#if !defined(CONF_PLATFORM_ANDROID)
 	int &CurrentDDTeamSize = State.m_CurrentDDTeamSize;
+#endif
 
 	char aBuf[64];
+#if !defined(CONF_PLATFORM_ANDROID)
 	int MaxTeamSize = GameClient()->MaxTeamSize();
+#endif
 
 	for(int RenderDead = 0; RenderDead < 2; RenderDead++)
 	{
@@ -655,6 +688,7 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 				break;
 			}
 
+#if !defined(CONF_PLATFORM_ANDROID)
 			if(PrevDDTeam == -1)
 			{
 				for(int j = i - 1; j >= 0; j--)
@@ -668,6 +702,8 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 				}
 			}
 
+#endif
+
 			CUIRect RowAndSpacing, Row;
 			Scoreboard.HSplitTop(LineHeight + Spacing, &RowAndSpacing, &Scoreboard);
 			RowAndSpacing.HSplitTop(LineHeight, &Row, nullptr);
@@ -680,13 +716,27 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 				if(PrevDDTeam != DDTeam)
 				{
 					TeamRectCorners |= IGraphics::CORNER_T;
+#if !defined(CONF_PLATFORM_ANDROID)
 					State.m_TeamStartX = Row.x;
 					State.m_TeamStartY = Row.y;
+#endif
 				}
-				if(NextDDTeam != DDTeam)
+				if(NextDDTeam != DDTeam
+#if defined(CONF_PLATFORM_ANDROID)
+					|| CountRendered == CountEnd
+#endif
+				)
 					TeamRectCorners |= IGraphics::CORNER_B;
 				RowAndSpacing.Draw(Color, TeamRectCorners, RoundRadius);
 
+#if defined(CONF_PLATFORM_ANDROID)
+				if(PrevDDTeam != DDTeam)
+				{
+					str_format(aBuf, sizeof(aBuf), "%d", DDTeam);
+					const CUIRect TeamLabel{Row.x + Inset, Row.y, TeamGutter, Row.h};
+					Ui()->DoLabel(&TeamLabel, aBuf, FontSize * 0.82f, TEXTALIGN_ML, {.m_StopAtEnd = true});
+				}
+#else
 				CurrentDDTeamSize++;
 
 				if(NextDDTeam != DDTeam)
@@ -716,6 +766,7 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 
 					CurrentDDTeamSize = 0;
 				}
+#endif
 			}
 			PrevDDTeam = DDTeam;
 
@@ -730,11 +781,7 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 			const CGameClient::CClientData &ClientData = GameClient()->m_aClients[pInfo->m_ClientId];
 			CPlayerElement &Player = m_aPlayers[pInfo->m_ClientId];
 
-			if(m_MouseUnlocked
-#if defined(CONF_PLATFORM_ANDROID)
-				&& Viewport.Inside(Ui()->MousePos())
-#endif
-			)
+			if(m_MouseUnlocked)
 			{
 				const int ButtonResult = Ui()->DoButtonLogic(&Player.m_PlayerButtonId, 0, &Row, BUTTONFLAG_LEFT | BUTTONFLAG_RIGHT);
 				if(ButtonResult != 0)
@@ -861,6 +908,7 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 			}
 
 			// clan
+			if(ClanLength > 0.0f)
 			{
 				ColorRGBA ClanColor = TextColor;
 				if(GameClient()->m_aLocalIds[g_Config.m_ClDummy] >= 0 && str_comp(ClientData.m_aClan, GameClient()->m_aClients[GameClient()->m_aLocalIds[g_Config.m_ClDummy]].m_aClan) == 0)
@@ -872,8 +920,14 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 			}
 
 			// country flag
+#if defined(CONF_PLATFORM_ANDROID)
+			const float CountryHeight = CountryLength * 0.5f;
+			GameClient()->m_CountryFlags.Render(ClientData.m_Country, ColorRGBA(1.0f, 1.0f, 1.0f, 0.5f),
+				CountryOffset, Row.Center().y - CountryHeight / 2.0f, CountryLength, CountryHeight);
+#else
 			GameClient()->m_CountryFlags.Render(ClientData.m_Country, ColorRGBA(1.0f, 1.0f, 1.0f, 0.5f),
 				CountryOffset, Row.y + (Spacing + TeeSizeMod * 5.0f) / 2.0f, CountryLength, Row.h - Spacing - TeeSizeMod * 5.0f);
+#endif
 
 			// ping
 			ColorRGBA PingColor = TextRender()->DefaultTextColor();
@@ -892,10 +946,6 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 		if(CountRendered == CountEnd)
 			break;
 	}
-#if defined(CONF_PLATFORM_ANDROID)
-	Ui()->ClipDisable();
-	qm_mobile_spectator::DrawPlayerListScrollbar(Viewport, Scroll, ContentHeight);
-#endif
 }
 
 void CScoreboard::RenderRecordingNotification(float x)
@@ -943,36 +993,106 @@ namespace
 	CUIRect ScoreboardPanel(const CUIRect &Screen, bool Compact)
 	{
 #if defined(CONF_PLATFORM_ANDROID)
-		return qm_mobile_spectator::PlayerPanel(Screen, Compact ? 700.0f : 1040.0f);
+		// QmClient 的计分板基数宽度是 850（2-3 列）；这里留一点余量，
+		// 不再铺满整屏，两侧留出地图视野。
+		return qm_mobile_spectator::PlayerPanel(Screen, Compact ? 680.0f : 900.0f);
 #else
 		const float Width = Compact ? 385.0f : 750.0f;
 		return {(Screen.w - Width) / 2.0f, 75.0f, Width, 490.0f};
 #endif
 	}
 #if defined(CONF_PLATFORM_ANDROID)
-	constexpr float MOBILE_TITLE_HEIGHT = 44.0f;
-	constexpr float MOBILE_COLUMN_HEADER_HEIGHT = 32.0f;
-	constexpr float MOBILE_FOOTER_HEIGHT = 104.0f;
-	constexpr float MOBILE_CLOSE_WIDTH = 90.0f;
+	constexpr float MOBILE_TITLE_HEIGHT = 34.0f;
+	// 与 QmClient/桌面计分板一致：队伍玩法红蓝各一列，非队伍玩法
+	// 按人数 1/2/3 列展开。128 人时最多 43 行一列，靠缩小字号容纳，
+	// 不再继续加列挤压名字。
+	int MobileScoreColumns(bool Teams, int Players)
+	{
+		if(Teams)
+			return 1;
+		if(Players <= 16)
+			return 1;
+		if(Players <= 64)
+			return 2;
+		return 3;
+	}
 #endif
 }
 
 bool CScoreboard::MobilePanelContains(vec2 Position)
 {
 	const CUIRect Screen = *Ui()->Screen();
-	const bool Compact = !GameClient()->IsTeamPlay()
-#if !defined(CONF_PLATFORM_ANDROID)
-			     && GameClient()->m_Snap.m_aTeamSize[TEAM_RED] <= 16
+	const bool Compact = !GameClient()->IsTeamPlay() &&
+#if defined(CONF_PLATFORM_ANDROID)
+			     GameClient()->m_Snap.m_NumPlayers <= 12;
+#else
+			     GameClient()->m_Snap.m_aTeamSize[TEAM_RED] <= 16;
 #endif
-		;
 	return ScoreboardPanel(Screen, Compact).Inside(Position * Screen.Size());
 }
 
 #if defined(CONF_PLATFORM_ANDROID)
+void CScoreboard::RenderMobileSpectators(CUIRect Area, int Count, int Columns)
+{
+	Area.VMargin(6.0f, &Area);
+	CUIRect Title;
+	Area.HSplitTop(23.0f, &Title, &Area);
+	char aTitle[128];
+	str_format(aTitle, sizeof(aTitle), "%s (%d)", Localize("Spectators"), Count);
+	Ui()->DoLabel(&Title, aTitle, 13.0f, TEXTALIGN_ML);
+	if(Count == 0)
+		return;
+
+	const int Rows = qm_mobile_spectator::PlayerRows(Count, Columns);
+	const qm_mobile_spectator::SPlayerGrid Grid{Area, Columns, Rows, Area.h / Rows};
+	const float FontSize = std::min(14.0f, Grid.m_RowHeight * 0.72f);
+	int Index = 0;
+	for(const auto *pInfo : GameClient()->m_Snap.m_apInfoByName)
+	{
+		if(!pInfo || pInfo->m_Team != TEAM_SPECTATORS)
+			continue;
+
+		CUIRect Entry = Grid.Entry(Index++);
+		Entry.VMargin(3.0f, &Entry);
+		const int ClientId = pInfo->m_ClientId;
+		const auto &ClientData = GameClient()->m_aClients[ClientId];
+		char aName[64] = "";
+		if(g_Config.m_ClShowIds)
+		{
+			char aClientId[16];
+			GameClient()->FormatClientId(ClientId, aClientId, EClientIdFormat::NO_INDENT);
+			str_copy(aName, aClientId);
+		}
+		str_append(aName, ClientData.m_aName);
+
+		if(m_MouseUnlocked)
+		{
+			const auto *pButton = &m_aPlayers[ClientId].m_PlayerButtonId;
+			if(Ui()->DoButtonLogic(pButton, 0, &Entry, BUTTONFLAG_LEFT | BUTTONFLAG_RIGHT) != 0)
+			{
+				m_ScoreboardPopupContext.m_pScoreboard = this;
+				m_ScoreboardPopupContext.m_ClientId = ClientId;
+				m_ScoreboardPopupContext.m_IsLocal = ClientId == GameClient()->m_aLocalIds[0] ||
+								     (Client()->DummyConnected() && ClientId == GameClient()->m_aLocalIds[1]);
+				m_ScoreboardPopupContext.m_IsSpectating = true;
+				Ui()->DoPopupMenu(&m_ScoreboardPopupContext, Ui()->MouseX(), Ui()->MouseY(), 110.0f,
+					m_ScoreboardPopupContext.m_IsLocal ? 30.0f : 60.0f, &m_ScoreboardPopupContext, CScoreboardPopupContext::Render);
+			}
+			if(Ui()->HotItem() == pButton ||
+				(Ui()->IsPopupOpen(&m_ScoreboardPopupContext) && m_ScoreboardPopupContext.m_ClientId == ClientId))
+				Entry.Draw(TextRender()->DefaultTextSelectionColor(), IGraphics::CORNER_ALL, 2.5f);
+		}
+		if(ClientData.m_AuthLevel)
+			TextRender()->TextColor(color_cast<ColorRGBA>(ColorHSLA(g_Config.m_ClAuthedPlayerColor)));
+		Ui()->DoLabel(&Entry, aName, FontSize, TEXTALIGN_ML, {.m_StopAtEnd = true});
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
+	}
+}
+
 bool CScoreboard::MobileHeaderContains(vec2 Position)
 {
 	const CUIRect Screen = *Ui()->Screen();
-	CUIRect Header = ScoreboardPanel(Screen, !GameClient()->IsTeamPlay());
+	CUIRect Header = ScoreboardPanel(Screen, !GameClient()->IsTeamPlay() && GameClient()->m_Snap.m_NumPlayers <= 12);
 	Header.h = MOBILE_TITLE_HEIGHT;
 	return Header.Inside(Position * Screen.Size());
 }
@@ -984,22 +1104,8 @@ bool CScoreboard::OnTouchState(std::vector<IInput::CTouchFingerState> &vFingers)
 		m_MobileListTouch.Reset();
 		return false;
 	}
-	const bool Teams = GameClient()->IsTeamPlay();
-	const CUIRect Screen = *Ui()->Screen();
-	const CUIRect Panel = ScoreboardPanel(Screen, !Teams);
-	CUIRect Rows = Panel;
-	const CUIRect Close{Panel.x + Panel.w - MOBILE_CLOSE_WIDTH, Panel.y, MOBILE_CLOSE_WIDTH, MOBILE_TITLE_HEIGHT};
-	Rows.HSplitTop(MOBILE_TITLE_HEIGHT + MOBILE_COLUMN_HEADER_HEIGHT, nullptr, &Rows);
-	Rows.HSplitBottom(MOBILE_FOOTER_HEIGHT, &Rows, nullptr);
-	const vec2 Position = vFingers.empty() ? vec2(0, 0) : vFingers.front().m_Position * Screen.Size();
-	const auto Update = m_MobileListTouch.Update(vFingers, Screen.Size(), Rows.Inside(Position), m_aMobileScroll[m_MobileScrollTeam]);
-	if(Update.m_Pressed)
-	{
-		m_MobileScrollTeam = Teams && Position.x >= Rows.Center().x ? TEAM_BLUE : TEAM_RED;
-		m_MobileClosePressed = Close.Inside(Position);
-	}
-	if(Update.m_Tap && m_MobileClosePressed && Close.Inside(*Update.m_Tap))
-		SetActive(false);
+	// 关闭改走面板外点击和标题栏下滑，这里只维持触摸状态。
+	m_MobileListTouch.Update(vFingers, Ui()->Screen()->Size());
 	return false;
 }
 #endif
@@ -1013,7 +1119,6 @@ void CScoreboard::OnRender()
 	{
 #if defined(CONF_PLATFORM_ANDROID)
 		m_MobileListTouch.Reset();
-		m_aMobileScroll[0] = m_aMobileScroll[1] = 0.0f;
 #endif
 		// lock mouse if scoreboard was opened by being dead or game pause
 		if(m_MouseUnlocked)
@@ -1043,11 +1148,26 @@ void CScoreboard::OnRender()
 
 #if defined(CONF_PLATFORM_ANDROID)
 	const float TitleHeight = MOBILE_TITLE_HEIGHT;
-	CUIRect Scoreboard = ScoreboardPanel(Screen, !Teams);
+	CUIRect Scoreboard = ScoreboardPanel(Screen, !Teams && GameClient()->m_Snap.m_NumPlayers <= 12);
+	Scoreboard.Draw(ColorRGBA(0.02f, 0.03f, 0.05f, g_Config.m_QmPanelOpacity / 100.0f), IGraphics::CORNER_ALL, 14.0f);
+	const bool HasGoals = pGameInfoObj && (pGameInfoObj->m_ScoreLimit || pGameInfoObj->m_TimeLimit || (pGameInfoObj->m_RoundNum && pGameInfoObj->m_RoundCurrent));
+	const int SpectatorCount = std::count_if(std::begin(GameClient()->m_Snap.m_apInfoByName), std::end(GameClient()->m_Snap.m_apInfoByName), [](const auto *pInfo) { return pInfo && pInfo->m_Team == TEAM_SPECTATORS; });
+	const int SpectatorColumns = std::clamp(SpectatorCount, 1, std::max(1, static_cast<int>((Scoreboard.w - 12.0f) / 124.0f)));
+	const int SpectatorRows = qm_mobile_spectator::PlayerRows(SpectatorCount, SpectatorColumns);
+	const float FooterHeaderHeight = 28.0f + (HasGoals ? 30.0f : 0.0f);
+	const float SpectatorHeightLimit = std::min(Scoreboard.h * (NumPlayers > 0 ? 0.47f : 0.77f),
+		std::max(0.0f, Scoreboard.h - TitleHeight - FooterHeaderHeight - 55.0f));
+	const float FooterHeight = FooterHeaderHeight + std::min(SpectatorRows * 21.0f, SpectatorHeightLimit);
 	CUIRect MobileFooter;
-	Scoreboard.HSplitBottom(MOBILE_FOOTER_HEIGHT, &Scoreboard, &MobileFooter);
-	CUIRect MobileClose;
-	constexpr float PanelAlpha = 0.90f;
+	Scoreboard.HSplitBottom(FooterHeight, &Scoreboard, &MobileFooter);
+	// 128 人用 3 列时每列约 43 行，名字列仍有 250px 以上；
+	// 队伍玩法 64 人一列时只压缩行高和字号，不截断名字。
+	int aColumns[2]{1, Teams ? 1 : 0};
+	if(!Teams)
+		aColumns[TEAM_GAME] = MobileScoreColumns(false, aTeamSize[TEAM_GAME]);
+	const int RowsPerColumn = std::max(
+		qm_mobile_spectator::PlayerRows(aTeamSize[TEAM_RED], aColumns[TEAM_RED]),
+		Teams ? qm_mobile_spectator::PlayerRows(aTeamSize[TEAM_BLUE], aColumns[TEAM_BLUE]) : 0);
 #else
 	const float TitleHeight = 30.0f;
 	constexpr float PanelAlpha = 0.5f;
@@ -1056,6 +1176,23 @@ void CScoreboard::OnRender()
 	Scoreboard.h = 355.0f + TitleHeight;
 #endif
 	CScoreboardRenderState RenderState{};
+#if defined(CONF_PLATFORM_ANDROID)
+	const auto RenderMobileColumns = [&](const CUIRect &Area, int Team) {
+		const int Columns = aColumns[Team];
+		const int TeamSize = aTeamSize[Team];
+		const int Rows = qm_mobile_spectator::PlayerRows(TeamSize, Columns);
+		const float Width = Area.w / Columns;
+		for(int Column = 0; Column < Columns; ++Column)
+		{
+			const int Start = Column * Rows;
+			if(Column != 0 && Start >= TeamSize)
+				break;
+			CUIRect Bounds{Area.x + Column * Width, Area.y, Width, Area.h};
+			Bounds.VMargin(std::min(2.0f, Width * 0.015f), &Bounds);
+			RenderScoreboard(Bounds, Team, Start, std::min(Start + Rows, TeamSize), RenderState, RowsPerColumn);
+		}
+	};
+#endif
 
 	if(Teams)
 	{
@@ -1064,7 +1201,7 @@ void CScoreboard::OnRender()
 
 		// Game over title
 		const CNetObj_GameData *pGameDataObj = GameClient()->m_Snap.m_pGameDataObj;
-		if((pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_GAMEOVER) && pGameDataObj)
+		if(pGameInfoObj && (pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_GAMEOVER) && pGameDataObj)
 		{
 			char aTitle[256];
 			if(pGameDataObj->m_TeamscoreRed > pGameDataObj->m_TeamscoreBlue)
@@ -1104,25 +1241,39 @@ void CScoreboard::OnRender()
 		}
 
 		CUIRect RedScoreboard, BlueScoreboard, RedTitle, BlueTitle;
+#if defined(CONF_PLATFORM_ANDROID)
+		float RedWidth = Scoreboard.w * aColumns[TEAM_RED] / (aColumns[TEAM_RED] + aColumns[TEAM_BLUE]);
+		if(aTeamSize[TEAM_RED] == 0 || aTeamSize[TEAM_BLUE] == 0)
+		{
+			// 空队伍只保留标题和关闭按钮所需宽度，避免按列数比例分走半屏。
+			const float EmptyWidth = std::min(Scoreboard.w * 0.2f, 180.0f);
+			RedWidth = aTeamSize[TEAM_RED] == 0 ? EmptyWidth : Scoreboard.w - EmptyWidth;
+		}
+		Scoreboard.VSplitLeft(RedWidth, &RedScoreboard, &BlueScoreboard);
+		RedScoreboard.VSplitRight(3.0f, &RedScoreboard, nullptr);
+		BlueScoreboard.VSplitLeft(3.0f, nullptr, &BlueScoreboard);
+#else
 		Scoreboard.VSplitMid(&RedScoreboard, &BlueScoreboard, 7.5f);
+#endif
 		RedScoreboard.HSplitTop(TitleHeight, &RedTitle, &RedScoreboard);
 		BlueScoreboard.HSplitTop(TitleHeight, &BlueTitle, &BlueScoreboard);
 
 		RedTitle.Draw(ColorRGBA(0.975f, 0.17f, 0.17f, 0.5f), IGraphics::CORNER_T, 7.5f);
 		BlueTitle.Draw(ColorRGBA(0.17f, 0.46f, 0.975f, 0.5f), IGraphics::CORNER_T, 7.5f);
+#if !defined(CONF_PLATFORM_ANDROID)
+		// 手机主面板已统一承载透明度，再叠一层黑底会把 70% 拉到 80% 以上。
 		RedScoreboard.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, PanelAlpha), IGraphics::CORNER_B, 7.5f);
 		BlueScoreboard.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, PanelAlpha), IGraphics::CORNER_B, 7.5f);
+#endif
 
 		RenderTitleBar(RedTitle, TEAM_RED, pRedTeamName == nullptr ? Localize("Red team") : pRedTeamName);
-#if defined(CONF_PLATFORM_ANDROID)
-		BlueTitle.VSplitRight(MOBILE_CLOSE_WIDTH, &BlueTitle, &MobileClose);
-#endif
 		RenderTitleBar(BlueTitle, TEAM_BLUE, pBlueTeamName == nullptr ? Localize("Blue team") : pBlueTeamName);
 
-		auto RenderTeamScoreboard = [&](CUIRect TeamScoreboard, int Team, int TeamSize) {
 #if defined(CONF_PLATFORM_ANDROID)
-			RenderScoreboard(TeamScoreboard, Team, 0, TeamSize, RenderState);
+		RenderMobileColumns(RedScoreboard, TEAM_RED);
+		RenderMobileColumns(BlueScoreboard, TEAM_BLUE);
 #else
+		auto RenderTeamScoreboard = [&](CUIRect TeamScoreboard, int Team, int TeamSize) {
 			if(TeamSize <= 64)
 			{
 				RenderScoreboard(TeamScoreboard, Team, 0, TeamSize, RenderState);
@@ -1136,15 +1287,17 @@ void CScoreboard::OnRender()
 				RenderScoreboard(LeftColumn, Team, 0, FirstColumnSize, RenderState, FirstColumnSize);
 				RenderScoreboard(RightColumn, Team, FirstColumnSize, TeamSize, RenderState, FirstColumnSize);
 			}
-#endif
 		};
 
 		RenderTeamScoreboard(RedScoreboard, TEAM_RED, aTeamSize[TEAM_RED]);
 		RenderTeamScoreboard(BlueScoreboard, TEAM_BLUE, aTeamSize[TEAM_BLUE]);
+#endif
 	}
 	else
 	{
+#if !defined(CONF_PLATFORM_ANDROID)
 		Scoreboard.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, PanelAlpha), IGraphics::CORNER_ALL, 7.5f);
+#endif
 
 		const char *pTitle;
 		if(pGameInfoObj && (pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_GAMEOVER))
@@ -1158,13 +1311,10 @@ void CScoreboard::OnRender()
 
 		CUIRect Title;
 		Scoreboard.HSplitTop(TitleHeight, &Title, &Scoreboard);
-#if defined(CONF_PLATFORM_ANDROID)
-		Title.VSplitRight(MOBILE_CLOSE_WIDTH, &Title, &MobileClose);
-#endif
 		RenderTitleBar(Title, TEAM_GAME, pTitle);
 
 #if defined(CONF_PLATFORM_ANDROID)
-		RenderScoreboard(Scoreboard, TEAM_GAME, 0, NumPlayers, RenderState);
+		RenderMobileColumns(Scoreboard, TEAM_GAME);
 #else
 		if(NumPlayers <= 16)
 		{
@@ -1203,9 +1353,6 @@ void CScoreboard::OnRender()
 	}
 
 #if defined(CONF_PLATFORM_ANDROID)
-	MobileClose.Margin(3.0f, &MobileClose);
-	MobileClose.Draw(ColorRGBA(0.20f, 0.24f, 0.32f, 1.0f), IGraphics::CORNER_ALL, 7.5f);
-	Ui()->DoLabel(&MobileClose, Localize("Close"), 17.0f, TEXTALIGN_MC);
 	CUIRect Spectators = MobileFooter;
 	Spectators.HSplitTop(5.0f, nullptr, &Spectators);
 #else
@@ -1220,7 +1367,11 @@ void CScoreboard::OnRender()
 		Spectators.HSplitTop(5.0f, nullptr, &Spectators);
 		RenderGoals(Goals);
 	}
+#if defined(CONF_PLATFORM_ANDROID)
+	RenderMobileSpectators(Spectators, SpectatorCount, SpectatorColumns);
+#else
 	RenderSpectators(Spectators);
+#endif
 
 	RenderRecordingNotification((Screen.w / 7) * 4 + 10);
 

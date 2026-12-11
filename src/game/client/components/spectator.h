@@ -37,7 +37,6 @@ class CSpectator : public CComponent
 	float m_MultiViewActivateDelay;
 #if defined(CONF_PLATFORM_ANDROID)
 	qm_mobile_spectator::CPlayerListTouch m_MobileListTouch;
-	float m_MobileScroll = 0.0f;
 	std::array<int, MAX_CLIENTS> m_aMobilePlayers{};
 	int m_MobilePlayerCount = 0;
 	int m_MobilePressedTarget = NO_SELECTION;
@@ -47,15 +46,14 @@ class CSpectator : public CComponent
 	{
 		CUIRect m_Panel;
 		CUIRect m_Title;
-		CUIRect m_Close;
 		CUIRect m_FreeView;
 		CUIRect m_MultiView;
 		CUIRect m_Follow;
-		CUIRect m_Rows;
+		qm_mobile_spectator::SPlayerGrid m_Grid;
 	};
 	CMobileLayout MobileLayout();
 	int MobileTargetAt(const CMobileLayout &Layout, vec2 Position) const;
-	void RenderMobile(bool Opening);
+	void RenderMobile();
 #endif
 
 	bool CanChangeSpectatorId();

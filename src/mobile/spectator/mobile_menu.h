@@ -40,7 +40,9 @@ std::string QmMobileMenuServerInfoSnapshot();
 int64_t QmMobileRequestResourceReload(int Action);
 // Request zero reads the current status without requiring a ticket.
 int QmMobileResourceReloadResult(int64_t Request);
-bool QmMobileCancelQueuedResourceReload(int64_t Request);
+bool QmMobileCancelResourceReload(int64_t Request);
+bool QmMobileBeginResourceCommit(int64_t Request);
+void QmMobileResetResourceReload();
 void QmMobileFinishResourceReload(int64_t Request, bool Applied);
 enum EQmMobileQuickSetting
 {
@@ -53,6 +55,8 @@ enum EQmMobileQuickSetting
 };
 int QmMobileQuickSettingsSnapshot();
 void QmMobileSetQuickSetting(int Flag, bool Enabled);
+int QmMobilePanelOpacity();
+void QmMobileSetPanelOpacity(int Percent);
 bool QmMobileZenActive();
 int QmMobileRenderFps();
 void QmMobileSetRenderFps(int Fps);

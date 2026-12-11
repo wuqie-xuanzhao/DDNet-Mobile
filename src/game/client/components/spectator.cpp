@@ -254,14 +254,11 @@ void CSpectator::OnRender()
 		return;
 	}
 
-#if defined(CONF_PLATFORM_ANDROID)
-	const bool Opening = !m_WasActive;
-#endif
 	m_WasActive = true;
 	m_SelectedSpectatorId = NO_SELECTION;
 
 #if defined(CONF_PLATFORM_ANDROID)
-	RenderMobile(Opening);
+	RenderMobile();
 #else
 	// draw background
 	float Width = 400 * 3.0f * Graphics()->ScreenAspect();
@@ -611,7 +608,6 @@ void CSpectator::OnReset()
 	m_SelectedSpectatorId = NO_SELECTION;
 #if defined(CONF_PLATFORM_ANDROID)
 	m_MobileListTouch.Reset();
-	m_MobileScroll = 0.0f;
 	m_MobilePlayerCount = 0;
 	m_MobilePressedTarget = NO_SELECTION;
 	m_MobilePressedName.clear();
@@ -621,21 +617,25 @@ void CSpectator::OnReset()
 #if defined(CONF_PLATFORM_ANDROID)
 namespace
 {
-	constexpr float PLAYER_ROW_HEIGHT = 56.0f;
-	constexpr int CLOSE_SELECTOR = -5;
+	// 与 QmClient 的选择器密度一致：人数多时少列、行更高，避免铺成一墙小格子。
+	constexpr float PLAYER_ROW_HEIGHT = 24.0f;
 }
 
 CSpectator::CMobileLayout CSpectator::MobileLayout()
 {
 	CMobileLayout Layout{};
-	Layout.m_Panel = qm_mobile_spectator::PlayerPanel(*Ui()->Screen(), 680.0f);
+	// 用 5 列换更高的行，字号随行高放大；面板取约 90% 屏宽，既不满屏也不挤字。
+	Layout.m_Panel = qm_mobile_spectator::PlayerPanel(*Ui()->Screen(), 1150.0f);
 	CUIRect Content;
 	Layout.m_Panel.Margin(12.0f, &Content);
-	Content.HSplitTop(52.0f, &Layout.m_Title, &Content);
-	Layout.m_Title.VSplitRight(98.0f, &Layout.m_Title, &Layout.m_Close);
+	Content.HSplitTop(44.0f, &Layout.m_Title, &Content);
 	CUIRect Actions;
-	Content.HSplitTop(52.0f, &Actions, &Content);
-	Content.HSplitTop(8.0f, nullptr, &Layout.m_Rows);
+	Content.HSplitTop(46.0f, &Actions, &Content);
+	Content.HSplitTop(8.0f, nullptr, &Content);
+	Layout.m_Grid = qm_mobile_spectator::FitPlayerGrid(Content, m_MobilePlayerCount, 210.0f, PLAYER_ROW_HEIGHT);
+	const float GridWidth = std::min(Content.w, 340.0f * Layout.m_Grid.m_Columns);
+	Layout.m_Grid.m_Area.x += (Content.w - GridWidth) / 2.0f;
+	Layout.m_Grid.m_Area.w = GridWidth;
 	const bool ShowFollow = Client()->State() == IClient::STATE_DEMOPLAYBACK && GameClient()->m_Snap.m_LocalClientId >= 0;
 	Actions.VSplitLeft(Actions.w / (ShowFollow ? 3.0f : 2.0f), &Layout.m_FreeView, &Actions);
 	if(ShowFollow)
@@ -647,18 +647,23 @@ CSpectator::CMobileLayout CSpectator::MobileLayout()
 
 int CSpectator::MobileTargetAt(const CMobileLayout &Layout, vec2 Position) const
 {
-	if(!Layout.m_Panel.Inside(Position) || Layout.m_Close.Inside(Position))
-		return CLOSE_SELECTOR;
+	if(!Layout.m_Panel.Inside(Position))
+		return NO_SELECTION;
 	if(Layout.m_FreeView.Inside(Position))
 		return SPEC_FREEVIEW;
 	if(Layout.m_MultiView.Inside(Position))
 		return MULTI_VIEW;
 	if(Layout.m_Follow.w > 0.0f && Layout.m_Follow.Inside(Position))
 		return SPEC_FOLLOW;
-	if(!Layout.m_Rows.Inside(Position))
-		return NO_SELECTION;
-	const int Row = static_cast<int>((Position.y - Layout.m_Rows.y + m_MobileScroll) / PLAYER_ROW_HEIGHT);
-	return Row >= 0 && Row < m_MobilePlayerCount ? m_aMobilePlayers[Row] : NO_SELECTION;
+	if(Layout.m_Grid.m_Area.Inside(Position))
+	{
+		for(int Index = 0; Index < m_MobilePlayerCount; ++Index)
+		{
+			if(Layout.m_Grid.Entry(Index).Inside(Position))
+				return m_aMobilePlayers[Index];
+		}
+	}
+	return NO_SELECTION;
 }
 
 bool CSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vFingers)
@@ -671,7 +676,7 @@ bool CSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vFingers)
 	const CMobileLayout Layout = MobileLayout();
 	const vec2 Screen = Ui()->Screen()->Size();
 	const vec2 Position = vFingers.empty() ? vec2(0, 0) : vFingers.front().m_Position * Screen;
-	const auto Update = m_MobileListTouch.Update(vFingers, Screen, Layout.m_Rows.Inside(Position), m_MobileScroll);
+	const auto Update = m_MobileListTouch.Update(vFingers, Screen);
 	if(Update.m_Pressed)
 	{
 		m_MobilePressedTarget = MobileTargetAt(Layout, Position);
@@ -680,13 +685,14 @@ bool CSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vFingers)
 	if(Update.m_Tap)
 	{
 		const int Target = MobileTargetAt(Layout, *Update.m_Tap);
-		if(Target != NO_SELECTION && Target == m_MobilePressedTarget)
+		// 与 QmClient 一致：点面板外直接关闭，不再放 Close 按钮。
+		if(!Layout.m_Panel.Inside(*Update.m_Tap))
+			OnRelease();
+		else if(Target != NO_SELECTION && Target == m_MobilePressedTarget)
 		{
-			if(Target == CLOSE_SELECTOR)
-				OnRelease();
-			else if(Target < 0 || (GameClient()->m_aClients[Target].m_Active &&
-						      GameClient()->m_aClients[Target].m_Team != TEAM_SPECTATORS &&
-						      m_MobilePressedName == GameClient()->m_aClients[Target].m_aName))
+			if(Target < 0 || (GameClient()->m_aClients[Target].m_Active &&
+						 GameClient()->m_aClients[Target].m_Team != TEAM_SPECTATORS &&
+						 m_MobilePressedName == GameClient()->m_aClients[Target].m_aName))
 			{
 				m_SelectedSpectatorId = Target;
 				m_WasActive = true;
@@ -698,10 +704,9 @@ bool CSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vFingers)
 	return true;
 }
 
-void CSpectator::RenderMobile(bool Opening)
+void CSpectator::RenderMobile()
 {
 	Ui()->MapScreen();
-	const CMobileLayout Layout = MobileLayout();
 	const auto &Snap = GameClient()->m_Snap;
 	const int Active = GameClient()->m_MultiViewActivated               ? MULTI_VIEW :
 			   Client()->State() == IClient::STATE_DEMOPLAYBACK ? GameClient()->m_DemoSpecId :
@@ -712,57 +717,48 @@ void CSpectator::RenderMobile(bool Opening)
 		if(pInfo && pInfo->m_Team != TEAM_SPECTATORS)
 			m_aMobilePlayers[m_MobilePlayerCount++] = pInfo->m_ClientId;
 	}
-	const float ContentHeight = m_MobilePlayerCount * PLAYER_ROW_HEIGHT;
-	if(Opening && Active >= 0)
-	{
-		const auto End = m_aMobilePlayers.begin() + m_MobilePlayerCount;
-		const auto Current = std::find(m_aMobilePlayers.begin(), End, Active);
-		if(Current != End)
-			m_MobileScroll = std::max(0.0f, (Current - m_aMobilePlayers.begin() + 1) * PLAYER_ROW_HEIGHT - Layout.m_Rows.h);
-	}
-	m_MobileScroll = std::clamp(m_MobileScroll, 0.0f, std::max(0.0f, ContentHeight - Layout.m_Rows.h));
-	Layout.m_Panel.Draw(ColorRGBA(0.055f, 0.075f, 0.11f, 0.97f), IGraphics::CORNER_ALL, 16.0f);
+	const CMobileLayout Layout = MobileLayout();
+	Layout.m_Panel.Draw(ColorRGBA(0.02f, 0.03f, 0.05f, g_Config.m_QmPanelOpacity / 100.0f), IGraphics::CORNER_ALL, 20.0f);
 	TextRender()->TextColor(ColorRGBA(1, 1, 1, 1));
-	Ui()->DoLabel(&Layout.m_Title, Localize("Spectate"), 24.0f, TEXTALIGN_ML);
+	Ui()->DoLabel(&Layout.m_Title, Localize("Spectate"), 20.0f, TEXTALIGN_ML);
 	const auto DrawAction = [&](CUIRect Rect, const char *pLabel, int Id) {
-		Rect.Margin(3.0f, &Rect);
-		Rect.Draw(Active == Id ? ColorRGBA(0.18f, 0.42f, 0.66f, 1.0f) : ColorRGBA(0.14f, 0.18f, 0.24f, 1.0f), IGraphics::CORNER_ALL, 9.0f);
-		Ui()->DoLabel(&Rect, pLabel, 17.0f, TEXTALIGN_MC, {.m_StopAtEnd = true});
+		Rect.Margin(2.0f, &Rect);
+		const bool Selected = Active == Id;
+		if(Selected)
+			Rect.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.20f), IGraphics::CORNER_ALL, Rect.h * 0.5f);
+		TextRender()->TextColor(Selected ? ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.55f));
+		Ui()->DoLabel(&Rect, pLabel, 18.0f, TEXTALIGN_MC, {.m_StopAtEnd = true});
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
 	};
-	DrawAction(Layout.m_Close, Localize("Close"), CLOSE_SELECTOR);
 	DrawAction(Layout.m_FreeView, Localize("Free-View"), SPEC_FREEVIEW);
 	DrawAction(Layout.m_MultiView, Localize("Multi-View"), MULTI_VIEW);
 	if(Layout.m_Follow.w > 0.0f)
 		DrawAction(Layout.m_Follow, Localize("Follow"), SPEC_FOLLOW);
 
 	if(m_MobilePlayerCount == 0)
-		Ui()->DoLabel(&Layout.m_Rows, Localize("No results"), 20.0f, TEXTALIGN_MC);
-	Ui()->ClipEnable(&Layout.m_Rows);
-	for(int Row = static_cast<int>(m_MobileScroll / PLAYER_ROW_HEIGHT); Row < m_MobilePlayerCount; ++Row)
+		Ui()->DoLabel(&Layout.m_Grid.m_Area, Localize("No results"), 20.0f, TEXTALIGN_MC);
+	for(int Index = 0; Index < m_MobilePlayerCount; ++Index)
 	{
-		const float Y = Layout.m_Rows.y + Row * PLAYER_ROW_HEIGHT - m_MobileScroll;
-		if(Y >= Layout.m_Rows.y + Layout.m_Rows.h)
-			break;
-		const int Id = m_aMobilePlayers[Row];
+		const int Id = m_aMobilePlayers[Index];
 		const auto &Player = GameClient()->m_aClients[Id];
-		CUIRect Entry{Layout.m_Rows.x, Y + 2.0f, Layout.m_Rows.w - 8.0f, PLAYER_ROW_HEIGHT - 4.0f};
-		const auto Color = Id == Active ? ColorRGBA(0.18f, 0.42f, 0.66f, 1.0f) : ColorRGBA(0.10f, 0.13f, 0.18f, 1.0f);
-		Entry.Draw(Color, IGraphics::CORNER_ALL, 9.0f);
+		CUIRect Entry = Layout.m_Grid.Entry(Index);
+		Entry.Margin(std::min(2.0f, Entry.h * 0.08f), &Entry);
+		if(Id == Active)
+			Entry.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.16f), IGraphics::CORNER_ALL, std::min(9.0f, Entry.h * 0.25f));
 		CUIRect Avatar, Label;
-		Entry.VSplitLeft(62.0f, &Avatar, &Label);
-		Label.VSplitRight(10.0f, &Label, nullptr);
+		Entry.VSplitLeft(std::min(Entry.h * 1.22f, Entry.w * 0.32f), &Avatar, &Label);
+		Label.VSplitRight(std::min(8.0f, Entry.w * 0.04f), &Label, nullptr);
 		CTeeRenderInfo Tee = Player.m_RenderInfo;
-		Tee.m_Size = 43.0f;
+		Tee.m_Size = std::min(Avatar.w, Avatar.h) * 0.86f;
 		const CAnimState *pIdle = CAnimState::GetIdle();
 		vec2 Offset;
 		CRenderTools::GetRenderTeeOffsetToRenderedTee(pIdle, &Tee, Offset);
 		RenderTools()->RenderTee(pIdle, &Tee, EMOTE_NORMAL, vec2(1.0f, 0.0f), Avatar.Center() + vec2(0, Offset.y));
 		char aLabel[128];
 		str_format(aLabel, sizeof(aLabel), "%s%s%s", Id == Active ? "✓ " : "", Player.m_Friend ? "♥ " : "", Player.m_aName);
-		Ui()->DoLabel(&Label, aLabel, 20.0f, TEXTALIGN_ML, {.m_StopAtEnd = true});
+		// 细面板下横向留白多，字号吃到行高的 82%，避免选中器看起来空。
+		Ui()->DoLabel(&Label, aLabel, std::min(20.0f, Entry.h * 0.82f), TEXTALIGN_ML, {.m_StopAtEnd = true});
 	}
-	Ui()->ClipDisable();
-	qm_mobile_spectator::DrawPlayerListScrollbar(Layout.m_Rows, m_MobileScroll, ContentHeight);
 	TextRender()->TextColor(TextRender()->DefaultTextColor());
 }
 

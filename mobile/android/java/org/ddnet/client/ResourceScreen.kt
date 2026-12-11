@@ -264,7 +264,7 @@ private suspend fun waitForResourceReload(action: Int): Boolean {
 	}
 	val result = withTimeoutOrNull(20_000) { awaitResult() }
 	if(result != null) return result == 1
-	if(ClientActivity.nativeCancelQueuedResourceReload(request)) return false
+	if(ClientActivity.nativeCancelResourceReload(request)) return false
 	return awaitResult() == 1
 }
 

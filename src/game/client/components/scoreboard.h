@@ -42,9 +42,7 @@ class CScoreboard : public CComponent
 	bool m_Active;
 #if defined(CONF_PLATFORM_ANDROID)
 	qm_mobile_spectator::CPlayerListTouch m_MobileListTouch;
-	float m_aMobileScroll[2]{};
-	int m_MobileScrollTeam = 0;
-	bool m_MobileClosePressed = false;
+	void RenderMobileSpectators(CUIRect Area, int Count, int Columns);
 #endif
 
 	IGraphics::CTextureHandle m_DeadTeeTexture;
