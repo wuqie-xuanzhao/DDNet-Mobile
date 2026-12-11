@@ -198,6 +198,7 @@ struct LobbyTabs: View {
             case "friends": selectedTab = .friends
             case "community": selectedTab = .community
             case "demos": selectedTab = .demos
+            case "settings": settings = true
             default: break
             }
         }
@@ -558,6 +559,7 @@ private struct FriendList: View {
     @State private var importing = false
     @State private var importMessage: String?
     @State private var friendAddresses: [String: [String]] = [:]
+    @State private var expandedFriends: Set<String> = []
 
     private var friends: [String] { saved.split(separator: "\n").map(String.init) }
     private var pins: Set<String> { Set(savedPins.split(separator: "\n").map(String.init)) }
@@ -772,21 +774,32 @@ private struct FriendList: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Label(clan.isEmpty ? friend : "\(friend) [\(clan)]",
                                   systemImage: matches.isEmpty ? "person.crop.circle" : "person.crop.circle.badge.checkmark")
+                            if matches.count > 1 {
+                                Button {
+                                    if expandedFriends.contains(friend) {
+                                        expandedFriends.remove(friend)
+                                    } else {
+                                        expandedFriends.insert(friend)
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text("在线 · \(matches.count) 个服务器")
+                                        Image(systemName: expandedFriends.contains(friend) ? "chevron.up" : "chevron.down")
+                                    }
+                                }
+                                .font(.caption)
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel(expandedFriends.contains(friend) ? "收起服务器" : "展开 \(matches.count) 个服务器")
+                            }
                             if matches.isEmpty, let date = profile?.date, !date.isEmpty {
                                 Text("上次在线 \(date)").font(.caption).foregroundStyle(.secondary)
                             }
-                            ForEach(matches) { server in
-                                Button {
-                                    session.start(server: server.id, followName: friend)
-                                } label: {
-                                    HStack {
-                                        Label(server.name, systemImage: "eye")
-                                        if let ping = pings[server.pingAddress] {
-                                            Text(ping < 0 ? "—" : "\(ping) ms").font(.caption).foregroundStyle(.secondary)
-                                        }
-                                    }
+                            if matches.count == 1, let server = matches.first {
+                                serverLink(server, friend: friend)
+                            } else if matches.count > 1, expandedFriends.contains(friend) {
+                                ForEach(matches) { server in
+                                    serverLink(server, friend: friend)
                                 }
-                                    .buttonStyle(.borderless)
                             }
                         }
                     }
@@ -806,6 +819,23 @@ private struct FriendList: View {
                 }
             }
         }
+    }
+
+    private func serverLink(_ server: Server, friend: String) -> some View {
+        Button {
+            session.start(server: server.id, followName: friend)
+        } label: {
+            HStack {
+                Label(server.name, systemImage: "eye")
+                Spacer(minLength: 4)
+                if let ping = pings[server.pingAddress] {
+                    Text(ping < 0 ? "—" : "\(ping) ms")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .buttonStyle(.borderless)
     }
 }
 

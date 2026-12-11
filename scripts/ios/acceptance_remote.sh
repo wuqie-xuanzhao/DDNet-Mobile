@@ -9,6 +9,7 @@ cd "$(dirname "$0")/../.."
 BUILD_DIR="${1:-build-ios-sim}"
 SIM_NAME="${2:-}"
 FRIEND_NAME="${3:-}"
+TEST_TAB="${4:-}"
 APP="build-ios-sim/Debug-iphonesimulator/DDNet.app"
 BUNDLE_ID="org.ddnet.client"
 
@@ -46,13 +47,17 @@ xcrun simctl bootstatus "$UDID" -b
 xcrun simctl install "$UDID" "$APP"
 : > ios-console.log
 : > ios-stderr.log
-LAUNCH_ENV=()
 if [ -n "$FRIEND_NAME" ]; then
 	xcrun simctl spawn "$UDID" defaults write "$BUNDLE_ID" friends -string "$FRIEND_NAME"
 	xcrun simctl spawn "$UDID" defaults write "$BUNDLE_ID" pinnedFriends -string ""
-	LAUNCH_ENV=(SIMCTL_CHILD_QM_TEST_TAB=friends SIMCTL_CHILD_QM_TEST_TAB_DELAY=10)
+	TEST_TAB="${TEST_TAB:-friends}"
 fi
-env "${LAUNCH_ENV[@]}" xcrun simctl launch --stdout="$PWD/ios-console.log" --stderr="$PWD/ios-stderr.log" "$UDID" "$BUNDLE_ID"
+if [ -n "$TEST_TAB" ]; then
+	SIMCTL_CHILD_QM_TEST_TAB="$TEST_TAB" SIMCTL_CHILD_QM_TEST_TAB_DELAY=10 \
+		xcrun simctl launch --stdout="$PWD/ios-console.log" --stderr="$PWD/ios-stderr.log" "$UDID" "$BUNDLE_ID"
+else
+	xcrun simctl launch --stdout="$PWD/ios-console.log" --stderr="$PWD/ios-stderr.log" "$UDID" "$BUNDLE_ID"
+fi
 
 for _ in $(seq 1 60); do
 	if grep -q "Native lobby is visible" ios-console.log 2>/dev/null; then
@@ -66,12 +71,13 @@ if ! grep -q "Native lobby is visible" ios-console.log; then
 	exit 1
 fi
 
-if [ -n "$FRIEND_NAME" ]; then
-	sleep 30
-	xcrun simctl io "$UDID" screenshot ios-friends.png
-else
-	sleep 3
-	xcrun simctl io "$UDID" screenshot ios-lobby.png
-fi
+case "$TEST_TAB" in
+	friends) sleep 30; SHOT=ios-friends.png ;;
+	settings) sleep 10; SHOT=ios-settings.png ;;
+	community) sleep 10; SHOT=ios-community.png ;;
+	demos) sleep 10; SHOT=ios-demos.png ;;
+	*) sleep 3; SHOT=ios-lobby.png ;;
+esac
+xcrun simctl io "$UDID" screenshot "$SHOT"
 xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
 echo "iOS simulator acceptance finished" >&2

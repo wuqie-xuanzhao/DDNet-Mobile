@@ -3,6 +3,7 @@ param(
 	[string]$RemoteRoot = 'ddnet-mobile-ios',
 	[string]$Simulator = '',
 	[string]$FriendName = '',
+	[string]$Tab = '',
 	[string]$BuildDir = 'build-ios-sim',
 	[switch]$SkipSync,
 	[switch]$SkipBuild,
@@ -54,12 +55,20 @@ if(-not $SkipSync) {
 }
 
 $remoteScript = "$RemoteRoot/scripts/ios/acceptance_remote.sh"
-$remoteArgs = @($BuildDir, $Simulator, $FriendName) | ForEach-Object { "'" + $_ + "'" }
+$remoteArgs = @($BuildDir, $Simulator, $FriendName, $Tab) | ForEach-Object { "'" + $_ + "'" }
 $skipBuildFlag = if($SkipBuild) { 'SKIP_BUILD=1 ' } else { '' }
 Invoke-Ssh "cd $RemoteRoot && ${skipBuildFlag}bash scripts/ios/acceptance_remote.sh $($remoteArgs -join ' ')"
 
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-$artifacts = if($FriendName) { @('ios-friends.png', 'ios-console.log', 'ios-stderr.log') } else { @('ios-lobby.png', 'ios-console.log', 'ios-stderr.log') }
+$effectiveTab = if($Tab) { $Tab } elseif($FriendName) { 'friends' } else { '' }
+$screenshot = switch($effectiveTab) {
+	'friends' { 'ios-friends.png' }
+	'settings' { 'ios-settings.png' }
+	'community' { 'ios-community.png' }
+	'demos' { 'ios-demos.png' }
+	default { 'ios-lobby.png' }
+}
+$artifacts = @($screenshot, 'ios-console.log', 'ios-stderr.log')
 foreach($file in $artifacts) {
 	& scp "${HostName}:${RemoteRoot}/${file}" $outDir
 	if($LASTEXITCODE -ne 0) {
