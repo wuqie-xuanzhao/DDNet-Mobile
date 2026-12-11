@@ -28,7 +28,6 @@ SOURCE_SUFFIXES = (
 	".swift",
 )
 BASELINE = {
-	"mobile/android/java/org/ddnet/client/AdminWorkspace.kt": 1563,
 	"mobile/harmonyos/lobby/entry/src/main/ets/pages/Index.ets": 2145,
 }
 
