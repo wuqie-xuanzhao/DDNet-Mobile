@@ -6,7 +6,8 @@ import { i18n } from '@kit.LocalizationKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import session from 'libmain.so';
-import { FriendProfile, LobbyClient, LobbyCommunity, LobbyServer, loadFriendProfile, loadServers } from '../LobbyData';
+import { FriendProfile, LobbyClient, LobbyCommunity, LobbyServer, loadFriendPresence, loadFriendProfile,
+  loadServers } from '../LobbyData';
 import { TeeAvatar } from '../components/TeeAvatar';
 import { RconAdmin } from '../components/RconAdmin';
 
@@ -42,6 +43,7 @@ struct Index {
   @State private query: string = '';
   @State private friends: string[] = [];
   @State private pinnedFriends: string[] = [];
+  @State private friendServerAddresses: Map<string, string[]> = new Map<string, string[]>();
   @State private friendPresence: number = 0;
   @State private recordings: string[] = [];
   @State private automaticDemos: string[] = [];
@@ -467,6 +469,7 @@ struct Index {
       this.communities = directory.communities;
       this.communityIndex = this.communities.findIndex((item: LobbyCommunity) => item.id === selected) + 1;
       this.servers = directory.servers;
+      this.friendServerAddresses = await loadFriendPresence(this.friends, this.pinnedFriends);
       this.loaded = true;
       this.failed = false;
     } catch {
@@ -515,10 +518,12 @@ struct Index {
     try {
       while (this.active && (this.tab === 0 || this.tab === 1)) {
         const generation = this.pingGeneration;
-        const friends = new Set<string>(this.friends.map((friend: string) => friend.toLowerCase()));
+        const friendServers = new Set<string>();
+        this.friendServerAddresses.forEach((addresses: string[]) => {
+          addresses.forEach((address: string) => friendServers.add(address));
+        });
         const targets = this.tab === 0 ? this.filteredServers().slice(0, 80) :
-          this.servers.filter((server: LobbyServer) => server.clients.some((client: LobbyClient) =>
-            friends.has(client.name.toLowerCase())));
+          this.servers.filter((server: LobbyServer) => friendServers.has(server.pingAddress));
         const pending = Array.from(new Set<string>(targets.map((server: LobbyServer) => server.pingAddress)))
           .filter((address: string) => !this.pings.has(address));
         const batch = pending.slice(0, 12);
@@ -575,7 +580,7 @@ struct Index {
       return '不下载他人皮肤，只显示内置或服务器已提供的皮肤。';
     }
     if (this.skinSource === 3) {
-      return '使用自定义皮肤站点，URL 需以 http:// 或 https:// 开头。';
+      return '使用自定义皮肤站点，URL 需以 https:// 开头。';
     }
     return '使用官方 skins.ddnet.org 皮肤库。';
   }
@@ -744,6 +749,7 @@ struct Index {
     this.updatePings();
     this.updateHistory();
     this.pinnedFriends = this.pinnedFriends.filter((name: string) => friends.includes(name));
+    this.friendServerAddresses = await loadFriendPresence(friends, this.pinnedFriends);
     try {
       this.store?.putSync('friends', friends.join('\n'));
       this.store?.putSync('pinnedFriends', this.pinnedFriends.join('\n'));
@@ -757,6 +763,7 @@ struct Index {
     this.pinnedFriends = this.pinnedFriends.includes(friend)
       ? this.pinnedFriends.filter((name: string) => name !== friend)
       : [...this.pinnedFriends, friend];
+    this.friendServerAddresses = await loadFriendPresence(this.friends, this.pinnedFriends);
     try {
       this.store?.putSync('pinnedFriends', this.pinnedFriends.join('\n'));
       await this.store?.flush();
@@ -1435,9 +1442,12 @@ struct Index {
   }
 
   private friendServers(friend: string): LobbyServer[] {
-    const key = friend.toLowerCase();
-    return this.servers.filter((server: LobbyServer) => server.clients.some((client: LobbyClient) =>
-      client.name.toLowerCase() === key));
+    const addresses = this.friendServerAddresses.get(friend.toLowerCase());
+    if (addresses === undefined || addresses.length === 0) {
+      return [];
+    }
+    const wanted = new Set<string>(addresses);
+    return this.servers.filter((server: LobbyServer) => wanted.has(server.pingAddress));
   }
 
   private friendSkin(friend: string): string {

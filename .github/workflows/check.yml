@@ -171,6 +171,17 @@ jobs:
       - name: Check formatting
         run: cargo fmt -- --check
 
+  harmony-script:
+    name: HarmonyOS scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test signing argument handling
+        shell: pwsh
+        run: ./scripts/harmony/test_harmony_signing.ps1
+
   test:
     name: Test
     runs-on: ubuntu-latest

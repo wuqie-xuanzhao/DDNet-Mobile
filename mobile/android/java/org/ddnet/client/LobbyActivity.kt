@@ -247,7 +247,7 @@ class LobbyActivity : ComponentActivity() {
 		val spectator = SpectatorNative.settingsSnapshot()
 		val skinUri = android.net.Uri.parse(settings.skinUrl.trim())
 		val skinUrl = skinUri.takeIf {
-			it.scheme in setOf("https", "http") && !it.host.isNullOrBlank() &&
+			it.scheme == "https" && !it.host.isNullOrBlank() &&
 				it.userInfo == null && it.query == null && it.fragment == null
 		}?.toString()?.trimEnd('/')?.plus('/')
 			?.takeIf { it.toByteArray(Charsets.UTF_8).size < 100 } ?: "https://skins.ddnet.org/skin/"
@@ -496,8 +496,16 @@ private fun LobbyApp(
 	}
 
 	val presenceMap by produceState(emptyMap<String, List<FriendPresence>>(), liveSnapshot, friends) {
-		val entries = friends
-		value = withContext(Dispatchers.Default) { buildPresenceMap(liveSnapshot?.servers.orEmpty(), entries) }
+		val loaded = liveSnapshot
+		value = if(loaded == null) {
+			emptyMap()
+		} else withContext(Dispatchers.IO) {
+			if(SpectatorNative.replaceFriends(friends) != 0) {
+				emptyMap()
+			} else {
+				SpectatorNative.friendsSnapshot()?.let { decodeFriendPresence(it, loaded.servers) } ?: emptyMap()
+			}
+		}
 	}
 	val serversByAddress = remember(snapshot) { snapshot?.servers.orEmpty().associateBy { it.address } }
 	fun join(server: ServerInfo, target: ServerClient? = null) {
@@ -814,21 +822,22 @@ private fun commitSpectatorSettings(settings: LobbySettings): LobbySettings {
 	)
 }
 
-private fun buildPresenceMap(servers: List<ServerInfo>, friends: List<FriendEntry>): Map<String, List<FriendPresence>> {
-	val byName = friends.filter { it.name.isNotEmpty() }.groupBy { it.name.lowercase(Locale.ROOT) }
-	val byClan = friends.filter { it.name.isEmpty() }.groupBy { it.clan.lowercase(Locale.ROOT) }
-	val result = HashMap<String, MutableList<FriendPresence>>()
-	for(server in servers) {
-		val seen = HashSet<String>()
-		for(client in server.clients) {
-			val name = client.name.lowercase(Locale.ROOT)
-			val clan = client.clan.lowercase(Locale.ROOT)
-			for(friend in byName[name].orEmpty() + byClan[clan].orEmpty()) {
-				if(friend.matches(client) && seen.add("${friend.key}\u0000$name\u0000$clan")) {
-					result.getOrPut(friend.key) { mutableListOf() }.add(FriendPresence(server, client))
-				}
-			}
-		}
+internal fun decodeFriendPresence(body: String, servers: List<ServerInfo>): Map<String, List<FriendPresence>> {
+	val friends = org.json.JSONObject(body).optJSONArray("friends") ?: return emptyMap()
+	val byAddress = servers.associateBy { it.address }
+	val result = LinkedHashMap<String, MutableList<FriendPresence>>()
+	for(i in 0 until friends.length()) {
+		val item = friends.optJSONObject(i) ?: continue
+		if(item.optInt("online", 0) == 0) continue
+		val key = FriendEntry(name = item.optString("name"), clan = item.optString("clan")).key
+		val server = byAddress[item.optString("server_address")] ?: continue
+		val clientName = item.optString("client_name")
+		val clientClan = item.optString("client_clan")
+		val client = server.clients.firstOrNull {
+			it.name.equals(clientName, ignoreCase = true) && it.clan.equals(clientClan, ignoreCase = true)
+		} ?: server.clients.firstOrNull { it.name.equals(clientName, ignoreCase = true) }
+			?: ServerClient(clientName, clientClan, "", -1, false, 0)
+		result.getOrPut(key) { ArrayList() } += FriendPresence(server, client)
 	}
 	return result
 }

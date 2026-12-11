@@ -34,14 +34,14 @@ DDNet Mobile 是面向 DDraceNetwork 的手机观战端。它不做对战，只�
 └──────────────────────────────────────────────┘
 ```
 
-- **统一 C ABI**：`src/mobile/spectator/spectator_api.h`，包含 ServerBrowser、Friends、SpectateSession、Settings、RconSession 五组接口。
-- **三端原生壳**：只做渲染、导航、输入转发与平台生命周期，不重复实现业务逻辑。
+- **统一 C ABI**：`src/mobile/spectator/spectator_api.h`（v2）包含 ServerBrowser、Friends、SpectateSession、Settings、RconSession 五组接口。主服务器拉取、社区汇总、玩家明细、在线好友匹配与快照 JSON 全部在 C++ 完成，三端只做传输解码和展示。
+- **三端原生壳**：只做渲染、导航、输入转发、平台生命周期与快照解码；不再直连 `master1` 或自行匹配好友。
 - **移动端裁剪**：移动构建排除 `CMenus` 与地图编辑器，使用 `src/mobile/client_stubs/` 空桩。
 
 ### 平台
 
 - **Android**：`LobbyActivity`（竖屏 Compose，主进程）+ `ClientActivity`（横屏 SDL，`:client_process`）。横屏菜单与设置挂载在游戏窗口内，聊天使用引擎输入框。
-- **HarmonyOS**：`EntryAbility`（竖屏大厅）+ `GameAbility`（横屏游戏，`:game` 进程）；NAPI 只做薄转发，RCON 与 Ping 走统一 C ABI。
+- **HarmonyOS**：`EntryAbility`（竖屏大厅）+ `GameAbility`（横屏游戏，`:game` 进程）；NAPI 转发会话、Ping、RCON、Demo、菜单、游戏状态、服务器快照与好友快照。
 - **iOS（1.1）**：SwiftUI 大厅 + SDL 游戏视图；`src/ios/ios_main.mm`、`src/ios/ios_rcon.cpp` 与 `mobile/ios/lobby/EngineBridge.h` 负责桥接。
 
 ### 目录
@@ -77,11 +77,14 @@ scripts/                构建与验收脚本
 - [x] 服务器：手动直连 `IP:Port`、收藏与最近观战、15 秒进服超时与「重试 / 返回大厅」。
 - [x] 好友：在线玩家搜索、官方与 DDStats 离线精确 ID 查询、无框 0.6 Tee 头像、一键跟随、置顶及复制 ID。
 - [x] 回放：Android 自动录制与保留设置、`.demo` 导入及文件关联、±5 秒、玩家视角切换。
-- [ ] 管理台：竖屏纯管理 +「查看实时画面」；待继续核对玩家皮肤和纯管理场景。
-- [ ] 设置：M3 配色、全量语言、Vulkan/GLES、FPS、皮肤来源、观战画面、音量、存储清理。
+- [x] 管理台：竖屏 RCON、保存服务器、玩家操作与日志、「查看实时画面」复用大厅鉴权连接。纯管理态聊天仍待定（RCON 不提供聊天历史）。
+- [x] 设置：M3 配色、全量语言、Vulkan/GLES、FPS、皮肤来源、观战画面、音量、存储清理。
 - [x] 资源：Android 支持当前贴图预览、DDNet 实体层筛选、工坊 PNG 校验下载、本地贴图与音效包导入，以及横屏会话内重载。
-- [ ] 横屏增强：SafeArea、拖动取景、聊天框滚动、快捷浮层（FPS/静音/聊天/禅模式）、WakeLock。
-- [ ] 更新：Android 启动时检查 GitHub Releases，关于页通过官方源或配置的镜像下载整包，校验后交给系统安装。发行验收待完成。
+- [x] 横屏增强：单指拖动、双指缩放、聊天框滚动、快捷浮层（FPS/静音/聊天/禅模式）、观战与回放常亮。
+- [ ] 全横屏 SafeArea：挖孔与底部手势条的最终真机验收。
+- [x] 更新：Android 启动时检查 GitHub Releases，关于页通过官方源或配置的镜像下载整包，SHA-256 校验后交给系统安装。
+- [ ] 更新发行验收：发行签名覆盖安装与真机下载校验闭环。
+- [x] 架构收尾：服务器列表、社区汇总、玩家明细与好友匹配迁入统一 C ABI v2，删除三端重复的拉服、解析和匹配代码。
 
 详细 TODO、外部接口与参考实现见 `AGENTS.md`。
 
@@ -93,6 +96,8 @@ scripts/                构建与验收脚本
 .\scripts\android\build_apk_ps.ps1 -Abi arm64-v8a
 .\scripts\android\build_apk_ps.ps1 -Abi x86_64
 ```
+
+构建脚本会同时运行 `testDebugUnitTest`；快照解码单测失败会直接中止 APK 产出。C++ 侧由 `testrunner` 覆盖列表解析、社区汇总、快照 JSON 与好友匹配。
 
 Release 签名通过 `DDNET_KEYSTORE`、`DDNET_KEYSTORE_PASSWORD`、`DDNET_KEY_ALIAS` 环境变量注入。
 

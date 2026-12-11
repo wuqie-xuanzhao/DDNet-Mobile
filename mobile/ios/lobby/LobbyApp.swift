@@ -204,44 +204,37 @@ private struct CommunitySummary: Identifiable {
     let players: Int
 }
 
-private struct Directory: Decodable {
-    let servers: [DirectoryEntry]
-    let communities: [Community]?
+private struct LobbySnapshot: Decodable {
+    let loading: Bool
+    let communities: [LobbyCommunity]?
+    let servers: [LobbyServer]?
 }
 
-private struct Community: Decodable, Identifiable {
+private struct LobbyCommunity: Decodable {
     let id: String
-    let name: String?
-}
-
-private struct DirectoryEntry: Decodable {
-    let addresses: [String]
-    let info: ServerInfo?
-    let community: String?
-}
-
-private struct ServerInfo: Decodable {
-    struct Map: Decodable { let name: String }
-    struct Skin: Decodable {
-        let name: String?
-        let colorBody: Int?
-        let colorFeet: Int?
-    }
-    struct Player: Decodable {
-        let name: String?
-        let clan: String?
-        let skin: Skin?
-    }
-
     let name: String
-    let map: Map?
-    let gameType: String?
-    let maxPlayers: Int?
-    let maxClients: Int?
-    let numPlayers: Int?
-    let clients: [Player]?
+    let servers: Int
+    let players: Int
+}
 
-    var players: Int { max(0, numPlayers ?? clients?.count ?? 0) }
+private struct LobbyServer: Decodable {
+    let address: String
+    let connectAddress: String
+    let name: String
+    let map: String
+    let gameType: String
+    let community: String
+    let players: Int
+    let maxPlayers: Int
+    let clients: [LobbyClient]?
+}
+
+private struct LobbyClient: Decodable {
+    let name: String
+    let clan: String
+    let skin: String?
+    let colorBody: Int?
+    let colorFeet: Int?
 }
 
 private struct ServerClient: Hashable {
@@ -263,22 +256,63 @@ private struct Server: Identifiable, Hashable {
     let community: String
     let pingAddress: String
 
-    var clientNames: Set<String> { Set(clients.map(\.name)) }
-
-    func client(named name: String) -> ServerClient? {
-        clients.first { $0.name == name }
-    }
 }
 
-private func pickServerAddress(_ addresses: [String]) -> String? {
-    var fallback: String?
-    for raw in addresses {
-        let address = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if address.isEmpty { continue }
-        if address.hasPrefix("tw-0.6+udp://") { return address }
-        if fallback == nil && address.hasPrefix("tw-0.7+udp://") { fallback = address }
+private func lobbySnapshotData() throws -> Data {
+    var length: Int32 = 0
+    guard DDNetLobbyServerSnapshot(nil, 0, &length) == 0, length > 0 else {
+        throw URLError(.cannotParseResponse)
     }
-    return fallback
+    var buffer = [CChar](repeating: 0, count: Int(length))
+    let status = buffer.withUnsafeMutableBufferPointer { pointer in
+        DDNetLobbyServerSnapshot(pointer.baseAddress, length, &length)
+    }
+    guard status == 0 else { throw URLError(.cannotParseResponse) }
+    return Data(bytes: buffer, count: Int(length))
+}
+
+private struct FriendQuery: Encodable {
+    let name: String
+    let clan: String
+    let pinned: Bool
+}
+
+private struct FriendSnapshot: Decodable {
+    let friends: [FriendPresenceEntry]?
+}
+
+private struct FriendPresenceEntry: Decodable {
+    let name: String
+    let serverAddress: String
+    let online: Int
+}
+
+private func lobbyFriendPresence(friends: [String], pinned: Set<String>) -> [String: [String]] {
+    let query = friends.map { FriendQuery(name: $0, clan: "", pinned: pinned.contains($0)) }
+    guard let data = try? JSONEncoder().encode(query),
+          let json = String(data: data, encoding: .utf8) else { return [:] }
+    let status = json.withCString { DDNetLobbyFriendsReplace($0) }
+    guard status == 0 else { return [:] }
+    var length: Int32 = 0
+    guard DDNetLobbyFriendsSnapshot(nil, 0, &length) == 0, length > 0 else { return [:] }
+    var buffer = [CChar](repeating: 0, count: Int(length))
+    let snapshotStatus = buffer.withUnsafeMutableBufferPointer { pointer in
+        DDNetLobbyFriendsSnapshot(pointer.baseAddress, length, &length)
+    }
+    guard snapshotStatus == 0 else { return [:] }
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    guard let snapshot = try? decoder.decode(FriendSnapshot.self, from: Data(bytes: buffer, count: Int(length))) else {
+        return [:]
+    }
+    var result: [String: [String]] = [:]
+    for entry in snapshot.friends ?? [] where entry.online != 0 && !entry.serverAddress.isEmpty {
+        let key = entry.name.lowercased()
+        var addresses = result[key] ?? []
+        if !addresses.contains(entry.serverAddress) { addresses.append(entry.serverAddress) }
+        result[key] = addresses
+    }
+    return result
 }
 
 private struct ServerBrowser: View {
@@ -391,41 +425,47 @@ private struct ServerBrowser: View {
 
     @MainActor
     private func reload() async {
-        guard !loading, let url = URL(string: "https://master1.ddnet.org/ddnet/15/servers.json") else { return }
+        guard !loading, DDNetLobbyServerRefresh() == 0 else { return }
         loading = true
         defer { loading = false }
         do {
-            let (data, response) = try await URLSession.shared.data(from: url)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                throw URLError(.badServerResponse)
+            let deadline = Date().addingTimeInterval(30)
+            while Date() < deadline {
+                let data = try lobbySnapshotData()
+                let decoder = JSONDecoder()
+                decoder.keyDecodingStrategy = .convertFromSnakeCase
+                let entries = try decoder.decode(LobbySnapshot.self, from: data)
+                guard !entries.loading else {
+                    try await Task.sleep(nanoseconds: 150_000_000)
+                    continue
+                }
+                for entry in entries.communities ?? [] { communityNames[entry.id] = entry.name }
+                var seen = Set<String>()
+                servers = (entries.servers ?? []).compactMap { entry in
+                    let connect = entry.connectAddress.isEmpty ? entry.address : entry.connectAddress
+                    guard !entry.name.isEmpty, !entry.address.isEmpty,
+                          seen.insert(entry.address).inserted else { return nil }
+                    return Server(id: connect, name: entry.name, map: entry.map,
+                                  mode: entry.gameType, players: max(0, entry.players),
+                                  capacity: max(0, entry.maxPlayers),
+                                  clients: (entry.clients ?? []).compactMap { player in
+                                      guard !player.name.isEmpty else { return nil }
+                                      return ServerClient(name: player.name, clan: player.clan,
+                                                          skinName: player.skin ?? "",
+                                                          colorBody: player.colorBody,
+                                                          colorFeet: player.colorFeet)
+                                  }, community: entry.community.isEmpty ? "other" : entry.community,
+                                  pingAddress: entry.address)
+                }.sorted { $0.players == $1.players
+                    ? $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                    : $0.players > $1.players }
+                guard !servers.isEmpty else { throw URLError(.zeroByteResource) }
+                if !community.isEmpty && !servers.contains(where: { $0.community == community }) { community = "" }
+                error = false
+                loaded = true
+                return
             }
-            let decoder = JSONDecoder()
-            decoder.keyDecodingStrategy = .convertFromSnakeCase
-            let entries = try decoder.decode(Directory.self, from: data)
-            for entry in entries.communities ?? [] { communityNames[entry.id] = entry.name ?? entry.id }
-            var seen = Set<String>()
-            servers = entries.servers.compactMap { entry in
-                guard let info = entry.info, !info.name.isEmpty,
-                      let address = pickServerAddress(entry.addresses),
-                      seen.insert(address).inserted else { return nil }
-                let fallback = info.name.lowercased().hasPrefix("ddnet") ? "ddnet" :
-                    info.gameType?.lowercased() == "gores" ? "kog" : "other"
-                let community = entry.community?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                return Server(id: address, name: info.name, map: info.map?.name ?? "",
-                              mode: info.gameType ?? "", players: info.players, capacity: max(0, info.maxPlayers ?? info.maxClients ?? 0),
-                              clients: (info.clients ?? []).compactMap { player in
-                                  guard let name = player.name, !name.isEmpty else { return nil }
-                                  return ServerClient(name: name, clan: player.clan ?? "",
-                                                      skinName: player.skin?.name ?? "",
-                                                      colorBody: player.skin?.colorBody,
-                                                      colorFeet: player.skin?.colorFeet)
-                              },
-                              community: community.isEmpty ? fallback : community,
-                              pingAddress: address)
-            }.sorted { $0.players == $1.players ? $0.name.localizedStandardCompare($1.name) == .orderedAscending : $0.players > $1.players }
-            if !community.isEmpty && !servers.contains(where: { $0.community == community }) { community = "" }
-            error = false
-            loaded = true
+            throw URLError(.timedOut)
         } catch {
             if !Task.isCancelled { self.error = true }
         }
@@ -509,10 +549,14 @@ private struct FriendList: View {
     @State private var adding = false
     @State private var importing = false
     @State private var importMessage: String?
+    @State private var friendAddresses: [String: [String]] = [:]
 
     private var friends: [String] { saved.split(separator: "\n").map(String.init) }
     private var pins: Set<String> { Set(savedPins.split(separator: "\n").map(String.init)) }
-    private var onlineNames: Set<String> { Set(servers.flatMap(\.clientNames)) }
+    private var onlineNames: Set<String> { Set(friendAddresses.keys) }
+    private var directoryFingerprint: Int {
+        servers.reduce(17) { ($0 &* 31) &+ $1.id.hashValue &+ $1.players }
+    }
     private var visible: [String] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let online = onlineNames
@@ -526,8 +570,7 @@ private struct FriendList: View {
     var body: some View {
         let pinned = pins
         let online = onlineNames
-        let friendNames = Set(friends)
-        let addresses = Set(servers.filter { !$0.clientNames.isDisjoint(with: friendNames) }.map(\.pingAddress)).sorted()
+        let addresses = Array(Set(friendAddresses.values.flatMap { $0 })).sorted()
         let groups = Dictionary(grouping: visible.filter { !pinned.contains($0) }, by: online.contains)
         List {
             if directoryLoaded && !friends.isEmpty {
@@ -546,6 +589,13 @@ private struct FriendList: View {
         }
         .task(id: friends.filter { !online.contains($0) }) {
             await loadLastSeen(for: friends.filter { !online.contains($0) })
+        }
+        .task(id: saved + "|" + savedPins + "|" + String(directoryFingerprint)) {
+            let names = friends
+            let pinned = pins
+            friendAddresses = await Task.detached(priority: .userInitiated) {
+                lobbyFriendPresence(friends: names, pinned: pinned)
+            }.value
         }
         .task(id: [String(pingCacheRevision)] + addresses) { await loadLobbyPings(addresses, into: $pings) }
         .overlay {
@@ -691,8 +741,11 @@ private struct FriendList: View {
         if !names.isEmpty {
             Section(title) {
                 ForEach(names, id: \.self) { friend in
-                    let matches = servers.filter { $0.clientNames.contains(friend) }
-                    let client = matches.compactMap { $0.client(named: friend) }.first
+                    let presenceAddresses = Set(friendAddresses[friend.lowercased()] ?? [])
+                    let matches = servers.filter { presenceAddresses.contains($0.pingAddress) }
+                    let client = matches.compactMap { server in
+                        server.clients.first { $0.name.caseInsensitiveCompare(friend) == .orderedSame }
+                    }.first
                     let profile = lastSeen[friend]
                     let skinName = (client?.skinName).flatMap { $0.isEmpty ? nil : $0 }
                         ?? (profile?.skinName).flatMap { $0.isEmpty ? nil : $0 }

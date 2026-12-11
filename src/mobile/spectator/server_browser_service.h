@@ -1,7 +1,7 @@
 #ifndef MOBILE_SPECTATOR_SERVER_BROWSER_SERVICE_H
 #define MOBILE_SPECTATOR_SERVER_BROWSER_SERVICE_H
 
-#include "spectator_api.h"
+#include "server_list.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -15,24 +15,9 @@
 class CQmServerBrowserService
 {
 public:
-	struct SClient
-	{
-		std::string m_Name;
-		std::string m_Clan;
-	};
-
-	struct SServer
-	{
-		QmSpectatorServerInfo m_Info{};
-		std::vector<SClient> m_Clients;
-	};
-
-	struct SData
-	{
-		uint64_t m_Revision = 0;
-		std::vector<SServer> m_Servers;
-		std::vector<QmSpectatorServerInfo> m_PublicServers;
-	};
+	using SClient = QmServerListClient;
+	using SServer = QmServerListServer;
+	using SData = QmServerListData;
 
 	CQmServerBrowserService();
 	~CQmServerBrowserService();
@@ -52,7 +37,6 @@ public:
 private:
 	void Run();
 	bool Fetch(std::string *pBody, std::string *pError);
-	static bool Parse(const std::string &Body, std::shared_ptr<SData> *ppData, std::string *pError);
 
 	mutable std::mutex m_Mutex;
 	std::condition_variable m_Condition;

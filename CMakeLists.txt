@@ -90,6 +90,12 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
   set(TARGET_OS "emscripten")
 endif()
 
+if(TARGET_OS STREQUAL "android" OR TARGET_OS STREQUAL "harmonyos" OR TARGET_OS STREQUAL "ios")
+  set(TARGET_OS_MOBILE TRUE)
+else()
+  set(TARGET_OS_MOBILE FALSE)
+endif()
+
 include(CheckCCompilerFlag)
 include(CheckCSourceCompiles)
 include(CheckCXXCompilerFlag)
@@ -991,7 +997,7 @@ if(NOT(GTEST_FOUND) AND DOWNLOAD_GTEST)
         # Enable additional assertions. See:
         # - https://gcc.gnu.org/wiki/LibstdcxxDebugMode
         # - https://releases.llvm.org/12.0.0/projects/libcxx/docs/DesignDocs/DebugMode.html
-        if(CMAKE_BUILD_TYPE STREQUAL Debug)
+        if(CMAKE_BUILD_TYPE STREQUAL Debug AND NOT TARGET_OS_MOBILE)
           # Enable heavier checks that catch more errors.
           target_compile_definitions(${target} PRIVATE _GLIBCXX_DEBUG) # This also enables _GLIBCXX_ASSERTIONS.
           target_compile_definitions(${target} PRIVATE _LIBCPP_DEBUG=1)
@@ -3571,6 +3577,7 @@ if((GTEST_FOUND OR DOWNLOAD_GTEST) AND SERVER)
     mapitems_test.cpp
     math_test.cpp
     mem_test.cpp
+    mobile_spectator_test.cpp
     mutes_test.cpp
     name_ban_test.cpp
     net_test.cpp
@@ -3613,6 +3620,10 @@ if((GTEST_FOUND OR DOWNLOAD_GTEST) AND SERVER)
     src/engine/client/sqlite.cpp
     src/game/client/components/censor.cpp
     src/game/client/components/censor.h
+    src/mobile/spectator/friends_service.cpp
+    src/mobile/spectator/rcon_status.cpp
+    src/mobile/spectator/server_list_parser.cpp
+    src/mobile/spectator/snapshot_json.cpp
     # tidy-alphabetical-end
   )
 
@@ -4329,7 +4340,7 @@ foreach(target ${TARGETS_OWN})
   # Enable additional assertions. See:
   # - https://gcc.gnu.org/wiki/LibstdcxxDebugMode
   # - https://releases.llvm.org/12.0.0/projects/libcxx/docs/DesignDocs/DebugMode.html
-  if(CMAKE_BUILD_TYPE STREQUAL Debug)
+  if(CMAKE_BUILD_TYPE STREQUAL Debug AND NOT TARGET_OS_MOBILE)
     # Enable heavier checks that catch more errors.
     target_compile_definitions(${target} PRIVATE _GLIBCXX_DEBUG) # This also enables _GLIBCXX_ASSERTIONS.
     target_compile_definitions(${target} PRIVATE _LIBCPP_DEBUG=1)

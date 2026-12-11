@@ -601,12 +601,51 @@ static jbyteArray BytesFromString(JNIEnv *pEnv, const std::string &Value)
 	return Result;
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeFetchServerList)(JNIEnv *pEnv, jobject Object)
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeServerBrowserRefresh)(JNIEnv *pEnv, jobject Object, jlong Handle)
 {
-	std::string Body, Error;
-	if(!qm_spectator_api::FetchServerList(nullptr, &Body, &Error))
+	QmSpectatorCommand Command{};
+	Command.struct_size = sizeof(Command);
+	Command.group = QM_SPECTATOR_COMMAND_GROUP_SERVER_BROWSER;
+	Command.command = QM_SPECTATOR_SERVER_BROWSER_COMMAND_REFRESH;
+	return qm_spectator_server_browser_command(SpectatorFromJlong(Handle), &Command);
+}
+
+using FJsonSnapshot = QmSpectatorStatus (*)(const QmSpectator *, char *, uint32_t, uint32_t *);
+
+static jbyteArray SpectatorJson(JNIEnv *pEnv, const QmSpectator *pHandle, FJsonSnapshot Function)
+{
+	if(pHandle == nullptr || Function == nullptr)
+	{
 		return nullptr;
-	return BytesFromString(pEnv, Body);
+	}
+	uint32_t Length = 0;
+	if(Function(pHandle, nullptr, 0, &Length) != QM_SPECTATOR_STATUS_OK || Length == 0)
+	{
+		return nullptr;
+	}
+	std::string Json(Length, '\0');
+	if(Function(pHandle, Json.data(), Length, &Length) != QM_SPECTATOR_STATUS_OK)
+	{
+		return nullptr;
+	}
+	Json.resize(Length);
+	return BytesFromString(pEnv, Json);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeServerBrowserSnapshot)(JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	return SpectatorJson(pEnv, SpectatorFromJlong(Handle), qm_spectator_server_browser_snapshot_json);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeFriendsSnapshot)(JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	return SpectatorJson(pEnv, SpectatorFromJlong(Handle), qm_spectator_friends_snapshot_json);
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeFriendsReplace)(JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Json)
+{
+	const std::string Value = CopyUtf8(pEnv, Json, 1024 * 1024);
+	return qm_spectator_friends_replace(SpectatorFromJlong(Handle), Value.c_str());
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeLookupPlayer)(

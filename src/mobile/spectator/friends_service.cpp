@@ -2,11 +2,9 @@
 
 #include "spectator_util.h"
 
-#include <engine/external/json-parser/json.h>
-#include <engine/shared/json.h>
+#include <base/str.h>
 
 #include <algorithm>
-#include <cstddef>
 #include <utility>
 
 namespace
@@ -22,40 +20,6 @@ namespace
 	}
 
 } // namespace
-
-QmSpectatorStatus qm_spectator_friends_lookup_player(const char *pName, char *pOut, uint32_t Capacity)
-{
-	constexpr size_t MAX_NAME = 128;
-	const size_t Length = qm_spectator_api::BoundedLength(pName, MAX_NAME + 1);
-	if(Length == 0 || Length > MAX_NAME || pOut == nullptr || Capacity == 0)
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	pOut[0] = '\0';
-
-	std::string Url = "https://ddnet.org/players/?json2=";
-	constexpr char HEX[] = "0123456789ABCDEF";
-	for(size_t Index = 0; Index < Length; ++Index)
-	{
-		const auto Byte = static_cast<unsigned char>(pName[Index]);
-		Url += '%';
-		Url += HEX[Byte >> 4];
-		Url += HEX[Byte & 15];
-	}
-
-	std::string Body, Error;
-	if(!qm_spectator_api::FetchJson(Url.c_str(), 2 * 1024 * 1024, 5000, nullptr, &Body, &Error))
-		return QM_SPECTATOR_STATUS_NETWORK_ERROR;
-	const std::unique_ptr<json_value, decltype(&json_value_free)> pRoot(JsonParse(Body.data(), Body.size()), json_value_free);
-	if(!pRoot || pRoot->type != json_object)
-		return QM_SPECTATOR_STATUS_INTERNAL_ERROR;
-	const json_value &Player = (*pRoot)["player"];
-	if(Player.type != json_string || Player.u.string.length == 0 || Player.u.string.length > MAX_NAME)
-		return QM_SPECTATOR_STATUS_NOT_FOUND;
-	if(Player.u.string.length >= Capacity)
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	std::memcpy(pOut, Player.u.string.ptr, Player.u.string.length);
-	pOut[Player.u.string.length] = '\0';
-	return QM_SPECTATOR_STATUS_OK;
-}
 
 QmSpectatorStatus CQmFriendsService::Add(const std::string &Name, const std::string &Clan, bool Pinned)
 {
@@ -138,6 +102,61 @@ QmSpectatorStatus CQmFriendsService::Refresh()
 	return QM_SPECTATOR_STATUS_OK;
 }
 
+QmSpectatorStatus CQmFriendsService::Replace(const std::vector<SFriend> &Friends)
+{
+	if(Friends.size() > MAX_FRIENDS)
+	{
+		return QM_SPECTATOR_STATUS_BUSY;
+	}
+	for(const SFriend &Friend : Friends)
+	{
+		if(!ValidateFriendKey(Friend.m_Name, Friend.m_Clan))
+		{
+			return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+		}
+	}
+
+	const std::lock_guard<std::mutex> Lock(m_Mutex);
+	std::vector<SFriend> Unique;
+	Unique.reserve(Friends.size());
+	for(const SFriend &Friend : Friends)
+	{
+		const bool Duplicate = std::any_of(Unique.begin(), Unique.end(), [&](const SFriend &Existing) {
+			return Existing.m_Name == Friend.m_Name && Existing.m_Clan == Friend.m_Clan;
+		});
+		if(Duplicate)
+		{
+			continue;
+		}
+		SFriend Entry = Friend;
+		Entry.m_Order = Unique.size() + 1;
+		Unique.push_back(std::move(Entry));
+	}
+
+	bool Changed = Unique.size() != m_Friends.size();
+	if(!Changed)
+	{
+		for(size_t Index = 0; Index < Unique.size(); Index++)
+		{
+			if(Unique[Index].m_Name != m_Friends[Index].m_Name || Unique[Index].m_Clan != m_Friends[Index].m_Clan ||
+				Unique[Index].m_Pinned != m_Friends[Index].m_Pinned)
+			{
+				Changed = true;
+				break;
+			}
+		}
+	}
+	if(!Changed)
+	{
+		return QM_SPECTATOR_STATUS_OK;
+	}
+
+	m_Friends = std::move(Unique);
+	m_NextOrder = m_Friends.size() + 1;
+	m_Revision++;
+	return QM_SPECTATOR_STATUS_OK;
+}
+
 QmSpectatorStatus CQmFriendsService::Snapshot(const std::shared_ptr<const CQmServerBrowserService::SData> &pData, bool Loading, QmSpectatorFriendsSnapshot *pOut) const
 {
 	if(pOut == nullptr)
@@ -180,11 +199,11 @@ bool CQmFriendsService::Matches(const SFriend &Friend, const CQmServerBrowserSer
 	{
 		return false;
 	}
-	if(!Friend.m_Name.empty() && Friend.m_Name != Client.m_Name)
+	if(!Friend.m_Name.empty() && str_utf8_comp_nocase(Friend.m_Name.c_str(), Client.m_Name.c_str()) != 0)
 	{
 		return false;
 	}
-	if(!Friend.m_Clan.empty() && Friend.m_Clan != Client.m_Clan)
+	if(!Friend.m_Clan.empty() && str_utf8_comp_nocase(Friend.m_Clan.c_str(), Client.m_Clan.c_str()) != 0)
 	{
 		return false;
 	}
@@ -218,6 +237,16 @@ void CQmFriendsService::BuildOutput(const std::vector<SFriend> &Friends, const C
 				qm_spectator_api::CopyString(Info.name, Friend.m_Name);
 				qm_spectator_api::CopyString(Info.clan, Friend.m_Clan);
 				qm_spectator_api::CopyString(Info.server_address, Server.m_Info.address);
+				for(const CQmServerBrowserService::SClient &Client : Server.m_Clients)
+				{
+					if(!Matches(Friend, Client))
+					{
+						continue;
+					}
+					qm_spectator_api::CopyString(Info.client_name, Client.m_Name);
+					qm_spectator_api::CopyString(Info.client_clan, Client.m_Clan);
+					break;
+				}
 				Info.online = 1;
 				Info.pinned = Friend.m_Pinned ? 1u : 0u;
 				pOut->push_back(Info);

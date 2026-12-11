@@ -1,48 +1,60 @@
 import { http } from '@kit.NetworkKit';
+import session from 'libmain.so';
 
-interface MasterSkin {
-  name?: string | null;
-  color_body?: number | string | null;
-  color_feet?: number | string | null;
-}
-
-interface MasterClient {
-  name?: string | null;
-  clan?: string | null;
-  skin?: MasterSkin | null;
-}
-
-interface MasterMap {
+interface AbiClient {
   name?: string;
+  clan?: string;
+  skin?: string;
+  color_body?: number;
+  color_feet?: number;
 }
 
-interface MasterInfo {
-  name?: string;
-  map?: MasterMap;
-  game_type?: string;
-  max_players?: number;
-  max_clients?: number;
-  num_players?: number;
-  clients?: MasterClient[] | null;
+interface AbiServer {
+  address: string;
+  connect_address: string;
+  name: string;
+  map: string;
+  game_type: string;
+  community: string;
+  location: string;
+  players: number;
+  max_players: number;
+  clients?: AbiClient[];
 }
 
-interface MasterServer {
-  addresses?: string[];
-  info?: MasterInfo;
-  community?: string;
-}
-
-interface MasterList {
-  servers: MasterServer[];
-  communities?: MasterCommunity[];
-}
-
-interface MasterCommunity {
+interface AbiCommunity {
   id: string;
   name: string;
+  servers: number;
+  players: number;
 }
 
-export interface LobbyCommunity extends MasterCommunity {
+interface AbiSnapshot {
+  loading: boolean;
+  communities?: AbiCommunity[];
+  servers?: AbiServer[];
+}
+
+interface AbiFriendEntry {
+  name: string;
+  clan: string;
+  pinned: boolean;
+}
+
+interface AbiFriend {
+  name: string;
+  server_address: string;
+  online: number;
+}
+
+interface AbiFriendsSnapshot {
+  loading: boolean;
+  friends?: AbiFriend[];
+}
+
+export interface LobbyCommunity {
+  id: string;
+  name: string;
   servers: number;
   players: number;
 }
@@ -64,33 +76,6 @@ export interface LobbyClient {
   skinName: string;
   colorBody?: number;
   colorFeet?: number;
-}
-
-const communityNames = new Map<string, string>([
-  ['ddnet', 'DDraceNetwork'], ['kog', 'King of Gores'], ['blockworlds', 'Blockworlds'],
-  ['unique', 'Unique'], ['ntcn', '新中文社区'], ['axiom', 'Axiom'], ['other', '其他社区']
-]);
-
-function pickServerAddress(addresses: string[] | undefined): string | undefined {
-  let fallback: string | undefined;
-  (addresses ?? []).forEach((value: string) => {
-    const address = value.trim();
-    if (address.length === 0) {
-      return;
-    }
-    if (address.startsWith('tw-0.6+udp://')) {
-      fallback = address;
-      return;
-    }
-    if (!fallback && address.startsWith('tw-0.7+udp://')) {
-      fallback = address;
-    }
-  });
-  return fallback;
-}
-
-function serverAddressKey(address: string): string {
-  return address.substring(address.indexOf('://') + 3);
 }
 
 export class LobbyServer {
@@ -131,18 +116,16 @@ function parseColor(value: number | string | null | undefined): number | undefin
   return undefined;
 }
 
-function parseClientSkin(client: MasterClient): LobbyClientSkin {
-  const skin = client.skin;
-  const rawName = skin && typeof skin === 'object' && typeof skin.name === 'string' ?
-    skin.name.trim() : '';
+function parseClientSkin(client: AbiClient): LobbyClientSkin {
+  const rawName = typeof client.skin === 'string' ? client.skin.trim() : '';
   return {
     name: rawName.length > 0 ? rawName : 'default',
-    colorBody: skin && typeof skin === 'object' ? parseColor(skin.color_body) : undefined,
-    colorFeet: skin && typeof skin === 'object' ? parseColor(skin.color_feet) : undefined
+    colorBody: parseColor(client.color_body),
+    colorFeet: parseColor(client.color_feet)
   };
 }
 
-function parseClients(clients: MasterClient[] | null | undefined): LobbyClient[] {
+function parseClients(clients: AbiClient[] | null | undefined): LobbyClient[] {
   const result: LobbyClient[] = [];
   if (!Array.isArray(clients)) {
     return result;
@@ -166,59 +149,60 @@ function parseClients(clients: MasterClient[] | null | undefined): LobbyClient[]
 }
 
 export async function loadServers(): Promise<LobbyDirectory> {
-  const request = http.createHttp();
-  try {
-    const response = await request.request('https://master1.ddnet.org/ddnet/15/servers.json', {
-      expectDataType: http.HttpDataType.STRING,
-      connectTimeout: 10000,
-      readTimeout: 20000
-    });
-    if (response.responseCode !== 200 || typeof response.result !== 'string') {
-      throw new Error('Server directory request failed');
-    }
-    const directory = JSON.parse(response.result) as MasterList;
-    if (!Array.isArray(directory.servers)) {
-      throw new Error('Invalid server directory');
-    }
-    const result: LobbyServer[] = [];
-    const addresses = new Set<string>();
-    const names = new Map<string, string>(communityNames);
-    (directory.communities ?? []).forEach((community: MasterCommunity) => {
-      if (community.id) {
-        names.set(community.id, community.name || community.id);
-      }
-    });
-    const counts = new Map<string, number>();
-    const online = new Map<string, number>();
-    directory.servers.forEach((entry: MasterServer) => {
-      const info = entry?.info;
-      const name = info?.name;
-      // Match the desktop server browser: prefer the 0.6 address, but keep a
-      // 0.7-only endpoint so the engine can use its sixup path.
-      const address = pickServerAddress(entry?.addresses);
-      if (!info || !name || !address || addresses.has(serverAddressKey(address))) {
-        return;
-      }
-      addresses.add(serverAddressKey(address));
-      const players = Math.max(0, info.num_players ?? info.clients?.length ?? 0);
-      const community = entry.community?.trim() || (name.toLowerCase().startsWith('ddnet') ? 'ddnet' :
-        info.game_type?.toLowerCase() === 'gores' ? 'kog' : 'other');
-      counts.set(community, (counts.get(community) ?? 0) + 1);
-      online.set(community, (online.get(community) ?? 0) + players);
-      const clients = parseClients(info.clients);
-      result.push(new LobbyServer(address, name, info.map?.name ?? '', info.game_type ?? '',
-        players, Math.max(0, info.max_players ?? info.max_clients ?? 0),
-        clients, community, address));
-    });
-    const communities = Array.from(counts.keys()).map((id: string): LobbyCommunity =>
-      ({ id, name: names.get(id) ?? id, servers: counts.get(id) ?? 0, players: online.get(id) ?? 0 }));
-    communities.sort((a: LobbyCommunity, b: LobbyCommunity): number =>
-      b.servers - a.servers || a.name.localeCompare(b.name));
-    return { communities, servers: result.sort((a: LobbyServer, b: LobbyServer) =>
-      b.players - a.players || a.name.localeCompare(b.name)) };
-  } finally {
-    request.destroy();
+  const status: number = session.serverBrowserRefresh() as number;
+  if (status !== 0) {
+    throw new Error('Unable to refresh the server directory');
   }
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    const snapshot = JSON.parse(session.serverBrowserSnapshot() as string) as AbiSnapshot;
+    if (!snapshot.loading) {
+      const result: LobbyServer[] = [];
+      const addresses = new Set<string>();
+      for (const entry of snapshot.servers ?? []) {
+        const name = entry.name.trim();
+        if (name.length === 0 || addresses.has(entry.address)) {
+          continue;
+        }
+        addresses.add(entry.address);
+        result.push(new LobbyServer(entry.connect_address || entry.address, name, entry.map,
+          entry.game_type, Math.max(0, entry.players), Math.max(0, entry.max_players),
+          parseClients(entry.clients), entry.community, entry.address));
+      }
+      const communities = (snapshot.communities ?? []).map((item: AbiCommunity): LobbyCommunity =>
+        ({ id: item.id, name: item.name, servers: item.servers, players: item.players }));
+      if (result.length === 0) {
+        throw new Error('Server directory is empty');
+      }
+      return { communities, servers: result.sort((a: LobbyServer, b: LobbyServer) =>
+        b.players - a.players || a.name.localeCompare(b.name)) };
+    }
+    await new Promise<void>((resolve: () => void) => setTimeout(resolve, 150));
+  }
+  throw new Error('Server directory request timed out');
+}
+
+export async function loadFriendPresence(friends: string[], pinned: string[]): Promise<Map<string, string[]>> {
+  const result = new Map<string, string[]>();
+  const entries: AbiFriendEntry[] = friends.map((name: string): AbiFriendEntry =>
+    ({ name, clan: '', pinned: pinned.includes(name) }));
+  const status: number = session.friendsReplace(JSON.stringify(entries)) as number;
+  if (status !== 0) {
+    return result;
+  }
+  const snapshot = JSON.parse(session.friendsSnapshot() as string) as AbiFriendsSnapshot;
+  for (const friend of snapshot.friends ?? []) {
+    if (friend.online === 0 || friend.server_address.length === 0) {
+      continue;
+    }
+    const key = friend.name.toLowerCase();
+    const servers = result.get(key) ?? [];
+    if (!servers.includes(friend.server_address)) {
+      servers.push(friend.server_address);
+    }
+    result.set(key, servers);
+  }
+  return result;
 }
 
 export interface FriendProfile {

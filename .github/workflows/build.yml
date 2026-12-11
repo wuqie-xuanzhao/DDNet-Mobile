@@ -109,6 +109,47 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  android-device:
+    name: Android device gate
+    if: vars.ANDROID_CI == 'true'
+    needs: android
+    runs-on: [self-hosted, windows, x64, android]
+    timeout-minutes: 30
+    env:
+      ANDROID_DEVICE_SERIAL: ${{ vars.ANDROID_DEVICE_SERIAL }}
+      ANDROID_GATE_ENTER_X: ${{ vars.ANDROID_GATE_ENTER_X }}
+      ANDROID_GATE_ENTER_Y: ${{ vars.ANDROID_GATE_ENTER_Y }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: DDNet-mobile-arm64-v8a
+          path: gate-apk
+
+      - name: Run spectator gate
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:ANDROID_DEVICE_SERIAL)) {
+            throw "Set the ANDROID_DEVICE_SERIAL repository variable to the adb serial of the gate device."
+          }
+          $enterX = if ([string]::IsNullOrWhiteSpace($env:ANDROID_GATE_ENTER_X)) { 360 } else { [int]$env:ANDROID_GATE_ENTER_X }
+          $enterY = if ([string]::IsNullOrWhiteSpace($env:ANDROID_GATE_ENTER_Y)) { 700 } else { [int]$env:ANDROID_GATE_ENTER_Y }
+          .\scripts\mobile\Invoke-AndroidSpectatorGate.ps1 `
+            -Serial $env:ANDROID_DEVICE_SERIAL `
+            -Apk gate-apk\DDNet-mobile-arm64-v8a-debug.apk `
+            -EnterX $enterX -EnterY $enterY `
+            -Cycles 1 -SpectateSeconds 30 -ExitMode ForceStop `
+            -OutputRoot gate-output
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DDNet-android-gate
+          path: gate-output
+          retention-days: 7
+          if-no-files-found: warn
+
   ios-simulator:
     name: iOS simulator
     needs: changes

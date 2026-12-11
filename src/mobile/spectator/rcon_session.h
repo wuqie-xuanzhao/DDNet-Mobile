@@ -1,6 +1,8 @@
 #ifndef MOBILE_SPECTATOR_RCON_SESSION_H
 #define MOBILE_SPECTATOR_RCON_SESSION_H
 
+#include "rcon_status.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -28,14 +30,7 @@ public:
 		Timeout = 9,
 	};
 
-	struct SPlayer
-	{
-		int32_t m_Id = -1;
-		uint32_t m_Flags = 0;
-		std::string m_Name;
-		std::string m_Address;
-		std::string m_Client;
-	};
+	using SPlayer = SQmRconStatusPlayer;
 
 	struct SSnapshot
 	{
@@ -78,8 +73,6 @@ private:
 	void FinalizeStatusCapture();
 	void FinishStatusCaptureIfIdle(int64_t Now);
 	void ClearCredentialsLocked();
-	static bool ParseStatusLine(const char *pLine, SPlayer *pOut);
-
 	mutable std::mutex m_Mutex;
 	std::thread m_Thread;
 	bool m_Stop = true;

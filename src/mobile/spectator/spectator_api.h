@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define QM_SPECTATOR_ABI_VERSION 1u
+#define QM_SPECTATOR_ABI_VERSION 2u
 
 typedef struct QmSpectator QmSpectator;
 typedef struct QmSpectatorPingRequest QmSpectatorPingRequest;
@@ -59,6 +59,8 @@ typedef int32_t QmSpectatorStatus;
 #define QM_SPECTATOR_RCON_STATE_TIMEOUT 9u
 
 #define QM_SPECTATOR_SERVER_FLAG_PASSWORD (1u << 0)
+
+#define QM_SPECTATOR_SERVER_CLIENT_FLAG_AFK (1u << 0)
 
 #define QM_SPECTATOR_FRIEND_FLAG_PINNED (1u << 0)
 
@@ -114,18 +116,47 @@ typedef struct QmSpectatorSettingsSnapshot
 	uint32_t vsync;
 } QmSpectatorSettingsSnapshot;
 
+typedef struct QmSpectatorServerClient
+{
+	char name[128];
+	char clan[64];
+	char skin_name[64];
+	int32_t country;
+	int32_t score;
+	uint32_t flags;
+	uint32_t has_color_body;
+	uint32_t has_color_feet;
+	uint32_t color_body;
+	uint32_t color_feet;
+} QmSpectatorServerClient;
+
 typedef struct QmSpectatorServerInfo
 {
 	char address[256];
+	char connect_address[256];
 	char name[256];
 	char map_name[256];
 	char game_type[128];
 	char community[64];
+	char location[128];
 	uint32_t num_players;
 	uint32_t max_players;
 	int32_t ping_ms;
 	uint32_t flags;
+	/* Points into the handle's immutable snapshot storage and stays valid for
+	 * the same lifetime as the snapshot server array. */
+	const QmSpectatorServerClient *clients;
+	uint32_t client_count;
+	uint32_t reserved;
 } QmSpectatorServerInfo;
+
+typedef struct QmSpectatorCommunityInfo
+{
+	char id[64];
+	char name[64];
+	uint32_t server_count;
+	uint32_t num_players;
+} QmSpectatorCommunityInfo;
 
 typedef struct QmSpectatorServerBrowserSnapshot
 {
@@ -137,6 +168,9 @@ typedef struct QmSpectatorServerBrowserSnapshot
 	const QmSpectatorServerInfo *servers;
 	uint32_t server_count;
 	uint32_t loading;
+	const QmSpectatorCommunityInfo *communities;
+	uint32_t community_count;
+	uint32_t reserved;
 } QmSpectatorServerBrowserSnapshot;
 
 typedef struct QmSpectatorFriendInfo
@@ -144,6 +178,8 @@ typedef struct QmSpectatorFriendInfo
 	char name[128];
 	char clan[64];
 	char server_address[256];
+	char client_name[128];
+	char client_clan[64];
 	uint32_t online;
 	uint32_t pinned;
 } QmSpectatorFriendInfo;
@@ -211,6 +247,9 @@ void qm_spectator_destroy(QmSpectator *p_self);
 
 /* ServerBrowser */
 QmSpectatorStatus qm_spectator_server_browser_snapshot(const QmSpectator *p_self, QmSpectatorServerBrowserSnapshot *p_out);
+/* Serializes the same snapshot as compact UTF-8 JSON for native shells.
+ * Pass capacity 0 and a null buffer to query the required length. */
+QmSpectatorStatus qm_spectator_server_browser_snapshot_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
 QmSpectatorStatus qm_spectator_server_browser_command(QmSpectator *p_self, const QmSpectatorCommand *p_command);
 QmSpectatorStatus qm_spectator_server_browser_ping_start(QmSpectator *p_self, const char *p_address, uint32_t timeout_ms, QmSpectatorPingRequest **pp_out);
 QmSpectatorStatus qm_spectator_server_browser_ping_poll(const QmSpectatorPingRequest *p_request, QmSpectatorPingSnapshot *p_out);
@@ -221,6 +260,10 @@ void qm_spectator_server_browser_ping_destroy(QmSpectatorPingRequest *p_request)
 /* Blocking exact-ID lookup against the official public DDNet player directory. Use a worker thread. */
 QmSpectatorStatus qm_spectator_friends_lookup_player(const char *p_name, char *p_out, uint32_t capacity);
 QmSpectatorStatus qm_spectator_friends_snapshot(const QmSpectator *p_self, QmSpectatorFriendsSnapshot *p_out);
+QmSpectatorStatus qm_spectator_friends_snapshot_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
+/* Replaces the whole friend list with a JSON array of
+ * {"name":"...","clan":"...","pinned":true} entries. */
+QmSpectatorStatus qm_spectator_friends_replace(QmSpectator *p_self, const char *p_json);
 /* Command payloads:
  * ADD: utf8_value = name, flags bit QM_SPECTATOR_FRIEND_FLAG_PINNED.
  * REMOVE: utf8_value = name.

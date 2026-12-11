@@ -26,6 +26,7 @@ public:
 	QmSpectatorStatus Add(const std::string &Name, const std::string &Clan, bool Pinned);
 	QmSpectatorStatus Remove(const std::string &Name, const std::string &Clan);
 	QmSpectatorStatus SetPinned(const std::string &Name, const std::string &Clan, bool Pinned);
+	QmSpectatorStatus Replace(const std::vector<SFriend> &Friends);
 	QmSpectatorStatus Refresh();
 
 	QmSpectatorStatus Snapshot(const std::shared_ptr<const CQmServerBrowserService::SData> &pData, bool Loading, QmSpectatorFriendsSnapshot *pOut) const;

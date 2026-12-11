@@ -7,17 +7,12 @@
 #include <base/net.h>
 #include <base/str.h>
 
-#include <engine/external/json-parser/json.h>
-#include <engine/shared/json.h>
-#include <engine/shared/serverinfo.h>
-
 #if !defined(CONF_PLATFORM_EMSCRIPTEN)
 #include <curl/curl.h>
 #endif
 
 #include <algorithm>
 #include <chrono>
-#include <cstring>
 #include <memory>
 #include <string>
 #include <thread>
@@ -195,7 +190,7 @@ void CQmServerBrowserService::Run()
 			std::string Body;
 			if(Fetch(&Body, &Error))
 			{
-				if(Parse(Body, &NewData, &Error))
+				if(qm_spectator_api::ParseServerList(Body, &NewData, &Error))
 				{
 					Success = true;
 					break;
@@ -349,130 +344,4 @@ bool qm_spectator_api::FetchJson(const char *pUrl, size_t Limit, long TimeoutMs,
 	*pBody = std::move(Body.m_Data);
 	return true;
 #endif
-}
-
-bool CQmServerBrowserService::Parse(const std::string &Body, std::shared_ptr<SData> *ppData, std::string *pError)
-{
-	std::unique_ptr<json_value, decltype(&json_value_free)> pRoot(
-		JsonParse(reinterpret_cast<const json_char *>(Body.data()), Body.size()),
-		json_value_free);
-	if(pRoot == nullptr)
-	{
-		*pError = "server list is not valid JSON";
-		return false;
-	}
-	if(pRoot->type != json_object)
-	{
-		*pError = "server list root is not an object";
-		return false;
-	}
-
-	const json_value &Servers = (*pRoot)["servers"];
-	if(Servers.type != json_array)
-	{
-		*pError = "server list is missing servers array";
-		return false;
-	}
-
-	std::shared_ptr<SData> pData = std::make_shared<SData>();
-	pData->m_Servers.reserve(Servers.u.array.length);
-	pData->m_PublicServers.reserve(Servers.u.array.length);
-
-	for(unsigned int ServerIndex = 0; ServerIndex < Servers.u.array.length; ServerIndex++)
-	{
-		const json_value &Server = Servers[ServerIndex];
-		if(Server.type != json_object)
-		{
-			*pError = "server entry is not an object";
-			return false;
-		}
-
-		const json_value &Addresses = Server["addresses"];
-		const json_value &Info = Server["info"];
-		if(Addresses.type != json_array)
-		{
-			*pError = "server entry is missing addresses array";
-			return false;
-		}
-
-		CServerInfo2 ParsedInfo;
-		if(CServerInfo2::FromJson(&ParsedInfo, &Info))
-		{
-			continue;
-		}
-
-		std::string Address6;
-		std::string Address7;
-		for(unsigned int AddressIndex = 0; AddressIndex < Addresses.u.array.length; AddressIndex++)
-		{
-			const json_value &Address = Addresses[AddressIndex];
-			if(Address.type != json_string)
-			{
-				*pError = "server address is not a string";
-				return false;
-			}
-
-			const char *pAddress = json_string_get(&Address);
-			const bool IsVersion6 = str_startswith(pAddress, "tw-0.6+udp://") != nullptr;
-			const bool IsVersion7 = str_startswith(pAddress, "tw-0.7+udp://") != nullptr;
-			if(!IsVersion6 && !IsVersion7)
-			{
-				continue;
-			}
-
-			NETADDR NetAddress;
-			if(net_addr_from_url(&NetAddress, pAddress, nullptr, 0) != 0 || NetAddress.port == 0)
-			{
-				continue;
-			}
-
-			char aAddress[NETADDR_MAXSTRSIZE];
-			net_addr_str(&NetAddress, aAddress, sizeof(aAddress), true);
-			if(IsVersion6 && Address6.empty())
-			{
-				Address6 = aAddress;
-			}
-			else if(IsVersion7 && Address7.empty())
-			{
-				Address7 = aAddress;
-			}
-		}
-
-		const std::string &PreferredAddress = !Address6.empty() ? Address6 : Address7;
-		if(PreferredAddress.empty())
-		{
-			continue;
-		}
-
-		SServer ParsedServer;
-		QmSpectatorServerInfo &OutInfo = ParsedServer.m_Info;
-		qm_spectator_api::CopyString(OutInfo.address, PreferredAddress);
-		qm_spectator_api::CopyString(OutInfo.name, ParsedInfo.m_aName);
-		qm_spectator_api::CopyString(OutInfo.map_name, ParsedInfo.m_aMapName);
-		qm_spectator_api::CopyString(OutInfo.game_type, ParsedInfo.m_aGameType);
-		OutInfo.num_players = static_cast<uint32_t>((std::max)(0, ParsedInfo.m_NumPlayers));
-		OutInfo.max_players = static_cast<uint32_t>((std::max)(0, ParsedInfo.m_MaxPlayers));
-		OutInfo.ping_ms = -1;
-		OutInfo.flags = ParsedInfo.m_Passworded ? QM_SPECTATOR_SERVER_FLAG_PASSWORD : 0;
-
-		const json_value &Community = Server["community"].type == json_string ? Server["community"] : Info["community"];
-		if(Community.type == json_string)
-		{
-			qm_spectator_api::CopyString(OutInfo.community, json_string_get(&Community));
-		}
-
-		const int NumClients = (std::min)(ParsedInfo.m_NumClients, static_cast<int>(SERVERINFO_MAX_CLIENTS));
-		ParsedServer.m_Clients.reserve(NumClients > 0 ? NumClients : 0);
-		for(int ClientIndex = 0; ClientIndex < NumClients; ClientIndex++)
-		{
-			const CServerInfo2::CClient &Client = ParsedInfo.m_aClients[ClientIndex];
-			ParsedServer.m_Clients.push_back({Client.m_aName, Client.m_aClan});
-		}
-
-		pData->m_PublicServers.push_back(OutInfo);
-		pData->m_Servers.push_back(std::move(ParsedServer));
-	}
-
-	*ppData = std::move(pData);
-	return true;
 }

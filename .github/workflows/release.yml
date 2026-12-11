@@ -248,13 +248,32 @@ jobs:
             echo "Android build did not succeed"
             exit 1
           fi
-          if [ "${{ needs.harmony.result }}" = "failure" ]; then
+          harmony_result="${{ needs.harmony.result }}"
+          if [ "$harmony_result" = "failure" ]; then
             echo "HarmonyOS build failed"
             exit 1
           fi
           if [ "${{ needs.ios.result }}" = "failure" ]; then
             echo "iOS build failed"
             exit 1
+          fi
+          # 1.0 ships Android and HarmonyOS together. Tags before 1.0 may still
+          # be published without the self-hosted HarmonyOS runner.
+          tag_major="${tag#v}"
+          tag_major="${tag_major%%.*}"
+          require_harmony=0
+          if [[ "$tag_major" =~ ^[0-9]+$ ]] && [ "$tag_major" -ge 1 ]; then
+            require_harmony=1
+          fi
+          if [ "$require_harmony" = "1" ]; then
+            if [ "$harmony_result" != "success" ]; then
+              echo "HarmonyOS build is required for 1.0+ releases but its result is '$harmony_result'"
+              exit 1
+            fi
+            if [ ! -f "dist/DDNet-mobile-harmony.hap" ]; then
+              echo "HarmonyOS build succeeded but DDNet-mobile-harmony.hap is missing"
+              exit 1
+            fi
           fi
           test "$(find dist -maxdepth 1 -name '*.apk' | wc -l)" -eq 3
           (cd dist && sha256sum ./* > SHA256SUMS.txt)

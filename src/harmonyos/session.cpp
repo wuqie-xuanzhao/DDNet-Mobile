@@ -765,6 +765,99 @@ static napi_value GameStatus(napi_env Env, napi_callback_info Info)
 	return Object;
 }
 
+using FJsonSnapshot = QmSpectatorStatus (*)(const QmSpectator *, char *, uint32_t, uint32_t *);
+
+static bool ReadSpectatorJson(QmSpectator *pHandle, FJsonSnapshot Function, std::string *pOut)
+{
+	if(pHandle == nullptr || Function == nullptr)
+	{
+		return false;
+	}
+	uint32_t Length = 0;
+	if(Function(pHandle, nullptr, 0, &Length) != QM_SPECTATOR_STATUS_OK || Length == 0)
+	{
+		return false;
+	}
+	pOut->assign(Length, '\0');
+	if(Function(pHandle, pOut->data(), Length, &Length) != QM_SPECTATOR_STATUS_OK)
+	{
+		return false;
+	}
+	pOut->resize(Length);
+	return true;
+}
+
+static napi_value ServerBrowserRefresh(napi_env Env, napi_callback_info Info)
+{
+	size_t Count = 0;
+	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
+	{
+		napi_throw_type_error(Env, nullptr, "serverBrowserRefresh takes no arguments");
+		return nullptr;
+	}
+	QmSpectatorCommand Command{};
+	Command.struct_size = sizeof(Command);
+	Command.group = QM_SPECTATOR_COMMAND_GROUP_SERVER_BROWSER;
+	Command.command = QM_SPECTATOR_SERVER_BROWSER_COMMAND_REFRESH;
+	return MakeInt32(Env, qm_spectator_server_browser_command(RconSpectator(), &Command));
+}
+
+static napi_value ServerBrowserSnapshot(napi_env Env, napi_callback_info Info)
+{
+	size_t Count = 0;
+	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
+	{
+		napi_throw_type_error(Env, nullptr, "serverBrowserSnapshot takes no arguments");
+		return nullptr;
+	}
+	std::string Json;
+	if(!ReadSpectatorJson(RconSpectator(), qm_spectator_server_browser_snapshot_json, &Json))
+	{
+		napi_throw_error(Env, nullptr, "server browser snapshot unavailable");
+		return nullptr;
+	}
+	napi_value Result;
+	napi_create_string_utf8(Env, Json.c_str(), Json.size(), &Result);
+	return Result;
+}
+
+static napi_value FriendsSnapshot(napi_env Env, napi_callback_info Info)
+{
+	size_t Count = 0;
+	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
+	{
+		napi_throw_type_error(Env, nullptr, "friendsSnapshot takes no arguments");
+		return nullptr;
+	}
+	std::string Json;
+	if(!ReadSpectatorJson(RconSpectator(), qm_spectator_friends_snapshot_json, &Json))
+	{
+		napi_throw_error(Env, nullptr, "friend snapshot unavailable");
+		return nullptr;
+	}
+	napi_value Result;
+	napi_create_string_utf8(Env, Json.c_str(), Json.size(), &Result);
+	return Result;
+}
+
+static napi_value FriendsReplace(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[1];
+	size_t Count = 1;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
+	{
+		napi_throw_type_error(Env, nullptr, "friendsReplace takes one JSON argument");
+		return nullptr;
+	}
+	std::string Json;
+	if(!GetStringArgument(Env, aArguments[0], &Json, 1024 * 1024))
+	{
+		napi_throw_range_error(Env, nullptr, "friend list is too large");
+		return nullptr;
+	}
+	return MakeInt32(Env, qm_spectator_friends_replace(RconSpectator(), Json.c_str()));
+}
+
 static napi_value RegisterSession(napi_env Env, napi_value Exports)
 {
 	const napi_property_descriptor aDescriptors[] = {
@@ -783,6 +876,10 @@ static napi_value RegisterSession(napi_env Env, napi_value Exports)
 		{"demoAdjustSpeed", nullptr, DemoAdjustSpeed, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"demoClose", nullptr, DemoClose, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"gameStatus", nullptr, GameStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"serverBrowserRefresh", nullptr, ServerBrowserRefresh, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"serverBrowserSnapshot", nullptr, ServerBrowserSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"friendsSnapshot", nullptr, FriendsSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"friendsReplace", nullptr, FriendsReplace, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconConnect", nullptr, RconConnect, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconAuth", nullptr, RconAuth, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconExecute", nullptr, RconExecute, nullptr, nullptr, nullptr, napi_default, nullptr},

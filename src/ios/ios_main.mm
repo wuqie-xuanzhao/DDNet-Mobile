@@ -7,6 +7,7 @@
 #include <engine/shared/protocol.h>
 #include <mobile/spectator/mobile_menu.h>
 #include <mobile/spectator/lobby_ping.h>
+#include <mobile/spectator/spectator_api.h>
 
 // Keep our own main, SDL_main.h would rename it to SDL_main otherwise.
 #define SDL_MAIN_HANDLED
@@ -34,6 +35,64 @@ static UIWindow *gs_pLobbyWindow;
 extern "C" int DDNetLobbyPing(const char *pAddress)
 {
 	return MobileLobbyPing(pAddress);
+}
+
+static QmSpectator *gs_pLobbySpectator = nullptr;
+
+static QmSpectator *LobbySpectator()
+{
+	if(gs_pLobbySpectator == nullptr)
+	{
+		if(qm_spectator_create(&gs_pLobbySpectator) != QM_SPECTATOR_STATUS_OK)
+		{
+			gs_pLobbySpectator = nullptr;
+		}
+	}
+	return gs_pLobbySpectator;
+}
+
+using FLobbyJson = QmSpectatorStatus (*)(const QmSpectator *, char *, uint32_t, uint32_t *);
+
+static int LobbyJson(FLobbyJson Function, char *pOut, int Capacity, int *pLength)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr || pLength == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	uint32_t Length = 0;
+	const QmSpectatorStatus Status = Function(pHandle, pOut, Capacity > 0 ? static_cast<uint32_t>(Capacity) : 0, &Length);
+	*pLength = static_cast<int>(Length);
+	return Status;
+}
+
+extern "C" int DDNetLobbyServerRefresh(void)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	QmSpectatorCommand Command{};
+	Command.struct_size = sizeof(Command);
+	Command.group = QM_SPECTATOR_COMMAND_GROUP_SERVER_BROWSER;
+	Command.command = QM_SPECTATOR_SERVER_BROWSER_COMMAND_REFRESH;
+	return qm_spectator_server_browser_command(pHandle, &Command);
+}
+
+extern "C" int DDNetLobbyServerSnapshot(char *pOut, int Capacity, int *pLength)
+{
+	return LobbyJson(qm_spectator_server_browser_snapshot_json, pOut, Capacity, pLength);
+}
+
+extern "C" int DDNetLobbyFriendsReplace(const char *pJson)
+{
+	return qm_spectator_friends_replace(LobbySpectator(), pJson);
+}
+
+extern "C" int DDNetLobbyFriendsSnapshot(char *pOut, int Capacity, int *pLength)
+{
+	return LobbyJson(qm_spectator_friends_snapshot_json, pOut, Capacity, pLength);
 }
 
 static bool QueueIosSession(const char *pServer, const char *pFollowName, const char *pDemo, int FrameRate,

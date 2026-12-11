@@ -1137,7 +1137,7 @@ fun SettingsScreen(
 							SkinSourceMode.OFFICIAL -> "使用官方 skins.ddnet.org 皮肤库。"
 							SkinSourceMode.COMMUNITY -> "允许下载社区皮肤；未命中时回退官方皮肤。"
 							SkinSourceMode.OFF -> "不下载他人皮肤，只显示内置或服务器已提供的皮肤。"
-							SkinSourceMode.CUSTOM -> "使用自定义皮肤站点，URL 需以 http:// 或 https:// 开头。"
+							SkinSourceMode.CUSTOM -> "使用自定义皮肤站点，URL 需以 https:// 开头。"
 							SkinSourceMode.DDSTATS -> "使用 DDStats 皮肤库。"
 						},
 						style = MaterialTheme.typography.bodySmall,

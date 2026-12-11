@@ -3,6 +3,7 @@
 #include "friends_service.h"
 #include "rcon_session.h"
 #include "server_browser_service.h"
+#include "snapshot_json.h"
 #include "spectator_util.h"
 
 #include <base/net.h>
@@ -82,6 +83,26 @@ static bool StringFits(const char *p_value, size_t MaxLength)
 static bool OptionalStringFits(const char *p_value, size_t MaxLength)
 {
 	return p_value == nullptr || qm_spectator_api::BoundedLength(p_value, MaxLength) < MaxLength;
+}
+
+static QmSpectatorStatus CopyJsonToBuffer(const std::string &Json, char *p_out, uint32_t capacity, uint32_t *p_length)
+{
+	if(p_length == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	const uint32_t Required = static_cast<uint32_t>(Json.size());
+	*p_length = Required;
+	if(capacity == 0)
+	{
+		return QM_SPECTATOR_STATUS_OK;
+	}
+	if(p_out == nullptr || capacity < Required)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	std::memcpy(p_out, Json.data(), Json.size());
+	return QM_SPECTATOR_STATUS_OK;
 }
 
 using qm_spectator_api::CopyString;
@@ -389,7 +410,24 @@ extern "C" QmSpectatorStatus qm_spectator_server_browser_snapshot(const QmSpecta
 	p_out->server_count = p_data != nullptr ? static_cast<uint32_t>(p_data->m_PublicServers.size()) : 0;
 	p_out->loading = Loading ? 1u : 0u;
 	p_out->servers = p_data != nullptr && !p_data->m_PublicServers.empty() ? p_data->m_PublicServers.data() : nullptr;
+	p_out->communities = p_data != nullptr && !p_data->m_PublicCommunities.empty() ? p_data->m_PublicCommunities.data() : nullptr;
+	p_out->community_count = p_data != nullptr ? static_cast<uint32_t>(p_data->m_PublicCommunities.size()) : 0;
+	p_out->reserved = 0;
 	return QM_SPECTATOR_STATUS_OK;
+}
+
+extern "C" QmSpectatorStatus qm_spectator_server_browser_snapshot_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length)
+{
+	if(p_self == nullptr || p_length == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	std::shared_ptr<const CQmServerBrowserService::SData> p_data;
+	bool Loading = false;
+	uint64_t Revision = 0;
+	p_self->ServerBrowser.SnapshotState(&p_data, &Loading, &Revision);
+	const std::string Json = qm_spectator_api::BuildServerSnapshotJson(p_data.get(), Loading, Revision);
+	return CopyJsonToBuffer(Json, p_out, capacity, p_length);
 }
 
 extern "C" QmSpectatorStatus qm_spectator_server_browser_command(QmSpectator *p_self, const QmSpectatorCommand *p_command)
@@ -490,6 +528,48 @@ extern "C" QmSpectatorStatus qm_spectator_friends_snapshot(const QmSpectator *p_
 	bool Loading = false;
 	p_self->ServerBrowser.SnapshotState(&p_data, &Loading, nullptr);
 	return p_self->Friends.Snapshot(p_data, Loading, p_out);
+}
+
+extern "C" QmSpectatorStatus qm_spectator_friends_snapshot_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length)
+{
+	if(p_self == nullptr || p_length == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	std::shared_ptr<const CQmServerBrowserService::SData> p_data;
+	bool Loading = false;
+	p_self->ServerBrowser.SnapshotState(&p_data, &Loading, nullptr);
+
+	QmSpectatorFriendsSnapshot Snapshot{};
+	Snapshot.struct_size = sizeof(Snapshot);
+	const QmSpectatorStatus Status = p_self->Friends.Snapshot(p_data, Loading, &Snapshot);
+	if(Status != QM_SPECTATOR_STATUS_OK)
+	{
+		return Status;
+	}
+	const std::string Json = qm_spectator_api::BuildFriendsSnapshotJson(Snapshot.friends, Snapshot.friend_count, Loading, Snapshot.revision);
+	return CopyJsonToBuffer(Json, p_out, capacity, p_length);
+}
+
+extern "C" QmSpectatorStatus qm_spectator_friends_replace(QmSpectator *p_self, const char *p_json)
+{
+	if(p_self == nullptr || p_json == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	std::vector<qm_spectator_api::SQmFriendEntry> Entries;
+	std::string Error;
+	if(!qm_spectator_api::ParseFriendsJson(p_json, &Entries, &Error))
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	std::vector<CQmFriendsService::SFriend> Friends;
+	Friends.reserve(Entries.size());
+	for(const qm_spectator_api::SQmFriendEntry &Entry : Entries)
+	{
+		Friends.push_back({Entry.m_Name, Entry.m_Clan, Entry.m_Pinned, 0});
+	}
+	return p_self->Friends.Replace(Friends);
 }
 
 extern "C" QmSpectatorStatus qm_spectator_friends_command(QmSpectator *p_self, const QmSpectatorCommand *p_command)

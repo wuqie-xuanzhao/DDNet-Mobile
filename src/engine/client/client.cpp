@@ -102,6 +102,61 @@ using namespace std::chrono_literals;
 static constexpr ColorRGBA CLIENT_NETWORK_PRINT_COLOR = ColorRGBA(0.7f, 1, 0.7f, 1.0f);
 static constexpr ColorRGBA CLIENT_NETWORK_PRINT_ERROR_COLOR = ColorRGBA(1.0f, 0.25f, 0.25f, 1.0f);
 
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
+static bool IsValidMobileSkinUrl(const std::string &Url)
+{
+	const char *pUrl = Url.c_str();
+	if(str_startswith(pUrl, "https://") == nullptr || str_find(pUrl, "?") != nullptr || str_find(pUrl, "#") != nullptr)
+	{
+		return false;
+	}
+
+	constexpr size_t HTTPS_PREFIX_LENGTH = 8;
+	const char *pAuthority = pUrl + HTTPS_PREFIX_LENGTH;
+	size_t AuthorityLength = 0;
+	while(pAuthority[AuthorityLength] != '\0' && pAuthority[AuthorityLength] != '/' && pAuthority[AuthorityLength] != '?' && pAuthority[AuthorityLength] != '#')
+	{
+		AuthorityLength++;
+	}
+	if(AuthorityLength == 0)
+	{
+		return false;
+	}
+	for(size_t Index = 0; Index < AuthorityLength; Index++)
+	{
+		if(pAuthority[Index] == '@' || pAuthority[Index] == '\\' || pAuthority[Index] == ' ' || pAuthority[Index] == '\t')
+		{
+			return false;
+		}
+	}
+	return Url.size() < sizeof(g_Config.m_ClSkinDownloadUrl) - 1;
+}
+
+static void ApplyMobileSkinSettings(int SkinSource, const std::string &SkinUrl)
+{
+	g_Config.m_ClDownloadSkins = SkinSource != 2;
+	g_Config.m_ClDownloadCommunitySkins = SkinSource == 1;
+	if(SkinSource == 3 && IsValidMobileSkinUrl(SkinUrl))
+	{
+		char aUrl[sizeof(g_Config.m_ClSkinDownloadUrl)];
+		str_copy(aUrl, SkinUrl.c_str());
+		if(aUrl[str_length(aUrl) - 1] != '/')
+		{
+			str_append(aUrl, "/");
+		}
+		str_copy(g_Config.m_ClSkinDownloadUrl, aUrl);
+	}
+	else if(SkinSource == 4)
+	{
+		str_copy(g_Config.m_ClSkinDownloadUrl, "https://skins.ddstats.tw/");
+	}
+	else
+	{
+		str_copy(g_Config.m_ClSkinDownloadUrl, "https://skins.ddnet.org/skin/");
+	}
+}
+#endif
+
 CSnapshotDelta *CClient::SnapshotDelta()
 {
 	if(IsSixup())
@@ -3384,12 +3439,7 @@ void CClient::Run()
 			str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
 			str_copy(g_Config.m_PlayerName, Session.m_PlayerName.c_str());
 			str_copy(g_Config.m_PlayerClan, Session.m_PlayerClan.c_str());
-			g_Config.m_ClDownloadSkins = Session.m_SkinSource != 2;
-			g_Config.m_ClDownloadCommunitySkins = Session.m_SkinSource == 1;
-			if(Session.m_SkinSource == 3 && !Session.m_SkinUrl.empty())
-				str_copy(g_Config.m_ClSkinDownloadUrl, Session.m_SkinUrl.c_str(), sizeof(g_Config.m_ClSkinDownloadUrl));
-			else
-				str_copy(g_Config.m_ClSkinDownloadUrl, "https://skins.ddnet.org/skin/", sizeof(g_Config.m_ClSkinDownloadUrl));
+			ApplyMobileSkinSettings(Session.m_SkinSource, Session.m_SkinUrl);
 			if(!Session.m_Demo.empty())
 				HandleDemoPath(Session.m_Demo.c_str());
 			else
@@ -5371,14 +5421,7 @@ int main(int argc, const char **argv)
 	str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
 	str_copy(g_Config.m_PlayerName, Session.m_PlayerName.c_str());
 	str_copy(g_Config.m_PlayerClan, Session.m_PlayerClan.c_str());
-	g_Config.m_ClDownloadSkins = Session.m_SkinSource != 2;
-	g_Config.m_ClDownloadCommunitySkins = Session.m_SkinSource == 1;
-	if(Session.m_SkinSource == 3 && !Session.m_SkinUrl.empty())
-		str_copy(g_Config.m_ClSkinDownloadUrl, Session.m_SkinUrl.c_str(), sizeof(g_Config.m_ClSkinDownloadUrl));
-	else if(Session.m_SkinSource == 4)
-		str_copy(g_Config.m_ClSkinDownloadUrl, "https://skins.ddstats.tw/");
-	else
-		str_copy(g_Config.m_ClSkinDownloadUrl, "https://skins.ddnet.org/skin/", sizeof(g_Config.m_ClSkinDownloadUrl));
+	ApplyMobileSkinSettings(Session.m_SkinSource, Session.m_SkinUrl);
 	if(!Session.m_Demo.empty())
 		pClient->HandleDemoPath(Session.m_Demo.c_str());
 	else if(!Session.m_Server.empty())
@@ -5399,12 +5442,7 @@ int main(int argc, const char **argv)
 	str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
 	str_copy(g_Config.m_PlayerName, Session.m_PlayerName.c_str());
 	str_copy(g_Config.m_PlayerClan, Session.m_PlayerClan.c_str());
-	g_Config.m_ClDownloadSkins = Session.m_SkinSource != 2;
-	g_Config.m_ClDownloadCommunitySkins = Session.m_SkinSource == 1;
-	if(Session.m_SkinSource == 3 && !Session.m_SkinUrl.empty())
-		str_copy(g_Config.m_ClSkinDownloadUrl, Session.m_SkinUrl.c_str(), sizeof(g_Config.m_ClSkinDownloadUrl));
-	else
-		str_copy(g_Config.m_ClSkinDownloadUrl, "https://skins.ddnet.org/skin/", sizeof(g_Config.m_ClSkinDownloadUrl));
+	ApplyMobileSkinSettings(Session.m_SkinSource, Session.m_SkinUrl);
 	if(!Session.m_Demo.empty())
 		pClient->HandleDemoPath(Session.m_Demo.c_str());
 	else if(!Session.m_Server.empty())

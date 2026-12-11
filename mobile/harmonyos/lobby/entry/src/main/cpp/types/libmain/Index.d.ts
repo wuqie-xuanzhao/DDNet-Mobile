@@ -66,3 +66,7 @@ export const demoSeekPercent: (percent: number) => void;
 export const demoAdjustSpeed: (direction: number) => void;
 export const demoClose: () => void;
 export const gameStatus: () => GameStatusSnapshot;
+export const serverBrowserRefresh: () => number;
+export const serverBrowserSnapshot: () => string;
+export const friendsSnapshot: () => string;
+export const friendsReplace: (json: string) => number;

@@ -11,10 +11,10 @@
 
 - 引擎层：`src/engine/client/client.cpp` 读取平台会话参数并连接/回放；移动端禁止唤起 `CMenus` 与 `CEditor`，断线或退出直接回大厅。
 - 移动观战层：`src/mobile/spectator/`。`CQmMobileSpectator` 负责触控、返回栈、计分板、投票条；`mobile_menu.h` 定义原生菜单动作队列；`rcon_session.*` 是 RCON 客户端；HUD `MENU` 只投递原生动作。
-- 桥接层：`src/mobile/spectator/spectator_api.h` 提供 C ABI v1。Android 已调用设置、异步 Ping、RCON、官方好友精确查询和主服务器列表请求。大厅负责解析列表、展示和在线好友匹配。
+- 桥接层：`src/mobile/spectator/spectator_api.h` 提供 C ABI v2。服务器列表、社区汇总、玩家明细和好友在线匹配统一由 C++ 拉取、解析并生成快照 JSON；Android、HarmonyOS、iOS 只做传输解码、筛选与展示。官方好友精确查询、异步 Ping、RCON 也走同一句柄。
 - Android 壳：`LobbyActivity`（竖屏 Compose，主进程）+ `ClientActivity`（横屏 SDL，`:client_process`）。原生菜单挂载到游戏窗口，`LiveAdminProvider` 让从管理台打开的横屏会话复用大厅中的 RCON 鉴权连接。
-- HarmonyOS 壳：`EntryAbility` 大厅 + `GameAbility`（`:game`，`landscape`）。NAPI 仍是 `src/harmonyos/session.*`（`prepareSession` + `pingServer`），尚未迁到统一 C ABI。
-- iOS 壳：单进程 SwiftUI 覆盖 SDL，`src/ios/ios_main.h` 回调；1.1 再纳入发布与验收。
+- HarmonyOS 壳：`EntryAbility` 大厅 + `GameAbility`（`:game`，`landscape`）。`src/harmonyos/session.*` 的 NAPI 覆盖 `prepareSession`、Ping、RCON、Demo、菜单动作、游戏状态、服务器快照与好友快照；ArkTS 不再直连 `master1`。
+- iOS 壳：单进程 SwiftUI 覆盖 SDL，`src/ios/ios_main.h` 回调；`EngineBridge.h` 暴露服务器 / 好友快照与 RCON。1.1 再纳入发布与验收。
 
 ## 分层边界
 
@@ -59,6 +59,7 @@
 - 脚本固定参数：`-DSERVER=OFF -DTOOLS=OFF -DVIDEORECORDER=OFF`，只构建 `game-client`。
 - APK 内会删除 `libDDNet-Server.so`、`maps/`、`maps7/`、`editor/`、`autoexec_server.cfg`，默认 `RelWithDebInfo` + `llvm-strip`。
 - 只改 Kotlin 时 Gradle 增量构建；改 C++ 会重编 `game-client`。
+- `build_apk_ps.ps1` 会同时执行 `testDebugUnitTest`，用 JUnit 与真实 `org.json` 覆盖大厅服务器列表解析和好友在线匹配；Release 构建也会跑这组 debug 单测。
 - 脚本优先使用 `build-android/tools/cmake-py/cmake/data/bin/cmake.exe`（3.31.x）。系统 CMake 4.5.1 在全新 arm64 配置阶段会失败（`check_pie_supported` / SDL `try_compile`），不要靠改源码绕过；需要时可显式传 `-CMakePath`。
 - 构建异常时先删 `build-android\arm64` 和 `build-android\project-arm64-v8a` 再重跑；不要手改 `build-android/` 下的生成文件。
 - 模拟器回归用 `-Abi x86_64`；换 ABI 后必须重装对应 APK，旧包不能当作当前源码的验收证据。
@@ -90,6 +91,8 @@ $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
 - 每个 APK 在上传前都会跑 `scripts/android/verify_apk_ps.ps1`：断言 `native-code` 只含预期 ABI（通用包必须同时含 v7+v8）、`versionName` 等于 tag、签名可验证。新增 ABI 或改打包逻辑时必须同步这个断言。
 - `Publish` 先建 draft release，上传并核对远程资产齐全后才 `--draft=false`；失败不会留下半成品 release。
 - `HarmonyOS` job 仅在仓库变量 `HARMONY_CI=true` 且注册了带 `harmony` 标签的自托管 Windows runner 时运行。
+- `Android device gate` job 仅在 `ANDROID_CI=true` 且注册了带 `android` 标签的自托管 Windows runner 时运行；需设置 `ANDROID_DEVICE_SERIAL`，首行点击坐标可用 `ANDROID_GATE_ENTER_X/Y` 覆盖。它执行 `scripts/mobile/Invoke-AndroidSpectatorGate.ps1` 并上传证据。
+- `Check` 的 `Test` job 会编译 `testrunner`，其中 `src/test/mobile_spectator_test.cpp` 覆盖 C ABI 常量、地址归一化、RCON `status` 解析、服务器列表 / 社区 / 玩家明细解析、快照 JSON 和好友快照匹配；Android 壳层只测传输解码。
 - tag 构建必须提供 release 签名：`DDNET_KEYSTORE_BASE64` / `DDNET_KEYSTORE_PASSWORD` / `DDNET_KEY_ALIAS`（可选 `DDNET_KEY_PASSWORD`），缺失直接失败，不会回退 debug 签名。
 - 鸿蒙签名：`HARMONY_STORE_BASE64` / `HARMONY_STORE_PASSWORD` / `HARMONY_KEY_ALIAS` / `HARMONY_CERT_BASE64` / `HARMONY_PROFILE_BASE64`（可选 `HARMONY_KEY_PASSWORD`）；iOS 签名：`IOS_CERT_BASE64` / `IOS_CERT_PASSWORD` / `IOS_PROVISIONING_PROFILE_BASE64` / `IOS_DEVELOPMENT_TEAM`，缺失时 iOS 只产出未签名 `.app` 压缩包。
 - release 资产固定包含通用 APK 与两个 ABI 的 APK（`DDNet-mobile.apk` / `DDNet-mobile-arm64-v8a.apk` / `DDNet-mobile-armeabi-v7a.apk`），并在存在时附带 `DDNet-mobile-harmony.hap` / `DDNet-mobile-ios.ipa` 与 `SHA256SUMS.txt`；正文下载表由 `release.yml` 生成。
@@ -108,21 +111,22 @@ $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
 
 引擎与桥接：
 
-- `src/mobile/spectator/spectator_api.h` / `.cpp`：C ABI v1、状态码、五组接口。
+- `src/mobile/spectator/spectator_api.h` / `.cpp`：C ABI v2、状态码、五组接口与快照 JSON 入口。
+- `src/mobile/spectator/server_list_parser.cpp` / `snapshot_json.cpp`：主服务器列表语义解析、社区汇总、快照序列化。
 - `src/mobile/spectator/mobile_spectator.cpp` / `.h`、`mobile_spectator_controls.h`：观战 HUD、触控、返回栈、镜头。
 - `src/mobile/spectator/mobile_menu.h`：原生菜单动作枚举与线程安全队列。
 - `src/mobile/spectator/rcon_session.h` / `.cpp`：RCON 连接、鉴权、命令、`status` 解析、日志缓冲。
 - `src/mobile/client_stubs/menus_stub.cpp`、`editor_stub.cpp`：移动端菜单 / 编辑器最小空桩。
 - `src/android/android_main.cpp` / `.h`：Android JNI、存储初始化、Surface、`finishWithMessage`、`SpectatorNative`。
-- `src/harmonyos/session.cpp` / `.h`：HarmonyOS NAPI、会话参数、Ping、退出请求；RCON 的 connect / auth / execute / status / log / players 全部转发到同一套 C ABI。
-- `src/ios/ios_main.h` / `.mm`：iOS 大厅回调、窗口切换、会话队列、Ping。
+- `src/harmonyos/session.cpp` / `.h`：HarmonyOS NAPI、会话参数、Ping、退出请求；服务器 / 好友快照与 RCON 全部转发到同一套 C ABI。
+- `src/ios/ios_main.h` / `.mm`：iOS 大厅回调、窗口切换、会话队列、Ping、服务器 / 好友快照桥接。
 - `src/engine/client/client.cpp`：平台会话接入、断线回大厅、移动端强制关闭编辑器。
 
 Android：
 
 - `mobile/android/java/org/ddnet/client/LobbyActivity.kt`：Compose 入口、主题、导航。
 - `LobbyScreens.kt`：服务器 / 好友 / 社区 / 设置 / 回放页面；`TeeAvatar` 按 0.6 图集绘制。
-- `LobbyModels.kt`：主服务器列表、DDStats、Ping、`SkinRepository`、`SpectatorNative`。
+- `LobbyModels.kt`：服务器 / 好友模型、DDStats、`SkinRepository`；`SpectatorNative.kt` 独立承载 JNI 句柄与快照解码。
 - `LobbyStores.kt`：SharedPreferences 持久化（好友、玩家名 / 战队、皮肤来源、帧率等）。
 - `ClientActivity.java` / `ClientSession.java`：SDL 游戏 Activity 与 JNI 会话参数。
 - `SpectatorOverlay.kt`：游戏窗口上的横屏菜单、服务器信息与快捷设置。
@@ -180,6 +184,7 @@ iOS：
 - 平板在「电脑模式」下系统会忽略应用旋转策略；横竖屏结论必须在普通手机 / 平板模式下验证。
 - `EngineAssets.ets` 的热更新需要递增 `ASSET_SCHEMA`，只改 `versionCode` 也可触发；哨兵已包含 `data/game.png`、`data/mapres`、`data/skins/default.png`、`data/skins7`。
 - `CPacker` 构造函数不会调用 `Reset()`；栈上新建后必须显式 `Reset()`。RCON 曾在鸿蒙因未初始化 `m_pCurrent` 直接 SIGTRAP。
+- 移动端 Debug 不启用 `_GLIBCXX_DEBUG` / `_LIBCPP_DEBUG=1`：Android NDK 与 OHOS 的预编译 libc++ 没有开启 debug mode，`CMakeLists.txt` 在 `TARGET_OS_MOBILE` 下退回 release 级断言。不要为单个平台重新打开。
 - Android RCON 使用已注册的 `g_UuidManager` 发送 `NETMSG_CLIENTVER`，沿用官方客户端的识别流程。其他平台当前保持原握手路径。
 - 大厅头像产品范围为 0.6 图集 `data/skins/*.png`，按 body / feet 分区调制颜色。游戏引擎继续负责会话内皮肤绘制。
 - 鸿蒙大厅头像固定走官方 `skins.ddnet.org`；设置里的「他人皮肤来源」只影响引擎内下载。官方库没有的皮肤（如 `洛天依` 返回 404）会回退 `default`，Android 同样如此。

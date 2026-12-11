@@ -11,6 +11,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Set-Location $root
+. (Join-Path $PSScriptRoot 'HarmonySigning.ps1')
 
 $devecoHome = if($env:DEVECO_SDK_HOME) { $env:DEVECO_SDK_HOME } else { 'D:\DevEco Studio\sdk' }
 $javaHome = if($env:JAVA_HOME) { $env:JAVA_HOME } else { 'D:\DevEco Studio\jbr' }
@@ -40,19 +41,14 @@ if(-not [string]::IsNullOrWhiteSpace($env:DDNET_VERSION_CODE)) {
 	}
 }
 
-$signingVars = 'HARMONY_STORE_FILE', 'HARMONY_STORE_PASSWORD', 'HARMONY_KEY_ALIAS', 'HARMONY_CERT_FILE', 'HARMONY_PROFILE_FILE'
-$signing = @{}
-foreach($name in $signingVars) {
-	$value = [Environment]::GetEnvironmentVariable($name)
-	if(-not [string]::IsNullOrWhiteSpace($value)) {
-		$signing[$name] = $value
-	}
+$signingValues = @{}
+foreach($name in 'HARMONY_STORE_FILE', 'HARMONY_STORE_PASSWORD', 'HARMONY_KEY_ALIAS', 'HARMONY_CERT_FILE', 'HARMONY_PROFILE_FILE', 'HARMONY_KEY_PASSWORD') {
+	$signingValues[$name] = [Environment]::GetEnvironmentVariable($name)
 }
-if(-not $signing.ContainsKey('HARMONY_KEY_PASSWORD')) {
-	$signing['HARMONY_KEY_PASSWORD'] = $signing['HARMONY_STORE_PASSWORD']
-}
-$signRequested = -not $SkipSigning -and $signing.Count -eq $signingVars.Count
-foreach($name in $signingVars) {
+$signingState = Resolve-HarmonySigning -Values $signingValues -SkipSigning:$SkipSigning
+$signing = $signingState.Signing
+$signRequested = $signingState.SignRequested
+foreach($name in $signingState.Signing.Keys) {
 	if($signRequested -and $name -like '*_FILE' -and -not (Test-Path -LiteralPath $signing[$name])) {
 		throw "$name does not point to an existing file: $($signing[$name])"
 	}
@@ -62,7 +58,11 @@ if($DryRun) {
 	Write-Host "Build mode: $BuildMode"
 	Write-Host "Version: $versionName ($versionCode)"
 	Write-Host "Engine build: $(-not $SkipEngine)"
-	Write-Host "Signing: $(if($signRequested) { 'local signing config injected from HARMONY_* variables' } else { 'unsigned HAP' })"
+	$passwordMode = if($signingState.IndependentKeyPassword) { 'independent key password' } else { 'store password as key password' }
+	Write-Host "Signing: $(if($signRequested) { "local signing config injected from HARMONY_* variables ($passwordMode)" } else { 'unsigned HAP' })"
+	if($signingState.MissingVars.Count -gt 0) {
+		Write-Host "Missing signing variables: $($signingState.MissingVars -join ', ')"
+	}
 	exit 0
 }
 

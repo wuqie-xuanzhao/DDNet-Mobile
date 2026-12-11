@@ -81,32 +81,33 @@ sealed interface LobbyState {
 
 object LobbyRepository {
 	private const val MAX_SNAPSHOT_BYTES = 32L * 1024 * 1024
-	private val KNOWN_COMMUNITIES = mapOf(
-		"ddnet" to "DDraceNetwork",
-		"kog" to "King of Gores",
-		"blockworlds" to "Blockworlds",
-		"unique" to "Unique",
-		"ntcn" to "新中文社区",
-		"axiom" to "Axiom",
-		"other" to "其他社区",
-	)
 
 	suspend fun load(context: Context): LobbySnapshot = withContext(Dispatchers.IO) {
-		val body = SpectatorNative.fetchServerList() ?: throw IOException("无法连接 DDNet 主服务器")
-		val snapshot = parse(body.toString(Charsets.UTF_8), MapDifficultyCatalog.cached(context))
-		val cache = snapshotFile(context)
-		try {
-			val output = cache.startWrite()
-			try {
-				output.write(body)
-				cache.finishWrite(output)
-			} catch(exception: IOException) {
-				cache.failWrite(output)
+		if(SpectatorNative.serverBrowserRefresh() != 0) throw IOException("无法启动服务器列表刷新")
+		val deadline = System.nanoTime() + 30_000_000_000L
+		while(System.nanoTime() < deadline) {
+			val body = SpectatorNative.serverBrowserSnapshot() ?: throw IOException("无法读取服务器列表快照")
+			val root = JSONObject(body)
+			if(!root.optBoolean("loading", false)) {
+				val snapshot = decode(root, MapDifficultyCatalog.cached(context))
+				if(snapshot.servers.isEmpty()) throw IOException("DDNet 主服务器未返回服务器列表")
+				val cache = snapshotFile(context)
+				try {
+					val output = cache.startWrite()
+					try {
+						output.write(body.toByteArray(Charsets.UTF_8))
+						cache.finishWrite(output)
+					} catch(exception: IOException) {
+						cache.failWrite(output)
+					}
+				} catch(_: IOException) {
+					// A cache write failure should not discard a fresh list.
+				}
+				return@withContext snapshot
 			}
-		} catch(_: IOException) {
-			// A cache write failure should not discard a fresh list.
+			delay(150)
 		}
-		snapshot
+		throw IOException("DDNet 主服务器响应超时")
 	}
 
 	suspend fun loadCached(context: Context): LobbySnapshot? = withContext(Dispatchers.IO) {
@@ -115,7 +116,7 @@ object LobbyRepository {
 				if(input.channel.size() !in 1..MAX_SNAPSHOT_BYTES) return@withContext null
 				input.readBytes()
 			}
-			parse(body.toString(Charsets.UTF_8), MapDifficultyCatalog.cached(context))
+			decode(JSONObject(body.toString(Charsets.UTF_8)), MapDifficultyCatalog.cached(context))
 		} catch(exception: CancellationException) {
 			throw exception
 		} catch(_: Exception) {
@@ -123,112 +124,74 @@ object LobbyRepository {
 		}
 	}
 
-	private fun snapshotFile(context: Context) = AtomicFile(context.cacheDir.resolve("last-server-list.json"))
+	private fun snapshotFile(context: Context) = AtomicFile(context.cacheDir.resolve("last-server-snapshot.json"))
 
-	private fun parse(body: String, difficulties: MapDifficultyCatalog): LobbySnapshot {
-		val root = JSONObject(body)
-		val names = LinkedHashMap<String, String>()
+	internal fun decode(body: String, difficulties: MapDifficultyCatalog?): LobbySnapshot =
+		decode(JSONObject(body), difficulties)
+
+	private fun decode(root: JSONObject, difficulties: MapDifficultyCatalog?): LobbySnapshot {
+		val communities = ArrayList<CommunityInfo>()
 		val communityArray = root.optJSONArray("communities") ?: JSONArray()
 		for(i in 0 until communityArray.length()) {
 			val item = communityArray.optJSONObject(i) ?: continue
 			val id = item.optString("id").trim()
 			if(id.isEmpty()) continue
-			names[id] = item.optString("name").trim().ifEmpty { id }
-		}
-		for((id, name) in KNOWN_COMMUNITIES) {
-			if(!names.containsKey(id)) names[id] = name
+			communities += CommunityInfo(
+				id = id,
+				name = item.optString("name").trim().ifEmpty { id },
+				serverCount = item.optInt("servers", 0).coerceAtLeast(0),
+				onlinePlayers = item.optInt("players", 0).coerceAtLeast(0),
+			)
 		}
 
-		val counts = HashMap<String, Int>()
-		val online = HashMap<String, Int>()
-		val serverArray = root.getJSONArray("servers")
+		val serverArray = root.optJSONArray("servers") ?: JSONArray()
 		val servers = ArrayList<ServerInfo>(serverArray.length())
 		for(i in 0 until serverArray.length()) {
 			val item = serverArray.optJSONObject(i) ?: continue
-			val info = item.optJSONObject("info") ?: continue
-			val name = info.optString("name").trim()
-			if(name.isEmpty()) continue
-			val endpoint = pickAddress(item.optJSONArray("addresses")) ?: continue
-			val address = endpoint.address
-			val reportedCommunity = item.optString("community").trim()
-			val communityId = reportedCommunity.ifEmpty {
-				inferCommunity(name, info.optString("game_type"))
-			}
-			val players = if(info.isNull("num_players")) clientsCount(info) else info.optInt("num_players", 0)
-			val maxPlayers = info.optInt("max_players", info.optInt("max_clients", 0))
-			val clients = readClients(info)
-			val mapName = info.optJSONObject("map")?.optString("name")?.trim().orEmpty()
+			val name = item.optString("name").trim()
+			val address = item.optString("address").trim()
+			if(name.isEmpty() || address.isEmpty()) continue
+			val clients = readClients(item.optJSONArray("clients"))
+			val mapName = item.optString("map").trim()
+			val communityId = item.optString("community").trim().ifEmpty { "other" }
 			servers += ServerInfo(
 				address = address,
 				name = name,
 				mapName = mapName,
-				gameType = info.optString("game_type").trim(),
+				gameType = item.optString("game_type").trim(),
 				communityId = communityId,
 				location = item.optString("location").trim(),
-				players = players.coerceAtLeast(0),
-				maxPlayers = maxPlayers.coerceAtLeast(0),
+				players = item.optInt("players", clients.size).coerceAtLeast(0),
+				maxPlayers = item.optInt("max_players", 0).coerceAtLeast(0),
 				clients = clients,
-				connectAddress = endpoint.connectAddress,
-				mapDifficulty = if(reportedCommunity == "ddnet") difficulties.find(mapName, name) else null,
+				connectAddress = item.optString("connect_address").trim().ifEmpty { address },
+				mapDifficulty = if(communityId == "ddnet") difficulties?.find(mapName, name) else null,
 			)
-			counts[communityId] = (counts[communityId] ?: 0) + 1
-			online[communityId] = (online[communityId] ?: 0) + players.coerceAtLeast(0)
 		}
-
-		val communities = counts.entries
-			.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { names[it.key] ?: it.key })
-			.map { (id, count) -> CommunityInfo(id, names[id] ?: id, count, online[id] ?: 0) }
 
 		servers.sortWith(compareByDescending<ServerInfo> { it.players }.thenBy { it.name.lowercase(Locale.ROOT) })
 		return LobbySnapshot(communities, servers)
 	}
 
-	private fun readClients(info: JSONObject): List<ServerClient> {
-		val clients = info.optJSONArray("clients") ?: return emptyList()
+	private fun readClients(clients: JSONArray?): List<ServerClient> {
+		if(clients == null) return emptyList()
 		val result = ArrayList<ServerClient>(clients.length())
 		for(i in 0 until clients.length()) {
 			val client = clients.optJSONObject(i) ?: continue
 			val name = client.optString("name").trim()
 			if(name.isEmpty()) continue
-			val skin = client.optJSONObject("skin")
 			result += ServerClient(
 				name = name,
 				clan = client.optString("clan").trim(),
-				skinName = skin?.optString("name")?.trim().orEmpty(),
+				skinName = client.optString("skin").trim(),
 				country = client.optInt("country", -1),
 				afk = client.optBoolean("afk", false),
 				score = client.optInt("score", 0),
-				colorBody = skin?.takeIf { !it.isNull("color_body") }?.optInt("color_body"),
-				colorFeet = skin?.takeIf { !it.isNull("color_feet") }?.optInt("color_feet"),
+				colorBody = if(client.has("color_body")) client.optInt("color_body") else null,
+				colorFeet = if(client.has("color_feet")) client.optInt("color_feet") else null,
 			)
 		}
 		return Collections.unmodifiableList(result)
-	}
-
-	private fun clientsCount(info: JSONObject): Int = info.optJSONArray("clients")?.length() ?: 0
-
-	private data class ServerEndpoint(val address: String, val connectAddress: String)
-
-	private fun pickAddress(addresses: JSONArray?): ServerEndpoint? {
-		if(addresses == null || addresses.length() == 0) return null
-		var fallback: ServerEndpoint? = null
-		for(i in 0 until addresses.length()) {
-			val raw = addresses.optString(i).trim()
-			if(raw.isEmpty()) continue
-			if(raw.startsWith("tw-0.6+udp://")) {
-				return ServerEndpoint(raw.substringAfter("://"), raw)
-			}
-			if(fallback == null && raw.startsWith("tw-0.7+udp://")) {
-				fallback = ServerEndpoint(raw.substringAfter("://"), raw)
-			}
-		}
-		return fallback
-	}
-
-	private fun inferCommunity(name: String, gameType: String): String {
-		if(name.startsWith("DDNet", ignoreCase = true)) return "ddnet"
-		if(gameType.equals("Gores", ignoreCase = true)) return "kog"
-		return "other"
 	}
 }
 
@@ -696,220 +659,4 @@ object ServerPing {
 			SpectatorNative.pingDestroy(request)
 		}
 	}
-}
-
-internal data class SpectatorSettingsSnapshot(
-	val autoSpectate: Boolean,
-	val hideHud: Boolean,
-	val vsync: Boolean,
-)
-
-internal data class SpectatorPingSnapshot(
-	val state: Int,
-	val latencyMs: Int,
-)
-
-internal object SpectatorNative {
-	const val PING_STATE_PENDING = 0
-	const val PING_STATE_READY = 1
-	const val PING_STATE_TIMEOUT = 2
-	const val PING_STATE_CANCELLED = 3
-	const val PING_STATE_FAILED = 4
-
-	const val RCON_STATE_IDLE = 0
-	const val RCON_STATE_CONNECTING = 1
-	const val RCON_STATE_JOINING = 2
-	const val RCON_STATE_READY = 3
-	const val RCON_STATE_AUTHENTICATING = 4
-	const val RCON_STATE_AUTHENTICATED = 5
-	const val RCON_STATE_DISCONNECTED = 6
-	const val RCON_STATE_AUTH_FAILED = 7
-	const val RCON_STATE_FAILED = 8
-	const val RCON_STATE_TIMEOUT = 9
-
-	private const val SETTINGS_COMMAND_SET_AUTO_SPECTATE = 2
-	private const val SETTINGS_COMMAND_SET_HIDE_HUD = 3
-	private const val SETTINGS_COMMAND_SET_VSYNC = 4
-	private const val STATUS_OK = 0
-
-	init {
-		System.loadLibrary("DDNet")
-	}
-
-	private val handle: Long by lazy {
-		val value = nativeSpectatorCreate()
-		check(value != 0L) { "无法创建 spectator 句柄" }
-		value
-	}
-	private var settingsInitialized = false
-
-	suspend fun lookupPlayer(name: String): String? = withContext(Dispatchers.IO) {
-		val bytes = name.toByteArray(Charsets.UTF_8)
-		if(bytes.size !in 1..128) return@withContext null
-		val result = nativeLookupPlayer(bytes) ?: throw IOException("无法查询 DDNet 官方档案")
-		result.toString(Charsets.UTF_8).takeIf(String::isNotEmpty)
-	}
-
-	fun fetchServerList(): ByteArray? = nativeFetchServerList()
-
-	@Synchronized
-	fun initializeSettings(autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
-		if(!settingsInitialized) {
-			check(
-				nativeSpectatorSettingsInit(handle, 0, autoSpectate, hideHud, vsync) == STATUS_OK,
-			) { "初始化 spectator 设置失败" }
-			settingsInitialized = true
-		}
-		return settingsSnapshot()
-	}
-
-	@Synchronized
-	fun commitSettings(autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
-		check(nativeSpectatorSettingsCommand(handle, SETTINGS_COMMAND_SET_AUTO_SPECTATE, if(autoSpectate) 1 else 0) == STATUS_OK) {
-			"设置自动观战失败"
-		}
-		check(nativeSpectatorSettingsCommand(handle, SETTINGS_COMMAND_SET_HIDE_HUD, if(hideHud) 1 else 0) == STATUS_OK) {
-			"设置 HUD 失败"
-		}
-		check(nativeSpectatorSettingsCommand(handle, SETTINGS_COMMAND_SET_VSYNC, if(vsync) 1 else 0) == STATUS_OK) {
-			"设置垂直同步失败"
-		}
-		settingsInitialized = true
-		return settingsSnapshot()
-	}
-
-	@Synchronized
-	fun settingsSnapshot(): SpectatorSettingsSnapshot {
-		val values = checkNotNull(nativeSpectatorSettingsSnapshot(handle)) { "读取 spectator 设置失败" }
-		check(values.size >= 4) { "spectator 设置快照不完整" }
-		return SpectatorSettingsSnapshot(
-			autoSpectate = values[1] != 0,
-			hideHud = values[2] != 0,
-			vsync = values[3] != 0,
-		)
-	}
-
-	fun pingStart(address: String, timeoutMs: Int): Long =
-		nativeSpectatorPingStart(handle, address.toByteArray(Charsets.UTF_8), timeoutMs)
-
-	fun pingPoll(request: Long): SpectatorPingSnapshot {
-		val values = nativeSpectatorPingPoll(request)
-		if(values == null || values.size < 3) {
-			return SpectatorPingSnapshot(PING_STATE_FAILED, -1)
-		}
-		return SpectatorPingSnapshot(values[1], values[2])
-	}
-
-	fun pingCancel(request: Long) {
-		nativeSpectatorPingCancel(request)
-	}
-
-	fun pingDestroy(request: Long) {
-		nativeSpectatorPingDestroy(request)
-	}
-
-	data class RconSnapshot(
-		val state: Int,
-		val connected: Boolean,
-		val revision: Long,
-	)
-
-	data class RconPlayer(
-		val id: Int,
-		val flags: Int,
-		val name: String,
-		val address: String,
-		val client: String,
-		val team: Int? = null,
-	)
-
-	fun rconConnect(address: String, timeoutMs: Int = 5_000): Int =
-		nativeSpectatorRconConnect(handle, address.toByteArray(Charsets.UTF_8), timeoutMs)
-
-	fun rconAuth(username: String, password: String): Int =
-		nativeSpectatorRconAuth(
-			handle,
-			username.toByteArray(Charsets.UTF_8),
-			password.toByteArray(Charsets.UTF_8),
-		)
-
-	fun rconExecute(command: String): Int =
-		nativeSpectatorRconExecute(handle, command.toByteArray(Charsets.UTF_8))
-
-	fun rconStatus(): Int = nativeSpectatorRconStatus(handle)
-
-	fun rconDisconnect(): Int = nativeSpectatorRconDisconnect(handle)
-
-	fun rconSnapshot(): RconSnapshot? {
-		val values = nativeSpectatorRconSnapshot(handle) ?: return null
-		if(values.size < 4 || values[0].toInt() != STATUS_OK) {
-			return null
-		}
-		return RconSnapshot(values[1].toInt(), values[2] != 0L, values[3])
-	}
-
-	fun rconServerAddress(): String =
-		nativeSpectatorRconServerAddress(handle)?.toString(Charsets.UTF_8) ?: ""
-
-	fun rconLastError(): String =
-		nativeSpectatorRconLastError(handle)?.toString(Charsets.UTF_8) ?: ""
-
-	fun rconPollLog(maxBytes: Int = 8_192): String =
-		nativeSpectatorRconPollLog(handle, maxBytes)?.toString(Charsets.UTF_8) ?: ""
-
-	fun rconPlayers(): List<RconPlayer> =
-		(nativeSpectatorRconPlayers(handle)?.toString(Charsets.UTF_8) ?: "")
-			.lineSequence()
-			.filter { it.isNotBlank() }
-			.mapNotNull { line ->
-				val parts = line.split('\t', limit = 5)
-				if(parts.size < 5) return@mapNotNull null
-				RconPlayer(
-					id = parts[0].toIntOrNull() ?: return@mapNotNull null,
-					flags = parts[1].toIntOrNull() ?: 0,
-					name = parts[2],
-					address = parts[3],
-					client = parts[4],
-				)
-			}
-			.toList()
-
-	fun rconPlayersComplete(): Boolean = nativeSpectatorRconPlayersComplete(handle)
-
-	fun validateSound(data: ByteArray): Int = nativeValidateSound(data)
-	fun validateTexture(data: ByteArray, columns: Int, rows: Int, requireRgba: Boolean): Boolean =
-		nativeValidateTexture(data, columns, rows, requireRgba)
-	fun validateDemo(path: String): Boolean = nativeValidateDemo(path.toByteArray(Charsets.UTF_8))
-
-	private external fun nativeValidateSound(data: ByteArray): Int
-	private external fun nativeValidateTexture(data: ByteArray, columns: Int, rows: Int, requireRgba: Boolean): Boolean
-	private external fun nativeValidateDemo(path: ByteArray): Boolean
-	private external fun nativeSpectatorCreate(): Long
-	private external fun nativeLookupPlayer(name: ByteArray): ByteArray?
-	private external fun nativeFetchServerList(): ByteArray?
-	private external fun nativeSpectatorDestroy(handle: Long)
-	private external fun nativeSpectatorSettingsInit(
-		handle: Long,
-		frameRate: Int,
-		autoSpectate: Boolean,
-		hideHud: Boolean,
-		vsync: Boolean,
-	): Int
-	private external fun nativeSpectatorSettingsCommand(handle: Long, command: Int, value: Int): Int
-	private external fun nativeSpectatorSettingsSnapshot(handle: Long): IntArray?
-	private external fun nativeSpectatorPingStart(handle: Long, address: ByteArray, timeoutMs: Int): Long
-	private external fun nativeSpectatorPingPoll(request: Long): IntArray?
-	private external fun nativeSpectatorPingCancel(request: Long): Int
-	private external fun nativeSpectatorPingDestroy(request: Long)
-	private external fun nativeSpectatorRconConnect(handle: Long, address: ByteArray, timeoutMs: Int): Int
-	private external fun nativeSpectatorRconAuth(handle: Long, username: ByteArray, password: ByteArray): Int
-	private external fun nativeSpectatorRconExecute(handle: Long, command: ByteArray): Int
-	private external fun nativeSpectatorRconStatus(handle: Long): Int
-	private external fun nativeSpectatorRconDisconnect(handle: Long): Int
-	private external fun nativeSpectatorRconSnapshot(handle: Long): LongArray?
-	private external fun nativeSpectatorRconServerAddress(handle: Long): ByteArray?
-	private external fun nativeSpectatorRconLastError(handle: Long): ByteArray?
-	private external fun nativeSpectatorRconPollLog(handle: Long, maxBytes: Int): ByteArray?
-	private external fun nativeSpectatorRconPlayers(handle: Long): ByteArray?
-	private external fun nativeSpectatorRconPlayersComplete(handle: Long): Boolean
 }

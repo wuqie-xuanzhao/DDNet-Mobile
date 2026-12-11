@@ -16,7 +16,7 @@ Set-Location $root
 
 $apkKind = if($Release) { 'release' } else { 'debug' }
 $gradleTask = if($Release) { 'assembleRelease' } else { 'assembleDebug' }
-$gradleTasks = @($gradleTask)
+$gradleTasks = @($gradleTask, 'testDebugUnitTest')
 if($Lint -and -not $Release) {
 	$gradleTasks += 'lintDebug'
 }
@@ -221,6 +221,10 @@ $clientJavaDir = Join-Path $apkDir 'src/main/java/org/ddnet/client'
 if([IO.Directory]::Exists($clientJavaDir)) {
 	[IO.Directory]::Delete($clientJavaDir, $true)
 }
+$clientTestDir = Join-Path $apkDir 'src/test'
+if([IO.Directory]::Exists($clientTestDir)) {
+	[IO.Directory]::Delete($clientTestDir, $true)
+}
 foreach($name in $selected) {
 	$serverSo = Join-Path $apkDir "lib/$name/libDDNet-Server.so"
 	if(Test-Path $serverSo) {
@@ -246,6 +250,9 @@ foreach($directory in $directories) {
 	New-Item -ItemType Directory -Force -Path $directory | Out-Null
 }
 New-Item -ItemType Directory -Force -Path "$apkDir/src/main/res/mipmap" | Out-Null
+if(Test-Path 'mobile/android/test') {
+	Copy-Item 'mobile/android/test' $clientTestDir -Recurse -Force
+}
 
 Copy-Item 'mobile/android/build.gradle', 'mobile/android/build.sh', 'mobile/android/gradle.properties', 'mobile/android/gradlew', 'mobile/android/gradlew.bat', 'mobile/android/proguard-rules.pro', 'mobile/android/settings.gradle' $apkDir -Force
 Copy-Item 'mobile/android/lint.xml' $apkDir -Force
