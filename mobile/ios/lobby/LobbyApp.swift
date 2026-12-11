@@ -186,7 +186,8 @@ struct LobbyTabs: View {
         }
         .task {
             guard let tab = ProcessInfo.processInfo.environment["QM_TEST_TAB"] else { return }
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            let delay = ProcessInfo.processInfo.environment["QM_TEST_TAB_DELAY"].flatMap(Double.init) ?? 5
+            try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
             switch tab {
             case "friends": selectedTab = .friends
             case "community": selectedTab = .community
@@ -562,7 +563,7 @@ private struct FriendList: View {
         let online = onlineNames
         return friends.filter {
             (query.isEmpty || $0.localizedCaseInsensitiveContains(query)) &&
-                (!directoryLoaded || presence == .all || online.contains($0) == (presence == .online))
+                (!directoryLoaded || presence == .all || online.contains($0.lowercased()) == (presence == .online))
         }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
@@ -571,7 +572,7 @@ private struct FriendList: View {
         let pinned = pins
         let online = onlineNames
         let addresses = Array(Set(friendAddresses.values.flatMap { $0 })).sorted()
-        let groups = Dictionary(grouping: visible.filter { !pinned.contains($0) }, by: online.contains)
+        let groups = Dictionary(grouping: visible.filter { !pinned.contains($0) }, by: { online.contains($0.lowercased()) })
         List {
             if directoryLoaded && !friends.isEmpty {
                 Picker("好友状态", selection: $presence) {
@@ -587,8 +588,8 @@ private struct FriendList: View {
                 (lastSeen[$0]?.date ?? "") > (lastSeen[$1]?.date ?? "")
             })
         }
-        .task(id: friends.filter { !online.contains($0) }) {
-            await loadLastSeen(for: friends.filter { !online.contains($0) })
+        .task(id: friends.filter { !online.contains($0.lowercased()) }) {
+            await loadLastSeen(for: friends.filter { !online.contains($0.lowercased()) })
         }
         .task(id: saved + "|" + savedPins + "|" + String(directoryFingerprint)) {
             let names = friends

@@ -2,6 +2,7 @@ param(
 	[string]$HostName = 'macmini',
 	[string]$RemoteRoot = 'ddnet-mobile-ios',
 	[string]$Simulator = '',
+	[string]$FriendName = '',
 	[string]$BuildDir = 'build-ios-sim',
 	[switch]$SkipSync,
 	[switch]$SkipBuild,
@@ -52,12 +53,13 @@ if(-not $SkipSync) {
 }
 
 $remoteScript = "$RemoteRoot/scripts/ios/acceptance_remote.sh"
-$remoteArgs = @($BuildDir, $Simulator) | Where-Object { $_ -ne '' } | ForEach-Object { "'" + $_ + "'" }
+$remoteArgs = @($BuildDir, $Simulator, $FriendName) | ForEach-Object { "'" + $_ + "'" }
 $skipBuildFlag = if($SkipBuild) { 'SKIP_BUILD=1 ' } else { '' }
 Invoke-Ssh "cd $RemoteRoot && ${skipBuildFlag}bash scripts/ios/acceptance_remote.sh $($remoteArgs -join ' ')"
 
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-foreach($file in @('ios-lobby.png', 'ios-console.log', 'ios-stderr.log')) {
+$artifacts = if($FriendName) { @('ios-friends.png', 'ios-console.log', 'ios-stderr.log') } else { @('ios-lobby.png', 'ios-console.log', 'ios-stderr.log') }
+foreach($file in $artifacts) {
 	& scp "${HostName}:${RemoteRoot}/${file}" $outDir
 	if($LASTEXITCODE -ne 0) {
 		throw "failed to fetch $file"
