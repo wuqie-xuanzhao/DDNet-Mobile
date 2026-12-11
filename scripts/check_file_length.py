@@ -27,9 +27,7 @@ SOURCE_SUFFIXES = (
 	".mm",
 	".swift",
 )
-BASELINE = {
-	"mobile/harmonyos/lobby/entry/src/main/ets/pages/Index.ets": 2145,
-}
+BASELINE = {}
 
 
 def line_count(filename):

@@ -9,9 +9,13 @@ import session from 'libmain.so';
 import { FriendProfile, LobbyClient, LobbyCommunity, LobbyServer, loadFriendPresence, loadFriendProfile,
   loadServers } from '../LobbyData';
 import { buildFriendRowKey, filterServers, formatPing, historyDate as friendLastSeen, migrateLegacyHistory,
-  parseStoredProfiles, resolveFrameRate, roundRefreshRate, sortServersByPing, summarizeFilters } from '../LobbyLogic';
+  parseStoredProfiles, resolveFrameRate, roundRefreshRate, sortServersByPing } from '../LobbyLogic';
 import { TeeAvatar } from '../components/TeeAvatar';
 import { RconAdmin } from '../components/RconAdmin';
+import { LobbySettingsPage } from '../components/LobbySettingsPage';
+import { LobbyCommunityPage } from '../components/LobbyCommunityPage';
+import { LobbyDemoPage } from '../components/LobbyDemoPage';
+import { LobbyServerPage } from '../components/LobbyServerPage';
 
 const PROFILE_TTL_MS = 24 * 60 * 60 * 1000;
 const PROFILE_RETRY_MS = 30 * 60 * 1000;
@@ -57,7 +61,6 @@ struct Index {
   @State private profileWarning: string = '';
   @State private viewportWidth: number = 360;
   @State private viewportHeight: number = 800;
-  @State private filterSheetOpen: boolean = false;
   private paths: NavPathStack = new NavPathStack();
   private tabsController: TabsController = new TabsController();
   private lobbyWindow?: window.Window;
@@ -184,16 +187,6 @@ struct Index {
     this.frameRate = resolveFrameRate(this.currentRefreshRate, rates, this.frameRateManual, this.preferredFrameRate);
     hilog.info(0, 'DDNet', 'Frame rate options: screen=%{public}d selected=%{public}d manual=%{public}d rates=%{public}s',
       this.currentRefreshRate, this.frameRate, this.frameRateManual ? 1 : 0, JSON.stringify(rates));
-  }
-
-  private frameRateStatus(): string {
-    if (this.currentRefreshRate <= 0) {
-      return '无法读取当前屏幕刷新率';
-    }
-    if (this.frameRate === this.currentRefreshRate) {
-      return `当前屏幕刷新率 ${this.currentRefreshRate} Hz`;
-    }
-    return `当前屏幕刷新率 ${this.currentRefreshRate} Hz；所选 ${this.frameRate} Hz 仅作请求，系统可能按屏幕刷新率运行`;
   }
 
   private registerDisplayRefresh(): void {
@@ -524,6 +517,14 @@ struct Index {
     }
   }
 
+  private storeSettingValue(key: string, value: boolean | number | string): void {
+    if (typeof value === 'string') {
+      void this.storeStringSetting(key, value);
+    } else {
+      void this.storeSetting(key, value);
+    }
+  }
+
   private applyAppearance(): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const modes = [ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET,
@@ -533,19 +534,6 @@ struct Index {
     } catch {
       this.notify('无法切换主题');
     }
-  }
-
-  private skinSourceDescription(): string {
-    if (this.skinSource === 1) {
-      return '允许下载社区皮肤；未命中时回退官方皮肤。';
-    }
-    if (this.skinSource === 2) {
-      return '不下载他人皮肤，只显示内置或服务器已提供的皮肤。';
-    }
-    if (this.skinSource === 3) {
-      return '使用自定义皮肤站点，URL 需以 https:// 开头。';
-    }
-    return '使用官方 skins.ddnet.org 皮肤库。';
   }
 
   private profileFor(friend: string): FriendProfile | undefined {
@@ -977,327 +965,45 @@ struct Index {
     .justifyContent(FlexAlign.Center)
   }
 
-  private filterSummary(): string {
-    const community = this.communities[this.communityIndex - 1]?.name;
-    return summarizeFilters(this.occupied, community, this.sortByPing);
-  }
-
-  @Builder
-  private filterSheet() {
-    Scroll() {
-      Column({ space: 12 }) {
-        Text('显示范围')
-          .fontSize(14)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-          .width('100%')
-        Row() {
-          Text('全部服务器').fontSize(16).fontColor($r('sys.color.ohos_id_color_text_primary'))
-          Blank()
-          Radio({ value: 'all', group: 'lobby-occupied' })
-            .checked(!this.occupied)
-            .onChange((checked: boolean) => {
-              if (checked) {
-                void this.setOccupied(false);
-              }
-            })
-        }
-        .width('100%')
-        .padding({ left: 16, right: 12, top: 10, bottom: 10 })
-        .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-        .borderRadius(12)
-        .onClick(() => { void this.setOccupied(false); })
-        Row() {
-          Text('仅显示有人服务器').fontSize(16).fontColor($r('sys.color.ohos_id_color_text_primary'))
-          Blank()
-          Radio({ value: 'occupied', group: 'lobby-occupied' })
-            .checked(this.occupied)
-            .onChange((checked: boolean) => {
-              if (checked) {
-                void this.setOccupied(true);
-              }
-            })
-        }
-        .width('100%')
-        .padding({ left: 16, right: 12, top: 10, bottom: 10 })
-        .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-        .borderRadius(12)
-        .onClick(() => { void this.setOccupied(true); })
-        Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ top: 4, bottom: 4 })
-        Text('社区')
-          .fontSize(14)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-          .width('100%')
-        Row() {
-          Text('全部社区').fontSize(16).fontColor($r('sys.color.ohos_id_color_text_primary'))
-          Blank()
-          Radio({ value: 'community-all', group: 'lobby-community' })
-            .checked(this.communityIndex === 0)
-            .onChange((checked: boolean) => {
-              if (checked) {
-                this.communityIndex = 0;
-                this.updatePings();
-              }
-            })
-        }
-        .width('100%')
-        .padding({ left: 16, right: 12, top: 10, bottom: 10 })
-        .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-        .borderRadius(12)
-        .onClick(() => {
-          this.communityIndex = 0;
-          this.updatePings();
-        })
-        ForEach(this.communities, (community: LobbyCommunity, index: number) => {
-          Row() {
-            Column({ space: 2 }) {
-              Text(community.name).fontSize(16).fontColor($r('sys.color.ohos_id_color_text_primary'))
-              Text(`${community.servers} 服 · ${community.players} 人`)
-                .fontSize(12)
-                .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            Radio({ value: community.id, group: 'lobby-community' })
-              .checked(this.communityIndex === index + 1)
-              .onChange((checked: boolean) => {
-                if (checked) {
-                  this.communityIndex = index + 1;
-                  this.updatePings();
-                }
-              })
-          }
-          .width('100%')
-          .padding({ left: 16, right: 12, top: 10, bottom: 10 })
-          .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-          .borderRadius(12)
-          .onClick(() => {
-            this.communityIndex = index + 1;
-            this.updatePings();
-          })
-        }, (community: LobbyCommunity) => community.id)
-        Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ top: 4, bottom: 4 })
-        Text('排序')
-          .fontSize(14)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-          .width('100%')
-        Row() {
-          Text('人数优先').fontSize(16).fontColor($r('sys.color.ohos_id_color_text_primary'))
-          Blank()
-          Radio({ value: 'players', group: 'lobby-sort' })
-            .checked(!this.sortByPing)
-            .onChange((checked: boolean) => {
-              if (checked) {
-                this.sortByPing = false;
-                void this.storeSetting('sortByPing', false);
-              }
-            })
-        }
-        .width('100%')
-        .padding({ left: 16, right: 12, top: 10, bottom: 10 })
-        .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-        .borderRadius(12)
-        .onClick(() => {
-          this.sortByPing = false;
-          void this.storeSetting('sortByPing', false);
-        })
-        Row() {
-          Text('Ping 优先').fontSize(16).fontColor($r('sys.color.ohos_id_color_text_primary'))
-          Blank()
-          Radio({ value: 'ping', group: 'lobby-sort' })
-            .checked(this.sortByPing)
-            .onChange((checked: boolean) => {
-              if (checked) {
-                this.sortByPing = true;
-                void this.storeSetting('sortByPing', true);
-              }
-            })
-        }
-        .width('100%')
-        .padding({ left: 16, right: 12, top: 10, bottom: 10 })
-        .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-        .borderRadius(12)
-        .onClick(() => {
-          this.sortByPing = true;
-          void this.storeSetting('sortByPing', true);
-        })
-        Button('完成')
-          .width('100%')
-          .height(46)
-          .margin({ top: 8 })
-          .onClick(() => { this.filterSheetOpen = false; })
-      }
-      .width('100%')
-      .padding({ left: 20, right: 20, top: 8, bottom: 24 })
-    }
-    .width('100%')
-    .height('100%')
-    .scrollBar(BarState.Off)
-  }
-
   @Builder
   private serverPage() {
-    Column({ space: 12 }) {
-      Row({ space: 8 }) {
-        Search({ value: this.query, placeholder: '服务器、地图或模式' })
-          .layoutWeight(1)
-          .height(44)
-          .backgroundColor($r('sys.color.ohos_id_color_card_bg'))
-        .onChange((value: string) => { this.query = value; this.updatePings(); })
-        Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.NORMAL }) {
-          SymbolGlyph($r('sys.symbol.list_bullet'))
-            .fontSize(20)
-            .fontColor([$r('sys.color.ohos_id_color_text_primary')])
-        }
-        .width(44)
-        .height(44)
-        .accessibilityText('筛选与排序')
-        .onClick(() => { this.filterSheetOpen = true; })
-        Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.NORMAL }) {
-          if (this.busy) {
-            LoadingProgress().width(20).height(20)
-          } else {
-            SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-              .fontSize(20)
-              .fontColor([$r('sys.color.ohos_id_color_text_primary')])
-          }
-        }
-        .width(44)
-        .height(44)
-        .enabled(!this.busy)
-        .accessibilityText('刷新服务器')
-        .onClick(() => { void this.refreshServers(); })
+    LobbyServerPage({
+      query: $query,
+      occupied: $occupied,
+      communityIndex: $communityIndex,
+      sortByPing: $sortByPing,
+      servers: this.visibleServers(),
+      communities: this.communities,
+      pings: this.pings,
+      busy: this.busy,
+      failed: this.failed,
+      loaded: this.loaded,
+      columnsTemplate: this.serverColumns(),
+      contentPadding: this.contentPadding(),
+      pageTopPadding: this.pageTopPadding(),
+      onRefresh: () => {
+        void this.refreshServers();
+      },
+      onQueryChanged: () => {
+        this.updatePings();
+      },
+      onOccupiedChanged: (value: boolean) => {
+        void this.setOccupied(value);
+      },
+      onCommunitySelected: (index: number) => {
+        this.communityIndex = index;
+        this.updatePings();
+      },
+      onSortChanged: (value: boolean) => {
+        this.sortByPing = value;
+        void this.storeSetting('sortByPing', value);
+      },
+      onAdmin: (address: string) => {
+        this.paths.pushPath({ name: 'admin', param: address });
+      },
+      onOpen: (server: LobbyServer) => {
+        this.paths.pushPath({ name: 'server', param: server });
       }
-      .width('100%')
-      Row({ space: 8 }) {
-        Text(this.filterSummary())
-          .fontSize(12)
-          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-          .layoutWeight(1)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(`${this.visibleServers().length} 个结果`)
-          .fontSize(12)
-          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-      }
-      .width('100%')
-      if (this.failed && this.servers.length > 0) {
-        Row({ space: 6 }) {
-          SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
-            .fontSize(16)
-            .fontColor([$r('sys.color.ohos_id_color_alert')])
-          Text('刷新失败 · 显示上次结果')
-            .fontSize(13)
-            .fontColor($r('sys.color.ohos_id_color_alert'))
-        }
-        .width('100%')
-      }
-      if (this.visibleServers().length === 0) {
-        if (this.busy || (!this.loaded && !this.failed)) {
-          Column() {
-            LoadingProgress().width(32).height(32)
-              .color($r('sys.color.ohos_id_color_emphasize'))
-          }
-          .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
-        } else {
-          this.empty(this.failed ? '服务器列表加载失败' : '没有匹配的服务器')
-        }
-      } else {
-        Refresh({ refreshing: this.busy }) {
-          Grid() {
-            ForEach(this.visibleServers(), (server: LobbyServer) => {
-              GridItem() {
-                Column({ space: 10 }) {
-                  Row({ space: 10 }) {
-                    Column({ space: 5 }) {
-                      Text(server.name)
-                        .fontSize(16)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor($r('sys.color.ohos_id_color_text_primary'))
-                        .maxLines(2)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      Text(`${server.map} · ${server.mode}`)
-                        .fontSize(12)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-                    }
-                    .alignItems(HorizontalAlign.Start)
-                    .layoutWeight(1)
-                    Badge({
-                      count: server.players,
-                      maxCount: 999,
-                      position: BadgePosition.RightTop,
-                      style: {
-                        color: $r('sys.color.ohos_id_color_text_primary_contrary'),
-                        badgeColor: $r('sys.color.ohos_id_color_emphasize'),
-                        fontSize: 10,
-                        badgeSize: 18
-                      }
-                    }) {
-                      SymbolGlyph($r('sys.symbol.person_2_fill'))
-                        .fontSize(22)
-                        .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
-                    }
-                  }
-                  .width('100%')
-                  Row({ space: 8 }) {
-                    Text(server.community)
-                      .fontSize(11)
-                      .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-                      .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                      .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
-                      .borderRadius(8)
-                      .maxLines(1)
-                    Button('管理')
-                      .height(26)
-                      .fontSize(12)
-                      .buttonStyle(ButtonStyleMode.TEXTUAL)
-                      .onClick(() => {
-                        this.paths.pushPath({ name: 'admin', param: server.pingAddress });
-                      })
-                    Blank()
-                    if (this.pingLabel(server.pingAddress).length > 0) {
-                      Text(this.pingLabel(server.pingAddress))
-                        .fontSize(12)
-                        .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-                    }
-                    SymbolGlyph($r('sys.symbol.chevron_right'))
-                      .fontSize(16)
-                      .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
-                  }
-                  .width('100%')
-                }
-                .width('100%')
-                .padding(16)
-                .backgroundColor($r('sys.color.ohos_id_color_card_bg'))
-                .borderRadius(18)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
-                .onClick(() => { this.paths.pushPath({ name: 'server', param: server }); })
-              }
-            }, (server: LobbyServer) => server.address)
-          }
-          .width('100%')
-          .height('100%')
-          .columnsTemplate(this.serverColumns())
-          .columnsGap(12)
-          .rowsGap(12)
-          .cachedCount(4)
-          .scrollBar(BarState.Off)
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .onRefreshing(() => { void this.refreshServers(); })
-      }
-    }
-    .height('100%')
-    .padding({ left: this.contentPadding(), right: this.contentPadding(), top: this.pageTopPadding() })
-    .bindSheet($$this.filterSheetOpen, this.filterSheet(), {
-      height: SheetSize.MEDIUM,
-      dragBar: true,
-      title: { title: '筛选与排序' }
     })
   }
 
@@ -1637,449 +1343,76 @@ struct Index {
 
   @Builder
   private communityPage() {
-    Column({ space: 12 }) {
-      Row() {
-        Text(`${this.communities.length} 个社区`)
-          .fontSize(13)
-          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-        Blank()
-        if (this.busy) {
-          LoadingProgress().width(20).height(20)
-        }
+    LobbyCommunityPage({
+      communities: this.communities,
+      busy: this.busy,
+      contentPadding: this.contentPadding(),
+      onSelectCommunity: (index: number) => {
+        this.query = '';
+        this.communityIndex = index;
+        this.tabsController.changeIndex(0);
       }
-      .width('100%')
-      if (this.communities.length === 0) {
-        this.empty(this.busy ? '正在加载社区' : '暂无社区')
-      } else {
-        List({ space: 8 }) {
-          ForEach(this.communities, (community: LobbyCommunity) => {
-            ListItem() {
-              Row({ space: 14 }) {
-                Column() {
-                  SymbolGlyph($r('sys.symbol.list_bullet'))
-                    .fontSize(24)
-                    .fontColor([$r('sys.color.ohos_id_color_emphasize')])
-                }
-                .width(46)
-                .height(46)
-                .justifyContent(FlexAlign.Center)
-                .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
-                .borderRadius(14)
-                Column({ space: 4 }) {
-                  Text(community.name)
-                    .fontSize(16)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor($r('sys.color.ohos_id_color_text_primary'))
-                    .maxLines(2)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(`${community.servers} 个服务器 · ${community.players} 位玩家`)
-                    .fontSize(12)
-                    .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-                }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Column() {
-                  Badge({
-                    count: community.players,
-                    maxCount: 999,
-                    style: {
-                      color: $r('sys.color.ohos_id_color_text_primary_contrary'),
-                      badgeColor: $r('sys.color.ohos_id_color_emphasize'),
-                      fontSize: 10,
-                      badgeSize: 18
-                    }
-                  }) {
-                    SymbolGlyph($r('sys.symbol.person_2_fill'))
-                      .fontSize(21)
-                      .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
-                  }
-                }
-                .width(30)
-                SymbolGlyph($r('sys.symbol.chevron_right'))
-                  .fontSize(18)
-                  .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
-              }
-              .width('100%')
-              .padding(16)
-              .backgroundColor($r('sys.color.ohos_id_color_card_bg'))
-              .borderRadius(18)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
-            }
-            .onClick(() => {
-              this.query = '';
-              this.communityIndex =
-                this.communities.findIndex((item: LobbyCommunity) => item.id === community.id) + 1;
-              this.tabsController.changeIndex(0);
-            })
-          }, (community: LobbyCommunity) => community.id)
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .scrollBar(BarState.Off)
-      }
-    }
-    .width('100%')
-    .height('100%')
-    .padding(this.contentPadding())
-  }
-
-  @Builder
-  private demoRow(demo: string) {
-    ListItem() {
-      Row({ space: 12 }) {
-        Column() {
-          SymbolGlyph($r('sys.symbol.play_circle'))
-            .fontSize(24)
-            .fontColor([$r('sys.color.ohos_id_color_emphasize')])
-        }
-        .width(42)
-        .height(42)
-        .justifyContent(FlexAlign.Center)
-        .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
-        .borderRadius(12)
-        Text(demo.substring(demo.lastIndexOf('/') + 1))
-          .fontSize(15)
-          .fontColor($r('sys.color.ohos_id_color_text_primary'))
-          .layoutWeight(1)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Button('导出', { buttonStyle: ButtonStyleMode.NORMAL })
-          .height(34)
-          .enabled(!this.importing)
-          .onClick(() => { void this.exportDemo(demo); })
-        Button('播放')
-          .height(34)
-          .enabled(!this.importing)
-          .onClick(() => { void this.launchGame('', '', demo); })
-      }
-      .width('100%')
-      .padding(12)
-      .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-      .borderRadius(16)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.99 })
-    }
-    .margin({ bottom: 8 })
+    })
   }
 
   @Builder
   private demoPage() {
-    Column({ space: 12 }) {
-      Row() {
-        Text(`${this.recordings.length + this.automaticDemos.length + this.replayDemos.length} 个回放`)
-          .fontSize(13)
-          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-        Blank()
-        Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.NORMAL }) {
-          SymbolGlyph($r('sys.symbol.plus'))
-            .fontSize(20)
-            .fontColor([$r('sys.color.ohos_id_color_text_primary')])
-        }
-        .width(44)
-        .height(44)
-        .enabled(!this.importing)
-        .accessibilityText('导入回放')
-        .onClick(() => { void this.importDemo(); })
+    LobbyDemoPage({
+      recordings: this.recordings,
+      automaticDemos: this.automaticDemos,
+      replayDemos: this.replayDemos,
+      importing: this.importing,
+      contentPadding: this.contentPadding(),
+      onImport: () => {
+        void this.importDemo();
+      },
+      onExport: (demo: string) => {
+        void this.exportDemo(demo);
+      },
+      onPlay: (demo: string) => {
+        void this.launchGame('', '', demo);
       }
-      .width('100%')
-      if (this.recordings.length + this.automaticDemos.length + this.replayDemos.length === 0) {
-        this.empty('暂无回放')
-      } else {
-        List({ space: 8 }) {
-          if (this.recordings.length > 0) {
-            ListItemGroup({ header: () => { this.sectionHeader('手动录制与导入'); } }) {
-              ForEach(this.recordings, (demo: string) => { this.demoRow(demo); }, (demo: string) => demo)
-            }
-          }
-          if (this.automaticDemos.length > 0) {
-            ListItemGroup({ header: () => { this.sectionHeader('自动录制'); } }) {
-              ForEach(this.automaticDemos, (demo: string) => { this.demoRow(demo); }, (demo: string) => demo)
-            }
-          }
-          if (this.replayDemos.length > 0) {
-            ListItemGroup({ header: () => { this.sectionHeader('精彩回放'); } }) {
-              ForEach(this.replayDemos, (demo: string) => { this.demoRow(demo); }, (demo: string) => demo)
-            }
-          }
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .scrollBar(BarState.Off)
-      }
-    }
-    .width('100%')
-    .height('100%')
-    .padding(this.contentPadding())
+    })
   }
 
   @Builder
   private settingsPage() {
-    List({ space: 12 }) {
-      ListItemGroup({ header: () => { this.sectionHeader('玩家'); } }) {
-        ListItem() {
-          Row({ space: 12 }) {
-            Text('玩家名')
-              .fontSize(16)
-              .fontColor($r('sys.color.ohos_id_color_text_primary'))
-              .width(88)
-            TextInput({ text: this.playerName, placeholder: 'nameless tee' })
-              .layoutWeight(1)
-              .maxLength(16)
-              .onChange((value: string) => {
-                this.playerName = value;
-                void this.storeStringSetting('playerName', value);
-              })
-          }
-          .width('100%')
-          .padding(16)
-          .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-          .borderRadius(14)
-        }
-        .margin({ bottom: 8 })
-        ListItem() {
-          Row({ space: 12 }) {
-            Text('战队')
-              .fontSize(16)
-              .fontColor($r('sys.color.ohos_id_color_text_primary'))
-              .width(88)
-            TextInput({ text: this.playerClan, placeholder: '可选' })
-              .layoutWeight(1)
-              .maxLength(12)
-              .onChange((value: string) => {
-                this.playerClan = value;
-                void this.storeStringSetting('playerClan', value);
-              })
-          }
-          .width('100%')
-          .padding(16)
-          .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-          .borderRadius(14)
-        }
+    LobbySettingsPage({
+      appearance: $appearance,
+      language: $language,
+      skinSource: $skinSource,
+      skinUrl: $skinUrl,
+      playerName: $playerName,
+      playerClan: $playerClan,
+      frameRate: $frameRate,
+      autoSpectate: $autoSpectate,
+      hideHud: $hideHud,
+      vsync: $vsync,
+      occupied: $occupied,
+      sortByPing: $sortByPing,
+      frameRates: this.frameRates,
+      currentRefreshRate: this.currentRefreshRate,
+      contentPadding: this.contentPadding(),
+      onSettingChanged: (key: string, value: boolean | number | string) => {
+        this.storeSettingValue(key, value);
+      },
+      onAppearanceChanged: () => {
+        this.applyAppearance();
+      },
+      onFrameRateSelected: (index: number) => {
+        this.frameRateManual = true;
+        this.preferredFrameRate = this.frameRates[index];
+        this.frameRate = this.preferredFrameRate;
+        void this.storeSetting('frameRate', this.preferredFrameRate);
+      },
+      onOccupiedChanged: (value: boolean) => {
+        void this.setOccupied(value);
+      },
+      onClearPings: () => {
+        this.pings = new Map<string, number>();
+        this.updatePings();
       }
-      ListItemGroup({ header: () => { this.sectionHeader('他人皮肤'); } }) {
-        ListItem() {
-          Row() {
-            Text('皮肤来源')
-              .fontSize(16)
-              .fontColor($r('sys.color.ohos_id_color_text_primary'))
-            Blank()
-            Select([{ value: '官方' }, { value: '社区' }, { value: '不下载' }, { value: '自定义 URL' }])
-              .selected(this.skinSource)
-              .value(['官方', '社区', '不下载', '自定义 URL'][this.skinSource])
-              .onSelect((index: number) => {
-                this.skinSource = index;
-                void this.storeSetting('skinSource', index);
-              })
-          }
-          .width('100%')
-          .padding(16)
-          .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-          .borderRadius(14)
-        }
-        if(this.skinSource === 3) {
-          ListItem() {
-            TextInput({ text: this.skinUrl, placeholder: 'https://example.com/skin/' })
-              .width('100%')
-              .maxLength(100)
-              .onChange((value: string) => {
-                this.skinUrl = value;
-                void this.storeStringSetting('skinUrl', value);
-              })
-              .margin({ top: 8 })
-          }
-        }
-        ListItem() {
-          Text(`${this.skinSourceDescription()} 只影响其他玩家的皮肤下载；不改变你自己的皮肤。`)
-            .fontSize(12)
-            .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-            .width('100%')
-            .padding({ left: 4, top: 4 })
-        }
-      }
-      ListItemGroup({ header: () => { this.sectionHeader('外观'); } }) {
-        ListItem() {
-          Row() {
-            Text('主题')
-              .fontSize(16)
-              .fontColor($r('sys.color.ohos_id_color_text_primary'))
-            Blank()
-            Select([{ value: '跟随系统' }, { value: '浅色' }, { value: '深色' }])
-              .selected(this.appearance)
-              .value(['跟随系统', '浅色', '深色'][this.appearance])
-              .onSelect((index: number) => {
-                this.appearance = index;
-                this.applyAppearance();
-                void this.storeSetting('appearance', index);
-              })
-          }
-          .width('100%')
-          .padding(16)
-          .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-          .borderRadius(14)
-        }
-      }
-      ListItemGroup({ header: () => { this.sectionHeader('语言'); } }) {
-        ListItem() {
-          Row() {
-            Text('游戏语言')
-              .fontSize(16)
-              .fontColor($r('sys.color.ohos_id_color_text_primary'))
-            Blank()
-            Select(['跟随系统', '简体中文', '繁體中文', 'English', '日本語', '한국어']
-              .map((value: string): SelectOption => ({ value })))
-              .selected(this.language)
-              .value(['跟随系统', '简体中文', '繁體中文', 'English', '日本語', '한국어'][this.language])
-              .onSelect((index: number) => {
-                this.language = index;
-                void this.storeSetting('language', index);
-              })
-          }
-          .width('100%')
-          .padding(16)
-          .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-          .borderRadius(14)
-        }
-        ListItem() {
-          Text('语言在下次进入观战或回放时生效。')
-            .fontSize(12)
-            .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-            .width('100%')
-            .padding({ left: 4, top: 4 })
-        }
-      }
-      ListItemGroup({ header: () => { this.sectionHeader('观战'); } }) {
-        ListItem() {
-          Column({ space: 4 }) {
-            Row() {
-              Text('观战与回放帧率')
-                .fontSize(16)
-                .fontColor($r('sys.color.ohos_id_color_text_primary'))
-              Blank()
-              Select(this.frameRates.map((rate: number): SelectOption => ({ value: `${rate} Hz` })))
-                .selected(this.frameRates.indexOf(this.frameRate))
-                .value(`${this.frameRate} Hz`)
-                .onSelect((index: number) => {
-                  this.frameRateManual = true;
-                  this.preferredFrameRate = this.frameRates[index];
-                  this.frameRate = this.preferredFrameRate;
-                  void this.storeSetting('frameRate', this.preferredFrameRate);
-                })
-            }
-            .width('100%')
-            Text(this.frameRateStatus())
-              .fontSize(12)
-              .fontColor(this.frameRate === this.currentRefreshRate ?
-                $r('sys.color.ohos_id_color_text_secondary') : $r('sys.color.ohos_id_color_warning'))
-              .width('100%')
-          }
-          .width('100%')
-          .padding(16)
-          .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-          .borderRadius(14)
-        }
-        .margin({ bottom: 8 })
-        ListItem() {
-          Row() {
-            Text('进服自动切自由视角')
-              .fontSize(16)
-              .fontColor($r('sys.color.ohos_id_color_text_primary'))
-              .layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.autoSpectate })
-              .onChange((value: boolean) => {
-                this.autoSpectate = value;
-                void this.storeSetting('autoSpectate', value);
-              })
-          }
-          .width('100%')
-          .padding(16)
-          .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-          .borderRadius(14)
-        }
-        .margin({ bottom: 8 })
-        ListItem() {
-          Row() {
-            Text('隐藏观战触控 HUD')
-              .fontSize(16)
-              .fontColor($r('sys.color.ohos_id_color_text_primary'))
-              .layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.hideHud })
-              .onChange((value: boolean) => {
-                this.hideHud = value;
-                void this.storeSetting('hideHud', value);
-              })
-          }
-          .width('100%')
-          .padding(16)
-          .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-          .borderRadius(14)
-        }
-        .margin({ bottom: 8 })
-        ListItem() {
-          Row() {
-            Text('垂直同步')
-              .fontSize(16)
-              .fontColor($r('sys.color.ohos_id_color_text_primary'))
-              .layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.vsync })
-              .onChange((value: boolean) => {
-                this.vsync = value;
-                void this.storeSetting('vsync', value);
-              })
-          }
-          .width('100%')
-          .padding(16)
-          .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-          .borderRadius(14)
-        }
-      }
-      ListItemGroup({ header: () => { this.sectionHeader('服务器'); } }) {
-        ListItem() {
-          Row() {
-            Text('只显示有玩家的服务器')
-              .fontSize(16)
-              .fontColor($r('sys.color.ohos_id_color_text_primary'))
-              .layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.occupied })
-              .onChange((value: boolean) => { void this.setOccupied(value); })
-          }
-          .width('100%')
-          .padding(16)
-          .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-          .borderRadius(14)
-        }
-        .margin({ bottom: 8 })
-        ListItem() {
-          Row() {
-            Text('按 Ping 排序')
-              .fontSize(16)
-              .fontColor($r('sys.color.ohos_id_color_text_primary'))
-              .layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.sortByPing })
-              .onChange((value: boolean) => {
-                this.sortByPing = value;
-                void this.storeSetting('sortByPing', value);
-              })
-          }
-          .width('100%')
-          .padding(16)
-          .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-          .borderRadius(14)
-        }
-        .margin({ bottom: 8 })
-        ListItem() {
-          Button('清除 Ping 缓存', { buttonStyle: ButtonStyleMode.NORMAL })
-            .width('100%')
-            .height(42)
-            .onClick(() => {
-              this.pings = new Map<string, number>();
-              this.updatePings();
-            })
-        }
-      }
-    }
-    .width('100%')
-    .height('100%')
-    .padding(this.contentPadding())
-    .scrollBar(BarState.Off)
+    })
   }
 
   build() {
