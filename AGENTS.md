@@ -76,7 +76,7 @@ $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
 - HAP：`build-harmony\DDNet-mobile-<version>-harmony.hap`（脚本从 `entry/build/default/outputs/default` 收集并改名）。
 - 脚本默认先构建 OHOS 引擎（`build-harmony/arm64`，`PREFER_BUNDLED_LIBS=OFF` 使用 `ddnet-libs/harmonyos/arm64-v8a` 的预编译库），再交给 hvigor 打包；签名从 `HARMONY_*` 环境变量注入，构建结束会还原 `build-profile.json5` 与 `AppScope/app.json5`。
 - 引擎产物由 CMake 目标 `harmony-stage-client` 复制到 `entry/libs/<arch>`；`data/` 同步到 `entry/src/main/resources/rawfile/engine/data` 并裁剪 `editor`、`maps`、`maps7`、`autoexec_server.cfg`。
-- 签名配置只放本地：`mobile/harmonyos/lobby/build-profile.json5` 当前工作区含明文证书路径与口令，禁止提交；提交前改成未跟踪的本地配置或环境注入。
+- 签名配置只放本地：仓库内的 `mobile/harmonyos/lobby/build-profile.json5` 不包含证书或口令；本地与 CI 签名统一通过 `HARMONY_*` 环境变量注入。
 
 ### iOS
 
@@ -191,7 +191,7 @@ iOS：
 - 鸿蒙大厅头像固定走官方 `skins.ddnet.org`；设置里的「他人皮肤来源」只影响引擎内下载。官方库没有的皮肤（如 `洛天依` 返回 404）会回退 `default`，Android 同样如此。
 - Android `SkinRepository` 的远程皮肤名需要先清洗再编码，空格要转 `%20` 而不是 `+`。
 - Compose `LazyColumn` 预取 + 复杂 item 曾触发 reuse 崩溃；修掉 HSL 崩溃后未复现。若再现，优先给该列表禁用 prefetch。
-- `mobile/harmonyos/lobby/build-profile.json5` 当前工作区含明文签名口令；绝对不要 `git add` 该文件的签名段。
+- DevEco 可能把本机签名证书与口令写进 `mobile/harmonyos/lobby/build-profile.json5`；绝对不要提交该文件的签名段，构建统一使用 `HARMONY_*` 环境变量注入。
 - `docs/DDNet-手机端-UI-框架选型.md` 是外部对话导出，属于参考资料，不是规范；与代码或本文件冲突时以代码和本文件为准。
 
 ## 协作约定
