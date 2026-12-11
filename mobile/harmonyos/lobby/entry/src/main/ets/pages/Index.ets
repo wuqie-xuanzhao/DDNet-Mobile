@@ -8,16 +8,13 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import session from 'libmain.so';
 import { FriendProfile, LobbyClient, LobbyCommunity, LobbyServer, loadFriendPresence, loadFriendProfile,
   loadServers } from '../LobbyData';
+import { buildFriendRowKey, filterServers, formatPing, historyDate as friendLastSeen, migrateLegacyHistory,
+  parseStoredProfiles, resolveFrameRate, roundRefreshRate, sortServersByPing, summarizeFilters } from '../LobbyLogic';
 import { TeeAvatar } from '../components/TeeAvatar';
 import { RconAdmin } from '../components/RconAdmin';
 
 const PROFILE_TTL_MS = 24 * 60 * 60 * 1000;
 const PROFILE_RETRY_MS = 30 * 60 * 1000;
-
-interface LegacyFriendHistory {
-  name?: string;
-  date?: string;
-}
 
 @Entry
 @Component
@@ -100,9 +97,9 @@ struct Index {
       this.appearance = savedAppearance === 1 || savedAppearance === 2 ? savedAppearance : 0;
       const savedLanguage = this.store.getSync('language', 0) as number;
       this.language = savedLanguage >= 0 && savedLanguage <= 5 ? savedLanguage : 0;
-      this.friendProfiles = this.parseStoredProfiles(this.store.getSync('friendProfiles', '[]') as string);
+      this.friendProfiles = this.loadStoredProfiles(this.store.getSync('friendProfiles', '[]') as string);
       if (this.friendProfiles.length === 0) {
-        this.friendProfiles = this.migrateLegacyHistory(this.store.getSync('friendLastSeen', '[]') as string);
+        this.friendProfiles = migrateLegacyHistory(this.store.getSync('friendLastSeen', '[]') as string);
         if (this.friendProfiles.length > 0) {
           void this.persistProfiles();
         }
@@ -166,18 +163,14 @@ struct Index {
     }
   }
 
-  private roundRefreshRate(rate: number): number {
-    return Number.isFinite(rate) ? Math.round(rate) : 0;
-  }
-
   private refreshFrameRateOptions(): void {
     let current = 0;
     let rates: number[] = [];
     try {
       const screen = display.getDefaultDisplaySync();
-      current = this.roundRefreshRate(screen.refreshRate);
+      current = roundRefreshRate(screen.refreshRate);
       const supported = (screen.supportedRefreshRates ?? [])
-        .map((rate: number): number => this.roundRefreshRate(rate))
+        .map((rate: number): number => roundRefreshRate(rate))
         .filter((rate: number): boolean => rate >= 30 && rate <= 240);
       rates = supported.length > 0 ? supported : [30, 60, 90, 120, 144, 165, 240];
       rates.push(30);
@@ -188,28 +181,9 @@ struct Index {
     }
     this.currentRefreshRate = current >= 30 && current <= 240 ? current : 0;
     this.frameRates = rates;
-    this.frameRate = this.resolveFrameRate(this.currentRefreshRate, rates);
+    this.frameRate = resolveFrameRate(this.currentRefreshRate, rates, this.frameRateManual, this.preferredFrameRate);
     hilog.info(0, 'DDNet', 'Frame rate options: screen=%{public}d selected=%{public}d manual=%{public}d rates=%{public}s',
       this.currentRefreshRate, this.frameRate, this.frameRateManual ? 1 : 0, JSON.stringify(rates));
-  }
-
-  private resolveFrameRate(current: number, rates: number[]): number {
-    if (this.frameRateManual && rates.includes(this.preferredFrameRate)) {
-      return this.preferredFrameRate;
-    }
-    if (current > 0) {
-      if (rates.includes(current)) {
-        return current;
-      }
-      let nearest = rates[0];
-      for (const rate of rates) {
-        if (Math.abs(rate - current) < Math.abs(nearest - current)) {
-          nearest = rate;
-        }
-      }
-      return nearest;
-    }
-    return rates.includes(60) ? 60 : rates[0];
   }
 
   private frameRateStatus(): string {
@@ -482,28 +456,17 @@ struct Index {
   }
 
   private filteredServers(): LobbyServer[] {
-    const query = this.query.trim().toLowerCase();
     const selected = this.communities[this.communityIndex - 1]?.id;
-    return this.servers.filter((server: LobbyServer) => (!this.occupied || server.players > 0) &&
-      (selected === undefined || server.community === selected) &&
-      (server.name.toLowerCase().includes(query) || server.map.toLowerCase().includes(query) ||
-        server.mode.toLowerCase().includes(query)));
+    return filterServers(this.servers, this.occupied, selected, this.query);
   }
 
   private visibleServers(): LobbyServer[] {
     const servers = this.filteredServers();
-    return this.sortByPing ? servers.sort((a: LobbyServer, b: LobbyServer) =>
-      this.pingOrder(a.pingAddress) - this.pingOrder(b.pingAddress) || b.players - a.players) : servers;
-  }
-
-  private pingOrder(address: string): number {
-    const ping = this.pings.get(address) ?? -1;
-    return ping < 0 ? Number.MAX_SAFE_INTEGER : ping;
+    return this.sortByPing ? sortServersByPing(servers, this.pings) : servers;
   }
 
   private pingLabel(address: string): string {
-    const ping = this.pings.get(address);
-    return ping === undefined ? '' : ping < 0 ? '—' : `${ping} ms`;
+    return formatPing(this.pings, address);
   }
 
   private updatePings(): void {
@@ -591,50 +554,14 @@ struct Index {
   }
 
   private historyDate(friend: string): string {
-    return this.profileFor(friend)?.lastSeen ?? '';
+    return friendLastSeen(this.friendProfiles, friend);
   }
 
-  private parseStoredProfiles(raw: string): FriendProfile[] {
+  private loadStoredProfiles(raw: string): FriendProfile[] {
     try {
-      const parsed = JSON.parse(raw) as FriendProfile[];
-      if (!Array.isArray(parsed)) {
-        return [];
-      }
-      return parsed.filter((profile: FriendProfile) =>
-        typeof profile?.name === 'string' && profile.name.trim().length > 0)
-        .map((profile: FriendProfile): FriendProfile => ({
-          name: profile.name.trim(),
-          lastSeen: typeof profile.lastSeen === 'string' ? profile.lastSeen : '',
-          skinName: typeof profile.skinName === 'string' ? profile.skinName : '',
-          clan: typeof profile.clan === 'string' ? profile.clan : '',
-          country: typeof profile.country === 'number' ? profile.country : -1,
-          colorBody: typeof profile.colorBody === 'number' ? profile.colorBody : undefined,
-          colorFeet: typeof profile.colorFeet === 'number' ? profile.colorFeet : undefined,
-          fetchedAt: typeof profile.fetchedAt === 'number' ? profile.fetchedAt : 0
-        }));
+      return parseStoredProfiles(raw);
     } catch {
       this.notify('无法读取好友资料缓存');
-      return [];
-    }
-  }
-
-  private migrateLegacyHistory(raw: string): FriendProfile[] {
-    try {
-      const legacy = JSON.parse(raw) as LegacyFriendHistory[];
-      if (!Array.isArray(legacy)) {
-        return [];
-      }
-      return legacy.filter((item: LegacyFriendHistory) =>
-        typeof item?.name === 'string' && item.name.trim().length > 0)
-        .map((item: LegacyFriendHistory): FriendProfile => ({
-          name: item.name?.trim() ?? '',
-          lastSeen: typeof item.date === 'string' ? item.date : '',
-          skinName: '',
-          clan: '',
-          country: -1,
-          fetchedAt: 0
-        }));
-    } catch {
       return [];
     }
   }
@@ -1052,8 +979,7 @@ struct Index {
 
   private filterSummary(): string {
     const community = this.communities[this.communityIndex - 1]?.name;
-    return [this.occupied ? '仅看有人' : '全部服务器', community ?? '全部社区',
-      this.sortByPing ? '按 Ping 排序' : '按人数排序'].join(' · ');
+    return summarizeFilters(this.occupied, community, this.sortByPing);
   }
 
   @Builder
@@ -1501,11 +1427,7 @@ struct Index {
   private friendRowKey(friend: string): string {
     const profile = this.profileFor(friend);
     const servers = this.friendServers(friend);
-    const pingKey = servers.map((server: LobbyServer) =>
-      `${server.address}:${this.pings.get(server.pingAddress) ?? '?'}`).join(',');
-    return [friend, `${profile?.fetchedAt ?? 0}`, profile?.skinName ?? '', profile?.clan ?? '',
-      `${profile?.colorBody ?? ''}`, `${profile?.colorFeet ?? ''}`,
-      this.pinnedFriends.includes(friend) ? '1' : '0', `${servers.length}`, pingKey].join('|');
+    return buildFriendRowKey(friend, profile, servers, this.pings, this.pinnedFriends.includes(friend));
   }
 
   private friendsWithPresence(online: boolean): string[] {
