@@ -50,7 +50,7 @@ LAUNCH_ENV=()
 if [ -n "$FRIEND_NAME" ]; then
 	xcrun simctl spawn "$UDID" defaults write "$BUNDLE_ID" friends -string "$FRIEND_NAME"
 	xcrun simctl spawn "$UDID" defaults write "$BUNDLE_ID" pinnedFriends -string ""
-	LAUNCH_ENV=(SIMCTL_CHILD_QM_TEST_TAB=friends SIMCTL_CHILD_QM_TEST_TAB_DELAY=20)
+	LAUNCH_ENV=(SIMCTL_CHILD_QM_TEST_TAB=friends SIMCTL_CHILD_QM_TEST_TAB_DELAY=10)
 fi
 env "${LAUNCH_ENV[@]}" xcrun simctl launch --stdout="$PWD/ios-console.log" --stderr="$PWD/ios-stderr.log" "$UDID" "$BUNDLE_ID"
 
@@ -67,7 +67,7 @@ if ! grep -q "Native lobby is visible" ios-console.log; then
 fi
 
 if [ -n "$FRIEND_NAME" ]; then
-	sleep 20
+	sleep 30
 	xcrun simctl io "$UDID" screenshot ios-friends.png
 else
 	sleep 3

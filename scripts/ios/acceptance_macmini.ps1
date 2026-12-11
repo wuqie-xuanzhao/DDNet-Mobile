@@ -43,6 +43,7 @@ if(-not $SkipSync) {
 	Send-Source '' $RemoteRoot @(
 		'.git', '.git/*', 'build-*', 'build-*/*', 'mobile/harmonyos/lobby/entry/build',
 		'mobile/harmonyos/lobby/entry/build/*', 'ddnet-libs', 'ddnet-libs/*',
+		'mobile/harmonyos/lobby/build-profile.json5',
 		'build-ios-acceptance', 'build-ios-acceptance/*', '*.apk', '*.hap', '*.ipa'
 	)
 	$libsPresent = & ssh $HostName "test -f $RemoteRoot/ddnet-libs/curl/include/curl/curl.h && echo yes || echo no"

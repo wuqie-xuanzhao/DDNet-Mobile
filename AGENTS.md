@@ -81,7 +81,8 @@ $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
 ### iOS
 
 - 只在 macOS 上构建：`scripts/ios/cmake_ios.sh <device|sim-arm64|sim-x86_64> <App> <bundle-id> <Debug|Release> <build-dir>`。
-- 当前 Windows 工作树不能构建或验收 iOS；不要把 Android / 鸿蒙结果当成 iOS 验证。
+- Windows 本地验收走 mac mini：`powershell -File .\scripts\ios\acceptance_macmini.ps1 -Simulator DDNet-iPhone [-FriendName <玩家名>]`。脚本通过 SSH 同步源码到 `macmini:ddnet-mobile-ios`，在 mac mini 上编译模拟器 App、安装启动并回传截图到 `build-ios-acceptance/`；`acceptance_remote.sh` 只在本机与 mac mini 之间使用，不接入 GitHub Actions。
+- 不要把 Android / 鸿蒙结果当成 iOS 验证；没有 mac mini 实跑时，iOS 结论只能写“未执行”。
 
 ### 发布与 CI
 
