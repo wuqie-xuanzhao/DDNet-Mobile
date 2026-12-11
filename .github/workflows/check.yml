@@ -121,6 +121,10 @@ jobs:
           python3 scripts/tidy_alphabetical.py --dry-run
           python3 scripts/check_config_variables.py
 
+      - name: Check mobile file length
+        shell: bash
+        run: python3 scripts/check_file_length.py
+
       - name: Check log error format
         shell: bash
         run: |
