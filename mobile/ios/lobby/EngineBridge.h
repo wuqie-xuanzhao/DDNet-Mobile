@@ -37,6 +37,15 @@ int DDNetLobbyServerRevision(uint64_t *pRevision, int *pLoading);
 /* Official exact-ID player lookup (blocking; call off the main thread).
  * Returns a QM_SPECTATOR_STATUS_* code; on OK pOut holds the canonical name. */
 int DDNetLobbyLookupPlayer(const char *pName, char *pOut, int Capacity);
+/* DDStats friend profile via the C ABI (blocking; call off the main thread).
+ * Returns a QM_SPECTATOR_STATUS_* code; on OK the string buffers hold
+ * last_seen / skin_name / clan (empty last_seen means no date), *pFlags
+ * carries the profile flags (bit 0: color_body present, bit 1: color_feet
+ * present), and the color out-params hold the raw values to take only
+ * when their flag bit is set. */
+int DDNetLobbyFetchFriendProfile(const char *pName, char *pLastSeen, int LastSeenCapacity,
+	char *pSkinName, int SkinCapacity, char *pClan, int ClanCapacity, int *pFlags,
+	int *pColorBody, int *pColorFeet);
 /* ABI version reported by qm_spectator_get_version, or 0 if unavailable. */
 int DDNetLobbyAbiVersion(void);
 

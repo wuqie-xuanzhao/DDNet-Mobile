@@ -69,6 +69,52 @@ private func lookupLobbyPlayer(_ name: String) async -> String? {
     }
 }
 
+private struct FriendProfileFetch: Sendable {
+    let date: String
+    let skinName: String
+    let clan: String
+    let colorBody: Int?
+    let colorFeet: Int?
+}
+
+// DDStats friend profile through the C ABI; the blocking call runs on a
+// global queue (same pattern as lobbyPingOne / lookupLobbyPlayer), never
+// on the main thread. Non-OK statuses (incl. NOT_FOUND / NETWORK_ERROR)
+// map to nil so callers keep their retry/merge behaviour.
+private func fetchFriendProfile(_ name: String) async -> FriendProfileFetch? {
+    await withCheckedContinuation { continuation in
+        DispatchQueue.global(qos: .utility).async {
+            var lastSeen = [CChar](repeating: 0, count: 16)
+            var skinName = [CChar](repeating: 0, count: 256)
+            var clan = [CChar](repeating: 0, count: 256)
+            var flags: Int32 = 0
+            var colorBody: Int32 = 0
+            var colorFeet: Int32 = 0
+            let status = lastSeen.withUnsafeMutableBufferPointer { lastSeenPtr in
+                skinName.withUnsafeMutableBufferPointer { skinPtr in
+                    clan.withUnsafeMutableBufferPointer { clanPtr in
+                        name.withCString {
+                            DDNetLobbyFetchFriendProfile($0, lastSeenPtr.baseAddress, 16,
+                                skinPtr.baseAddress, 256, clanPtr.baseAddress, 256,
+                                &flags, &colorBody, &colorFeet)
+                        }
+                    }
+                }
+            }
+            guard status == 0 else {
+                continuation.resume(returning: nil)
+                return
+            }
+            continuation.resume(returning: FriendProfileFetch(
+                date: String(cString: lastSeen),
+                skinName: String(cString: skinName).trimmingCharacters(in: .whitespaces),
+                clan: String(cString: clan).trimmingCharacters(in: .whitespaces),
+                colorBody: flags & 1 != 0 ? Int(colorBody) : nil,
+                colorFeet: flags & 2 != 0 ? Int(colorFeet) : nil))
+        }
+    }
+}
+
 @MainActor
 private func supportedFrameRates() -> [Int] {
     let maximum = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.maximumFramesPerSecond }.max() ?? 60
@@ -656,19 +702,6 @@ private func loadLobbyPings(_ addresses: [String], into pings: Binding<[String: 
 }
 
 private struct FriendList: View {
-    private struct Stats: Decodable {
-        struct Entry: Decodable {
-            let name: String?
-            let lastSeen: String?
-            let secondsPlayed: Int?
-            let clan: String?
-            let skinName: String?
-            let skinColorBody: Int?
-            let skinColorFeet: Int?
-        }
-        let recentPlayerInfo: [Entry]
-    }
-
     private struct LastSeen: Codable {
         let date: String
         let retryAt: Date
@@ -897,40 +930,16 @@ private struct FriendList: View {
             let updates = await withTaskGroup(of: (String, Profile?).self) { group in
                 for name in batch {
                     group.addTask {
-                        var url = URLComponents()
-                        url.scheme = "https"
-                        url.host = "ddstats.tw"
-                        url.path = "/player/json"
-                        url.queryItems = [URLQueryItem(name: "player", value: name)]
-                        url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-                        guard let address = url.url else { return (name, nil) }
-                        do {
-                            let (data, response) = try await URLSession.shared.data(for: URLRequest(url: address, timeoutInterval: 15))
-                            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                                return (name, nil)
-                            }
-                            let decoder = JSONDecoder()
-                            decoder.keyDecodingStrategy = .convertFromSnakeCase
-                            let stats = try decoder.decode(Stats.self, from: data)
-                            let best = stats.recentPlayerInfo
-                                .filter { $0.name == name && $0.lastSeen?.firstMatch(of: #/^\d{4}-\d{2}-\d{2}$/#) != nil }
-                                .max { left, right in
-                                    let leftDate = left.lastSeen ?? ""
-                                    let rightDate = right.lastSeen ?? ""
-                                    if leftDate != rightDate { return leftDate < rightDate }
-                                    return (left.secondsPlayed ?? 0) < (right.secondsPlayed ?? 0)
-                                }
-                            guard let best else { return (name, nil) }
-                            return (name, Profile(
-                                date: best.lastSeen ?? "",
-                                skinName: best.skinName?.trimmingCharacters(in: .whitespaces) ?? "",
-                                clan: best.clan?.trimmingCharacters(in: .whitespaces) ?? "",
-                                colorBody: best.skinColorBody,
-                                colorFeet: best.skinColorFeet
-                            ))
-                        } catch {
-                            return (name, nil)
-                        }
+                        // Profile data comes from the C ABI bridge; an empty
+                        // last_seen there means no date (previous value kept
+                        // through the merge below, as before).
+                        guard let profile = await fetchFriendProfile(name) else { return (name, nil) }
+                        return (name, Profile(
+                            date: profile.date,
+                            skinName: profile.skinName,
+                            clan: profile.clan,
+                            colorBody: profile.colorBody,
+                            colorFeet: profile.colorFeet))
                     }
                 }
                 var results: [(String, Profile?)] = []

@@ -98,6 +98,30 @@ extern "C" int DDNetLobbyLookupPlayer(const char *pName, char *pOut, int Capacit
 	return qm_spectator_friends_lookup_player(pName, pOut, static_cast<uint32_t>(Capacity));
 }
 
+extern "C" int DDNetLobbyFetchFriendProfile(const char *pName, char *pLastSeen, int LastSeenCapacity,
+	char *pSkinName, int SkinCapacity, char *pClan, int ClanCapacity, int *pFlags,
+	int *pColorBody, int *pColorFeet)
+{
+	if(pName == nullptr || pLastSeen == nullptr || LastSeenCapacity <= 0 || pSkinName == nullptr || SkinCapacity <= 0 ||
+		pClan == nullptr || ClanCapacity <= 0 || pFlags == nullptr || pColorBody == nullptr || pColorFeet == nullptr)
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	QmSpectatorFriendProfile Profile{};
+	Profile.struct_size = sizeof(Profile);
+	const QmSpectatorStatus Status = qm_spectator_friends_fetch_profile(pName, &Profile);
+	if(Status != QM_SPECTATOR_STATUS_OK)
+		return Status;
+	std::strncpy(pLastSeen, Profile.last_seen, static_cast<size_t>(LastSeenCapacity) - 1);
+	pLastSeen[LastSeenCapacity - 1] = '\0';
+	std::strncpy(pSkinName, Profile.skin_name, static_cast<size_t>(SkinCapacity) - 1);
+	pSkinName[SkinCapacity - 1] = '\0';
+	std::strncpy(pClan, Profile.clan, static_cast<size_t>(ClanCapacity) - 1);
+	pClan[ClanCapacity - 1] = '\0';
+	*pFlags = static_cast<int>(Profile.flags);
+	*pColorBody = Profile.color_body;
+	*pColorFeet = Profile.color_feet;
+	return QM_SPECTATOR_STATUS_OK;
+}
+
 extern "C" int DDNetLobbySettingsCommand(int Command, int Value)
 {
 	QmSpectator *pHandle = LobbySpectator();
