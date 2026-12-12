@@ -147,7 +147,8 @@ private fun SpectatorMenuOverlay(
 ) {
 	var page by rememberSaveable { mutableStateOf(SpectatorPage.Menu) }
 	val serverAddress = remember {
-		ClientActivity.nativeSpectatorMenuServerAddress().toString(Charsets.UTF_8).trim().substringAfter("://")
+		// 快照第一行是地址，其余是服务器信息。
+		ClientActivity.nativeSpectatorMenuSnapshot().toString(Charsets.UTF_8).lineSequence().firstOrNull().orEmpty().trim().substringAfter("://")
 	}
 	fun back() {
 		if(page == SpectatorPage.Menu) onDismiss()
@@ -271,7 +272,7 @@ private fun SpectatorServerInfo() {
 	// 旧实现每 500ms 轮询赋值，滚动中途反复重组整列，是滑动卡顿的主因。
 	var info by remember { mutableStateOf("") }
 	LaunchedEffect(Unit) {
-		info = ClientActivity.nativeSpectatorMenuServerInfo().toString(Charsets.UTF_8).trim()
+		info = ClientActivity.nativeSpectatorMenuSnapshot().toString(Charsets.UTF_8).substringAfter("\n").trim()
 	}
 	if(info.isBlank()) {
 		Text("尚未收到服务器信息")

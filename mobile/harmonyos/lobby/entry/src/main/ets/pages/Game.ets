@@ -131,9 +131,10 @@ struct Game {
     if (!this.endHandled && !this.menuOpen && !this.rconOpen) {
       try {
         if (session.consumeSpectatorMenuRequest()) {
-          this.spectatorAddress = session.spectatorMenuServerAddress();
-          this.menuHideHud = session.spectatorMenuHideHud();
-          this.menuVsync = session.spectatorMenuVsync();
+          const menu = session.spectatorMenuSnapshot();
+          this.spectatorAddress = menu.address;
+          this.menuHideHud = menu.hideHud;
+          this.menuVsync = menu.vsync;
           this.menuOpen = true;
         }
       } catch (error) {
@@ -247,9 +248,10 @@ struct Game {
 
   private openMenu(): void {
     try {
-      this.spectatorAddress = session.spectatorMenuServerAddress();
-      this.menuHideHud = session.spectatorMenuHideHud();
-      this.menuVsync = session.spectatorMenuVsync();
+      const menu = session.spectatorMenuSnapshot();
+      this.spectatorAddress = menu.address;
+      this.menuHideHud = menu.hideHud;
+      this.menuVsync = menu.vsync;
     } catch (error) {
     }
     this.menuOpen = true;
@@ -258,7 +260,7 @@ struct Game {
   private toggleHideHud(): void {
     session.spectatorMenuAction(3);
     try {
-      this.menuHideHud = session.spectatorMenuHideHud();
+      this.menuHideHud = session.spectatorMenuSnapshot().hideHud;
     } catch (error) {
     }
   }

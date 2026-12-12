@@ -72,9 +72,13 @@ export const rconSnapshot: () => RconSnapshot;
 export const rconPollLog: (maxBytes: number) => string;
 export const consumeSpectatorMenuRequest: () => boolean;
 export const spectatorMenuAction: (action: number) => void;
-export const spectatorMenuServerAddress: () => string;
-export const spectatorMenuHideHud: () => boolean;
-export const spectatorMenuVsync: () => boolean;
+export interface SpectatorMenuSnapshot {
+  address: string;
+  info: string;
+  hideHud: boolean;
+  vsync: boolean;
+}
+export const spectatorMenuSnapshot: () => SpectatorMenuSnapshot;
 export const consumeSessionEnd: () => string | null;
 export const finishSession: () => void;
 export const demoSnapshot: () => DemoSnapshot;

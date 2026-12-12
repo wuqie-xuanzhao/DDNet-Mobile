@@ -21,9 +21,8 @@ int DDNetRconPlayerAt(void *pHandle, int Index, int *pId, char *pName, int NameC
 	char *pAddress, int AddressCapacity, char *pClient, int ClientCapacity, int *pFlags);
 
 void DDNetIosMenuAction(int Action);
-int DDNetIosMenuHideHud(void);
-int DDNetIosMenuVsync(void);
-const char *DDNetIosMenuServerAddress(void);
+/* 一次取全菜单状态：地址填入缓冲，HUD/垂直同步经出参返回。 */
+int DDNetIosMenuSnapshot(char *pAddress, int AddressCapacity, int *pHideHud, int *pVsync);
 
 int DDNetLobbyServerRefresh(void);
 int DDNetLobbyServerSnapshot(char *pOut, int Capacity, int *pLength);

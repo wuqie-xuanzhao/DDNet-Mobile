@@ -114,8 +114,7 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 		byte[] playerName, byte[] playerClan, int skinSource, byte[] skinUrl, boolean vsync,
 		byte[] languageFile, byte[] backend, int[] gameOptions);
 	public static native void nativeSpectatorMenuAction(int action);
-	public static native byte[] nativeSpectatorMenuServerAddress();
-	public static native byte[] nativeSpectatorMenuServerInfo();
+	public static native byte[] nativeSpectatorMenuSnapshot();
 	public static native long nativeRequestResourceReload(int action);
 	public static native int nativeResourceReloadResult(long request);
 	public static native boolean nativeCancelResourceReload(long request);

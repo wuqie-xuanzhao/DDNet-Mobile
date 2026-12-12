@@ -309,21 +309,21 @@ extern "C" void DDNetIosMenuAction(int Action)
 	QmMobileMenuEnqueueAction(Action);
 }
 
-extern "C" int DDNetIosMenuHideHud(void)
+// 一次锁取全：地址填进调用方缓冲，HUD/垂直同步经出参返回。
+extern "C" int DDNetIosMenuSnapshot(char *pAddress, int AddressCapacity, int *pHideHud, int *pVsync)
 {
-	return QmMobileMenuHideHudSnapshot() ? 1 : 0;
-}
-
-extern "C" int DDNetIosMenuVsync(void)
-{
-	return QmMobileMenuVsyncSnapshot() ? 1 : 0;
-}
-
-extern "C" const char *DDNetIosMenuServerAddress(void)
-{
-	static thread_local std::string s_Address;
-	s_Address = QmMobileMenuServerAddressSnapshot();
-	return s_Address.c_str();
+	const SQmMobileMenuSnapshot Snapshot = QmMobileMenuSnapshot();
+	if(pAddress != nullptr && AddressCapacity > 0)
+	{
+		const size_t Length = std::min(Snapshot.m_ServerAddress.size(), static_cast<size_t>(AddressCapacity - 1));
+		std::memcpy(pAddress, Snapshot.m_ServerAddress.data(), Length);
+		pAddress[Length] = '\0';
+	}
+	if(pHideHud != nullptr)
+		*pHideHud = Snapshot.m_HideHud ? 1 : 0;
+	if(pVsync != nullptr)
+		*pVsync = Snapshot.m_Vsync ? 1 : 0;
+	return 0;
 }
 
 bool InitIosLobby(bool ShowLobby)

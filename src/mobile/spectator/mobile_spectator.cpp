@@ -187,42 +187,24 @@ void QmMobileMenuClearActions()
 #endif
 }
 
-void QmMobileMenuUpdateSnapshot(const char *pServerAddress, bool HideHud, bool Vsync)
+void QmMobileMenuPublish(const SQmMobileMenuSnapshot &Snapshot)
 {
 	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
-	s_MobileMenuHideHud = HideHud;
-	s_MobileMenuVsync = Vsync;
-	s_MobileMenuServerAddress = pServerAddress != nullptr ? pServerAddress : "";
+	s_MobileMenuHideHud = Snapshot.m_HideHud;
+	s_MobileMenuVsync = Snapshot.m_Vsync;
+	s_MobileMenuServerAddress = Snapshot.m_ServerAddress;
+	s_MobileMenuServerInfo = Snapshot.m_ServerInfo;
 }
 
-void QmMobileMenuUpdateServerInfo(const char *pServerInfo)
+SQmMobileMenuSnapshot QmMobileMenuSnapshot()
 {
 	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
-	s_MobileMenuServerInfo = pServerInfo != nullptr ? pServerInfo : "";
-}
-
-bool QmMobileMenuHideHudSnapshot()
-{
-	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
-	return s_MobileMenuHideHud;
-}
-
-bool QmMobileMenuVsyncSnapshot()
-{
-	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
-	return s_MobileMenuVsync;
-}
-
-std::string QmMobileMenuServerAddressSnapshot()
-{
-	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
-	return s_MobileMenuServerAddress;
-}
-
-std::string QmMobileMenuServerInfoSnapshot()
-{
-	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
-	return s_MobileMenuServerInfo;
+	SQmMobileMenuSnapshot Snapshot;
+	Snapshot.m_ServerAddress = s_MobileMenuServerAddress;
+	Snapshot.m_ServerInfo = s_MobileMenuServerInfo;
+	Snapshot.m_HideHud = s_MobileMenuHideHud;
+	Snapshot.m_Vsync = s_MobileMenuVsync;
+	return Snapshot;
 }
 
 void QmMobileDemoEnqueueAction(int Action, float Value)
@@ -1161,8 +1143,10 @@ void CQmMobileSpectator::OnRender()
 	ProcessDemoActions();
 	this->UpdateMobileDemoSnapshot();
 	this->UpdateMobileGameStatus();
-	QmMobileMenuUpdateSnapshot(Client()->State() == IClient::STATE_ONLINE ? Client()->ConnectAddressString() : nullptr,
-		g_Config.m_ClSpectateHideTouchControls != 0, g_Config.m_GfxVsync != 0);
+	SQmMobileMenuSnapshot MenuSnapshot;
+	MenuSnapshot.m_ServerAddress = Client()->State() == IClient::STATE_ONLINE ? Client()->ConnectAddressString() : "";
+	MenuSnapshot.m_HideHud = g_Config.m_ClSpectateHideTouchControls != 0;
+	MenuSnapshot.m_Vsync = g_Config.m_GfxVsync != 0;
 #if defined(CONF_PLATFORM_ANDROID)
 	if(s_PlayerTeamsRequested.exchange(false))
 	{
@@ -1204,7 +1188,8 @@ void CQmMobileSpectator::OnRender()
 			Localize("Version"), Info.m_aVersion,
 			pMotd != nullptr ? pMotd : "");
 	}
-	QmMobileMenuUpdateServerInfo(aServerInfo);
+	MenuSnapshot.m_ServerInfo = aServerInfo;
+	QmMobileMenuPublish(MenuSnapshot);
 
 #if defined(CONF_PLATFORM_ANDROID)
 	if(AndroidLoadingOverlayVisible())

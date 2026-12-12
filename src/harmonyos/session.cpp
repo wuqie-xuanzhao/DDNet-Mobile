@@ -697,7 +697,7 @@ static napi_value SpectatorMenuAction(napi_env Env, napi_callback_info Info)
 	return Undefined;
 }
 
-static napi_value SpectatorMenuServerAddress(napi_env Env, napi_callback_info Info)
+static napi_value SpectatorMenuSnapshot(napi_env Env, napi_callback_info Info)
 {
 	size_t Count = 0;
 	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
@@ -705,35 +705,18 @@ static napi_value SpectatorMenuServerAddress(napi_env Env, napi_callback_info In
 		napi_throw_type_error(Env, nullptr, "Expected no arguments");
 		return nullptr;
 	}
-	const std::string Address = QmMobileMenuServerAddressSnapshot();
-	napi_value Result;
-	napi_create_string_utf8(Env, Address.c_str(), Address.size(), &Result);
-	return Result;
-}
-
-static napi_value SpectatorMenuHideHud(napi_env Env, napi_callback_info Info)
-{
-	size_t Count = 0;
-	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
-	{
-		napi_throw_type_error(Env, nullptr, "Expected no arguments");
-		return nullptr;
-	}
-	napi_value Result;
-	napi_get_boolean(Env, QmMobileMenuHideHudSnapshot(), &Result);
-	return Result;
-}
-
-static napi_value SpectatorMenuVsync(napi_env Env, napi_callback_info Info)
-{
-	size_t Count = 0;
-	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
-	{
-		napi_throw_type_error(Env, nullptr, "Expected no arguments");
-		return nullptr;
-	}
-	napi_value Result;
-	napi_get_boolean(Env, QmMobileMenuVsyncSnapshot(), &Result);
+	const SQmMobileMenuSnapshot Snapshot = QmMobileMenuSnapshot();
+	napi_value Result = nullptr;
+	napi_value Value = nullptr;
+	napi_create_object(Env, &Result);
+	napi_create_string_utf8(Env, Snapshot.m_ServerAddress.c_str(), Snapshot.m_ServerAddress.size(), &Value);
+	napi_set_named_property(Env, Result, "address", Value);
+	napi_create_string_utf8(Env, Snapshot.m_ServerInfo.c_str(), Snapshot.m_ServerInfo.size(), &Value);
+	napi_set_named_property(Env, Result, "info", Value);
+	napi_get_boolean(Env, Snapshot.m_HideHud, &Value);
+	napi_set_named_property(Env, Result, "hideHud", Value);
+	napi_get_boolean(Env, Snapshot.m_Vsync, &Value);
+	napi_set_named_property(Env, Result, "vsync", Value);
 	return Result;
 }
 
@@ -1022,9 +1005,7 @@ static napi_value RegisterSession(napi_env Env, napi_value Exports)
 		{"fetchFriendProfile", nullptr, FetchFriendProfile, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"consumeSpectatorMenuRequest", nullptr, ConsumeSpectatorMenuRequest, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"spectatorMenuAction", nullptr, SpectatorMenuAction, nullptr, nullptr, nullptr, napi_default, nullptr},
-		{"spectatorMenuServerAddress", nullptr, SpectatorMenuServerAddress, nullptr, nullptr, nullptr, napi_default, nullptr},
-		{"spectatorMenuHideHud", nullptr, SpectatorMenuHideHud, nullptr, nullptr, nullptr, napi_default, nullptr},
-		{"spectatorMenuVsync", nullptr, SpectatorMenuVsync, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"spectatorMenuSnapshot", nullptr, SpectatorMenuSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"consumeSessionEnd", nullptr, ConsumeSessionEnd, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"finishSession", nullptr, FinishSession, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"demoSnapshot", nullptr, DemoSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},

@@ -936,16 +936,12 @@ extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nat
 	QmMobileSetDragSmooth(Percent);
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuServerAddress)(
+// 第一行是服务器地址，其余是服务器信息全文（信息本身多行）。
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuSnapshot)(
 	JNIEnv *pEnv, jclass Class)
 {
-	return BytesFromString(pEnv, QmMobileMenuServerAddressSnapshot());
-}
-
-extern "C" JNIEXPORT jbyteArray JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuServerInfo)(
-	JNIEnv *pEnv, jclass Class)
-{
-	return BytesFromString(pEnv, QmMobileMenuServerInfoSnapshot());
+	const SQmMobileMenuSnapshot Snapshot = QmMobileMenuSnapshot();
+	return BytesFromString(pEnv, Snapshot.m_ServerAddress + "\n" + Snapshot.m_ServerInfo);
 }
 
 extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconConnect)(

@@ -24,15 +24,20 @@ enum EQmMobileMenuAction
 void QmMobileMenuEnqueueAction(int Action);
 void QmMobileMenuClearActions();
 
-// Game-thread only: refresh the state consumed by the native overlay.
-void QmMobileMenuUpdateSnapshot(const char *pServerAddress, bool HideHud, bool Vsync);
-void QmMobileMenuUpdateServerInfo(const char *pServerInfo);
+// 一次取全的菜单状态：地址、服务器信息、HUD 显隐、垂直同步。
+struct SQmMobileMenuSnapshot
+{
+	std::string m_ServerAddress;
+	std::string m_ServerInfo;
+	bool m_HideHud = false;
+	bool m_Vsync = false;
+};
 
-// Thread-safe snapshots for JNI. These never touch GameClient() or Client().
-bool QmMobileMenuHideHudSnapshot();
-bool QmMobileMenuVsyncSnapshot();
-std::string QmMobileMenuServerAddressSnapshot();
-std::string QmMobileMenuServerInfoSnapshot();
+// Game-thread only: 每帧把四项状态在同一把锁下一次发布。
+void QmMobileMenuPublish(const SQmMobileMenuSnapshot &Snapshot);
+
+// Thread-safe: 一次锁取全四项，壳层不再逐项读。Never touches GameClient() or Client().
+SQmMobileMenuSnapshot QmMobileMenuSnapshot();
 
 #if defined(CONF_PLATFORM_ANDROID)
 // Zero means the reload was rejected before queuing. Results: pending 0, applied 1,

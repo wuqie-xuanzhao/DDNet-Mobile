@@ -63,18 +63,23 @@ private struct SpectatorOverlayView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var settingsOpen = false
     @State private var rconOpen = false
-    @State private var hideHud = DDNetIosMenuHideHud() != 0
-    @State private var vsync = DDNetIosMenuVsync() != 0
+    @State private var hideHud = false
+    @State private var vsync = false
 
     private let serverAddress: String
 
     init(close: @escaping () -> Void) {
         self.close = close
-        if let pointer = DDNetIosMenuServerAddress() {
-            serverAddress = String(cString: pointer)
-        } else {
-            serverAddress = ""
+        // 一次锁取全：地址、HUD 显隐、垂直同步。
+        var addressBuffer = [CChar](repeating: 0, count: 256)
+        var hideHudValue: Int32 = 0
+        var vsyncValue: Int32 = 0
+        addressBuffer.withUnsafeMutableBufferPointer { buffer in
+            _ = DDNetIosMenuSnapshot(buffer.baseAddress, 256, &hideHudValue, &vsyncValue)
         }
+        serverAddress = String(cString: addressBuffer)
+        _hideHud = State(initialValue: hideHudValue != 0)
+        _vsync = State(initialValue: vsyncValue != 0)
         let screen = ProcessInfo.processInfo.environment["QM_TEST_SCREEN"]
         _settingsOpen = State(initialValue: screen == "settings")
         _rconOpen = State(initialValue: screen == "rcon")
