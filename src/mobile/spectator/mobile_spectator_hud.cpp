@@ -47,8 +47,12 @@ void CQmMobileSpectator::RenderIsland(const vec2 &Screen)
 		str_copy(aBuf, Localize("Free-View"));
 	constexpr float IslandFontSize = 10.0f;
 	const float TextWidth = TextRender()->TextWidth(IslandFontSize, aBuf);
-	const float IslandWidth = std::clamp(TextWidth + 30.0f, 120.0f, Screen.x * 0.6f);
-	const CUIRect Nominal = {(Screen.x - IslandWidth) * 0.5f, Screen.y - 46.0f, IslandWidth, 32.0f};
+	// 按安全区布局：底部手势条/挖孔都避开，安全区窄时先缩宽度、再钳位置，不越界。
+	const CUIRect Area = MobileSafeArea(Screen);
+	const float IslandWidth = std::min(std::max(TextWidth + 30.0f, std::min(120.0f, Area.w)), Area.w);
+	const float IslandHeight = std::min(32.0f, Area.h);
+	const CUIRect Nominal = {Area.Center().x - IslandWidth * 0.5f,
+		std::clamp(Area.y + Area.h - 46.0f, Area.y, Area.y + Area.h - IslandHeight), IslandWidth, IslandHeight};
 
 	DrawButtonSurface(Nominal, ui_token::color::SURFACE_OVERLAY, Nominal.h * 0.5f);
 	SLabelProperties IslandProps;
@@ -80,10 +84,11 @@ void CQmMobileSpectator::RenderToast(const vec2 &Screen)
 	const float TextWidth = TextRender()->TextWidth(FontSize, m_aToastText);
 	const CUIRect Area = MobileSafeArea(Screen);
 	const float ToastWidth = std::min(std::max(TextWidth + 26.0f, 96.0f), Area.w * 0.6f);
-	CUIRect Toast = {Area.Center().x - ToastWidth * 0.5f, Area.y + 12.0f, ToastWidth, 28.0f};
-	// 顶部投票条占着中间时把提示让到它下面。
+	CUIRect Toast = {Area.Center().x - ToastWidth * 0.5f, Area.y + 12.0f, ToastWidth, std::min(28.0f, Area.h)};
+	// 顶部投票条占着中间时把提示让到它下面；安全区矮时钳回底边以内。
 	if(MobileVoteBarVisible())
 		Toast.y = Area.y + 96.0f;
+	Toast.y = std::clamp(Toast.y, Area.y, Area.y + Area.h - Toast.h);
 
 	DrawButtonSurface(Toast, ColorRGBA(0.0f, 0.0f, 0.0f, 0.55f * Alpha), 10.0f);
 	TextRender()->TextColor(ColorRGBA(1.0f, 1.0f, 1.0f, Alpha));

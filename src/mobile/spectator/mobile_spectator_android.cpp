@@ -87,8 +87,9 @@ CQmMobileSpectator::SQmAndroidDemoBarLayout CQmMobileSpectator::AndroidDemoBarLa
 	const CUIRect Area = MobileSafeArea(Screen);
 	const float Width = std::max(0.0f, std::min(Area.w - Margin * 2.0f, 760.0f));
 	const bool Compact = Width < 440.0f;
-	const float BarHeight = Compact ? Height + 42.0f : Height;
-	Result.m_Bar = {Area.Center().x - Width * 0.5f, Area.y + Area.h - BarHeight - 22.0f, Width, BarHeight};
+	// 安全区矮于控制条时先缩高、再钳顶边，避免 Bar 与展开行越出挖孔/手势条区。
+	const float BarHeight = std::min(Compact ? Height + 42.0f : Height, Area.h);
+	Result.m_Bar = {Area.Center().x - Width * 0.5f, std::clamp(Area.y + Area.h - BarHeight - 22.0f, Area.y, Area.y + Area.h - BarHeight), Width, BarHeight};
 
 	CUIRect Row;
 	Result.m_Bar.Margin(9.0f, &Row);
@@ -126,7 +127,7 @@ CQmMobileSpectator::SQmAndroidDemoBarLayout CQmMobileSpectator::AndroidDemoBarLa
 	if(m_DemoStepsVisible)
 	{
 		const float StepsWidth = std::min(Width, 380.0f);
-		Result.m_Steps = {Area.Center().x - StepsWidth * 0.5f, Result.m_Bar.y - 46.0f, StepsWidth, 40.0f};
+		Result.m_Steps = {Area.Center().x - StepsWidth * 0.5f, std::max(Area.y, Result.m_Bar.y - 46.0f), StepsWidth, 40.0f};
 		const float ItemWidth = (StepsWidth - 24.0f) / 5.0f;
 		CUIRect Steps = Result.m_Steps;
 		for(CUIRect *pItem : {&Result.m_Backward, &Result.m_Forward, &Result.m_PreviousPlayer, &Result.m_Players})
@@ -304,7 +305,8 @@ CQmMobileSpectator::SQmAndroidLoadingLayout CQmMobileSpectator::AndroidLoadingLa
 	SQmAndroidLoadingLayout Result{};
 	const CUIRect Area = MobileSafeArea(Screen);
 	const float Width = std::min(Area.w * 0.66f, 480.0f);
-	constexpr float Height = 226.0f;
+	// 卡片高度钳到安全区内：居中计算才不会在短横屏上上下溢出。
+	const float Height = std::min(226.0f, Area.h);
 	Result.m_Card = {Area.Center().x - Width * 0.5f, Area.Center().y - Height * 0.5f, Width, Height};
 	CUIRect Inner;
 	Result.m_Card.Margin(18.0f, &Inner);
