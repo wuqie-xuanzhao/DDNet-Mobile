@@ -83,3 +83,36 @@ iOS 1.1 冻结标准：#1–#5 接口三端全通且 #8 已接入；#6、#7 为�
 ## 5. 附记
 
 主树另有未提交 lobby_query 相关改动待收口，本清单未覆盖（不在本工作树基线内）。
+
+## 6. Session 参数盘点（2026-12-12，仅提建议，不改字段）
+
+范围：Android `ClientSession.java` 显式 extra + `GAME_OPTIONS` 数组（`GamePreferences.kt` wire id 1–16，经 `src/android/android_main.cpp:387-406` 解码）、HarmonyOS NAPI `prepareSession` 13 参（`src/harmonyos/session.cpp:363-425`，ArkTS 侧 `GameAbility.ets:12-35` want 参数）、iOS `EngineLaunch` 11 参回调（`LobbyApp.swift:5-6,28-49` → `src/ios/ios_main.mm:108-125` `QueueIosSession` → `CIosSession`，`src/ios/ios_main.h:48-62`）。结论口径沿用第 3 节决策 #4/#5：设置以 ABI 为唯一真值、壳只存 UI 偏好；建议进 ABI 的一律走设置快照尾部追加（第 2 节：尾追加兼容、不 bump），字符串项需在后续设计里定长数组或复用命令 `utf8_value` 载荷，本节不定案。
+
+| 参数 | 当前归属层 | 建议归属 | 理由 |
+|---|---|---|---|
+| 玩家名 `playerName`（`cl_name`） | 平台会话参数三端各存一份：Android `LobbyStores`→`ClientSession.java:14`；Harmony want→`session.cpp` 字符串参； iOS `UserDefaults`（`LobbyApp.swift:35,1026`，截 15 字） | ABI 设置尾字段（字符串） | 引擎会话真值，三端重复截断/校验 `MAX_NAME_LENGTH`；决策 #4 已点名冻结前盘点 |
+| 玩家战队 `playerClan`（`cl_clan`） | 同上：Android `:15`、Harmony 字符串参、iOS `:36,1027`（截 11 字）。注：iOS/Harmony 跟随会话无 follow clan 字段，Android 有 `session.followClan`（`:9`） | ABI 设置尾字段（字符串） | 与玩家名同路径；follow clan 属会话目标（见末行），不要混进设置真值 |
+| 他人皮肤来源 `skinSource`（0–3） | Android `ClientSession.java:16`、Harmony `session.cpp` 第 10 参（校验 0–3）、iOS `UserDefaults`+`LobbyApp.swift:37,1028` | ABI 设置尾字段（int） | 决定引擎是否/向何处下载他人皮肤，壳不应各存一份语义；决策 #4 点名 |
+| 自定义皮肤 URL `skinUrl` | 三端会话字符串参（Android `:17`、Harmony 默认 `https://skins.ddnet.org/skin/`、iOS `LobbyApp.swift:38`），仅 `skinSource==3` 时有意义 | ABI 设置尾字段（字符串，与上一行成对） | 与来源同一真值面；拆开存必然漂移 |
+| 主音量 `snd_volume_global` | 仅 Android：`GAME_OPTIONS` wire 11（`GamePreferences.kt` MainVolume，默认 30）经 `LobbyStores` 持久化；Harmony/iOS 会话无此参、走引擎默认 | ABI 设置尾字段（int）+ 命令 | 引擎配置真值；缺失端目前是「未实现」而非平台差异 |
+| 环境音量 `snd_volume_ambient` | 仅 Android wire 12（默认 100），余同上 | ABI 设置尾字段（int）+ 命令 | 同上 |
+| 音效音量 `snd_volume_effect` | 仅 Android wire 13（默认 100），余同上 | ABI 设置尾字段（int）+ 命令 | 同上 |
+| 界面音量 `snd_volume_ui` | 仅 Android wire 14（默认 100），余同上 | ABI 设置尾字段（int）+ 命令 | 同上；横屏静音快捷开关（`QM_MOBILE_QUICK_MUTE`）会改 `snd_volume`，收敛后以 ABI 为准 |
+| 语言 `languageFile`（`cl_languagefile`） | Android `ClientSession.java:18`（含 `resolveGameLanguage` 系统语言解析）、Harmony `session.cpp` 字符串参 + `Index.ets:293,905`；iOS 会话无此参 | ABI 设置尾字段（字符串）；可选语言枚举/系统解析留壳 UI 层 | 存储值是引擎真值应收敛；「列出候选语言、system→文件」是展示辅助，留壳 |
+| 图形后端 `backend`（`gfx_backend`，Vulkan/GLES） | 仅 Android `ClientSession.java:19` 字符串；Harmony/iOS 无（iOS 桥只有状态回读 `backend`，无入参） | ABI 设置尾字段（字符串或枚举）；可选后端集合按平台在壳侧过滤 | 生效时机为下次会话，与设置快照次次生效模型一致；可选值是平台能力，过滤留壳、存值进 ABI |
+| 渲染帧率上限 `frame_rate`/`RenderFps` | 已在 ABI：`QmSpectatorSettingsSnapshot.frame_rate` + `SET_FRAME_RATE` 命令（`spectator_api.h` 设置组）。但仍三路并存：Android 另走 `GAME_OPTIONS` wire 16、Harmony/iOS 走会话参数（30–240 clamp；iOS 另按屏幕最大 fps 取档） | 已在 ABI，仅收敛：删除会话拼参与 Android wire 16 双写，壳只读快照、只写命令 | 决策 #4：帧率以 ABI 为唯一真值；档位候选（屏幕刷新率）留壳计算后写入 |
+| 自动观战 `auto_spectate` | 已在 ABI（快照 + `SET_AUTO_SPECTATE`），同时 Android/Harmony/iOS 会话参数各存一份（iOS `UserDefaults:autoSpectate`） | 已在 ABI，仅收敛：删会话参数与壳存储 | 同上，决策 #4 点名 |
+| 隐藏 HUD `hide_hud` | 已在 ABI（快照 + `SET_HIDE_HUD`），三端会话参数并存（iOS `hideHud`） | 已在 ABI，仅收敛 | 同上 |
+| 垂直同步 `vsync`（`gfx_vsync`） | 已在 ABI（快照 + `SET_VSYNC`），三端会话参数并存（iOS `vsync`） | 已在 ABI，仅收敛 | 同上；Android 不主动请求屏幕刷新率的既有不变量不受影响（此项只是渲染同步开关） |
+| 自动录制 `cl_auto_demo_record` | 仅 Android `GAME_OPTIONS` wire 9（默认 1）；Harmony/iOS 无会话参 | ABI 设置尾字段（int）+ 命令 | 引擎配置真值，缺失端属未实现而非平台差异；与回放保留上限成对收敛 |
+| 自动录制保留上限 `cl_auto_demo_max` | 仅 Android wire 10（默认 20，1–1000）；余同上 | ABI 设置尾字段（int）+ 命令 | 同上 |
+| 观战画面开关组：显示 FPS、昵称牌、战队名牌、他人钩索辅助线、非同队玩家（0/1/2）、聊天框、击杀提示、地图高细节、MOTD | 仅 Android `GAME_OPTIONS` wire 1–8、15（`cl_showfps`、`cl_nameplates(_clan)`、`cl_show_guide`、`cl_show_others`、`cl_show_chat`、`cl_show_killfeed`、`gfx_high_detail` 等）；Harmony/iOS 无会话参 | ABI 设置尾字段（每项一 int，保留 `show_others` 三态域）+ 命令 | 与音量/自动录制同源同问题：Android 独有编码、其余端走默认；整组按引擎 `cl_*`/`gfx_*` 配置收敛，不逐项另设平台例外 |
+| 禅模式 `zen`（`QM_MOBILE_QUICK_ZEN`） | 不在 ABI：引擎移动层会话内状态 `s_Zen`（`mobile_spectator.cpp`），Android 横屏快捷设置经 `nativeQuickSettings` 切换；iOS/Harmony 浮层无此项；不持久化、随会话结束消失 | 保留平台层 | 会话内临时显隐模式、无跨会话真值，与上行持久设置不是一类；若将来要持久化再立项进尾字段 |
+| 面板不透明度 `panelOpacity` | 仅 Android：`ClientSession.java:22` + 浮层滑杆，`nativeSetPanelOpacity`→`QmMobileSetPanelOpacity`（移动层，不经 spectator_api） | 保留平台层 | 纯浮层渲染 alpha、无引擎配置语义，属决策「无业务语义的最小缓存/UI 偏好」 |
+| 主题模式 / 动态颜色 / 强调色 | Android `ClientSession.java:23-25` 常量键 + `LobbyStores`；各端本地存储，iOS 决策已定 `UserDefaults` 只存这类 UI 偏好 | 保留平台层 | 大厅外壳外观，不进会话、不影响引擎画面 |
+| 管理台复用令牌 `adminToken` | 仅 Android Intent extra（`ClientSession.java:21`），交给浮层 `LiveAdminProvider` 复用大厅 RCON 连接 | 保留平台层 | 凭证而非设置，禁止进设置快照；正确通路是 RCON 会话本身 |
+| 服务器 / 跟随目标 / demo 路径（会话目标三元组） | 平台启动传输面：Android Intent、Harmony want→`prepareSession`、iOS `EngineLaunch` 回调；iOS/Harmony 无 follow clan，Android 有 | 保留平台层传输，语义走已有 ABI：`spectate_session_start(server, follow_name, follow_clan)` 已带目标参数（决策 #5） | 这是「去哪」不是「设置真值」；进程边界决定平台层必须搬运，壳层删的是参数拼装与设置混存，不是启动参数本身 |
+
+建议进 ABI 设置尾字段的参数（一行清单）：玩家名、玩家战队、皮肤来源、自定义皮肤 URL、音量四项、语言、图形后端、自动录制、自动录制上限、画面开关组九项；帧率/自动观战/隐藏 HUD/垂直同步已在 ABI，只删壳层真值与会话双写。
+
+保留在平台层（一行清单）：禅模式、面板不透明度、主题三项、adminToken、服务器/跟随/demo 会话目标传输。

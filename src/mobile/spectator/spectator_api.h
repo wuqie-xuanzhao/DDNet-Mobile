@@ -109,6 +109,8 @@ typedef struct QmSpectatorSettingsSnapshot
 {
 	uint32_t struct_size;
 	uint32_t abi_version;
+	/* Equal to the previous snapshot's revision means no observable change
+	 * (data or state) since then; the shell may skip parsing/rebuilding. */
 	uint64_t revision;
 	int32_t frame_rate;
 	uint32_t auto_spectate;
@@ -163,6 +165,12 @@ typedef struct QmSpectatorServerBrowserSnapshot
 {
 	uint32_t struct_size;
 	uint32_t abi_version;
+	/* Equal to the previous snapshot's revision means no observable change
+	 * (data or state) since then; the shell may skip parsing/rebuilding but
+	 * must still read `loading` to exit polling. Current producer note: the
+	 * exposed revision is the state counter (loading/completion transitions,
+	 * CQmServerBrowserService::m_StateRevision), while an internal data
+	 * counter (m_DataRevision) tracks payload replacements separately. */
 	uint64_t revision;
 	/* Points into the handle's immutable snapshot storage. The pointer is
 	 * valid until the next call to qm_spectator_server_browser_snapshot. */
@@ -189,6 +197,9 @@ typedef struct QmSpectatorFriendsSnapshot
 {
 	uint32_t struct_size;
 	uint32_t abi_version;
+	/* Equal to the previous snapshot's revision means no observable change
+	 * (data or state) since then; the shell may skip parsing/rebuilding but
+	 * must still read `loading` to exit polling. */
 	uint64_t revision;
 	/* Points into the handle's immutable snapshot storage. The pointer is
 	 * valid until the next call to qm_spectator_friends_snapshot. */
@@ -201,6 +212,8 @@ typedef struct QmSpectatorSpectateSessionSnapshot
 {
 	uint32_t struct_size;
 	uint32_t abi_version;
+	/* Equal to the previous snapshot's revision means no observable change
+	 * (data or state) since then; the shell may skip parsing/rebuilding. */
 	uint64_t revision;
 	uint32_t state;
 	uint32_t flags;
@@ -213,6 +226,8 @@ typedef struct QmSpectatorRconSessionSnapshot
 {
 	uint32_t struct_size;
 	uint32_t abi_version;
+	/* Equal to the previous snapshot's revision means no observable change
+	 * (data or state) since then; the shell may skip parsing/rebuilding. */
 	uint64_t revision;
 	uint32_t state;
 	uint32_t connected;
@@ -234,6 +249,8 @@ typedef struct QmSpectatorRconPlayersSnapshot
 {
 	uint32_t struct_size;
 	uint32_t abi_version;
+	/* Equal to the previous snapshot's revision means no observable change
+	 * (data or state) since then; the shell may skip parsing/rebuilding. */
 	uint64_t revision;
 	QmSpectatorRconPlayer *players;
 	uint32_t capacity;
@@ -242,6 +259,7 @@ typedef struct QmSpectatorRconPlayersSnapshot
 	uint32_t reserved;
 } QmSpectatorRconPlayersSnapshot;
 
+/* Version handshake: shells must call this, verify abi_version, and reject mismatches; never keep a separate authoritative version copy in the shell (see ABI evolution decision doc, section 3). */
 QmSpectatorStatus qm_spectator_get_version(QmSpectatorVersion *p_out);
 QmSpectatorStatus qm_spectator_create(QmSpectator **pp_out);
 void qm_spectator_destroy(QmSpectator *p_self);
@@ -285,6 +303,7 @@ QmSpectatorStatus qm_spectator_friends_remove(QmSpectator *p_self, const char *p
 QmSpectatorStatus qm_spectator_friends_set_pinned(QmSpectator *p_self, const char *p_name, const char *p_clan, uint32_t pinned);
 
 /* SpectateSession */
+/* Spectate session: shells must go through these functions as the single source of truth and must not keep their own authoritative copy in the shell (see ABI evolution decision doc, section 3). */
 QmSpectatorStatus qm_spectator_spectate_session_snapshot(const QmSpectator *p_self, QmSpectatorSpectateSessionSnapshot *p_out);
 /* START accepts the server address in utf8_value. Use the explicit start
  * function when a follow target is needed. STOP is idempotent. */
@@ -293,6 +312,7 @@ QmSpectatorStatus qm_spectator_spectate_session_start(QmSpectator *p_self, const
 QmSpectatorStatus qm_spectator_spectate_session_stop(QmSpectator *p_self);
 
 /* Settings */
+/* Settings: shells must go through these functions as the single source of truth and must not keep their own authoritative copy in the shell (see ABI evolution decision doc, section 3). */
 QmSpectatorStatus qm_spectator_settings_snapshot(const QmSpectator *p_self, QmSpectatorSettingsSnapshot *p_out);
 QmSpectatorStatus qm_spectator_settings_command(QmSpectator *p_self, const QmSpectatorCommand *p_command);
 
