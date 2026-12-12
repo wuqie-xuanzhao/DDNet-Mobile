@@ -90,7 +90,7 @@ private fun sanitizeRconError(raw: String, secret: String): String {
 
 private suspend fun readRconError(secret: String): String = withContext(Dispatchers.IO) {
 	sanitizeRconError(
-		runCatching { SpectatorNative.rconLastError() }.getOrDefault(""),
+		runCatching { SpectatorNative.rconAdminSnapshot()?.lastError }.getOrDefault(null).orEmpty(),
 		secret,
 	)
 }
@@ -153,7 +153,8 @@ internal fun AdminWorkspace(
 	var cancelRequested by remember { mutableStateOf(false) }
 	var sessionId by remember { mutableIntStateOf(0) }
 	var connectedAddress by remember { mutableStateOf("") }
-	var lastStatusRequestAt by remember { mutableLongStateOf(0L) }
+	// 玩家列表手动刷新计数：会话线程按秒自动刷新，这里只在用户点刷新/执行命令后递增一次。
+	var playersVersion by remember { mutableIntStateOf(0) }
 
 	var players by remember { mutableStateOf<List<SpectatorNative.RconPlayer>>(emptyList()) }
 	var playersComplete by remember { mutableStateOf(false) }
@@ -204,7 +205,7 @@ internal fun AdminWorkspace(
 		selectedPlayer = null
 		actionBusy = false
 		actionError = ""
-		lastStatusRequestAt = 0
+		playersVersion = 0
 		phase = AdminPhase.Connecting
 		sessionRunning = true
 		sessionId++
@@ -244,13 +245,8 @@ internal fun AdminWorkspace(
 	}
 
 	fun requestStatusNow() {
-		if(phase != AdminPhase.Connected) return
-		lastStatusRequestAt = SystemClock.elapsedRealtime()
-		scope.launch {
-			withContext(Dispatchers.IO) {
-				runCatching { SpectatorNative.rconStatus() }
-			}
-		}
+		// 玩家列表由会话线程按秒自动刷新，这里只需触发一次重读。
+		if(phase == AdminPhase.Connected) playersVersion++
 	}
 
 	fun sendCommand() {
@@ -286,15 +282,13 @@ internal fun AdminWorkspace(
 		scope.launch {
 			val result = withContext(Dispatchers.IO) {
 				runCatching {
-					if(!SpectatorNative.rconPlayers().containsPlayer(target)) 3
+					// 目标是否仍在列表以当前已渲染的 players 为准（同一状态源）。
+					if(!players.containsPlayer(target)) 3
 					else SpectatorNative.rconExecute(commandText)
 				}.getOrDefault(-1)
 			}
 			if(result == RCON_OK) {
-				lastStatusRequestAt = SystemClock.elapsedRealtime()
-				withContext(Dispatchers.IO) {
-					runCatching { SpectatorNative.rconStatus() }
-				}
+				playersVersion++
 				actionBusy = false
 				selectedPlayer = null
 				snackbarHostState.showSnackbar(successMessage)
@@ -398,7 +392,7 @@ internal fun AdminWorkspace(
 				statusDetail = "正在连接 $target…"
 
 				val connectResult = withContext(Dispatchers.IO) {
-					runCatching { SpectatorNative.rconConnect(target, 5_000) }.getOrDefault(-1)
+					runCatching { SpectatorNative.rconConnect(target, 5_000, "", secret) }.getOrDefault(-1)
 				}
 				if(connectResult != RCON_OK) {
 					phase = AdminPhase.Failed
@@ -407,12 +401,13 @@ internal fun AdminWorkspace(
 					return@withLock
 				}
 
-				val joinDeadline = SystemClock.elapsedRealtime() + 15_000
-				var ready = false
+				// 单循环：连接、鉴权（连接时已带密码，会话线程自动完成）与已连接刷新
+				// 共用一段状态处理；底层超时（15 秒）由会话线程自己判定，这里不再数时。
+				var authDone = false
 				var snapshotFailures = 0
 				while(isActive && !cancelRequested) {
 					val snapshot = withContext(Dispatchers.IO) {
-						runCatching { SpectatorNative.rconSnapshot() }.getOrNull()
+						runCatching { SpectatorNative.rconAdminSnapshot() }.getOrNull()
 					}
 					if(snapshot == null) {
 						snapshotFailures++
@@ -422,236 +417,69 @@ internal fun AdminWorkspace(
 							statusDetail = ""
 							return@withLock
 						}
-						delay(100)
+						delay(if(authDone) 250 else 100)
 						continue
 					}
 					snapshotFailures = 0
 					when(snapshot.state) {
 						SpectatorNative.RCON_STATE_CONNECTING -> {
 							phase = AdminPhase.Connecting
-							statusDetail = "正在向 $target 发起 UDP 连接…"
+							statusDetail = if(authDone) "连接状态恢复中…" else "正在向 $target 发起 UDP 连接…"
 						}
 						SpectatorNative.RCON_STATE_JOINING -> {
 							phase = AdminPhase.Joining
-							statusDetail = "连接已建立，正在加入服务器…"
-						}
-						SpectatorNative.RCON_STATE_READY,
-						SpectatorNative.RCON_STATE_AUTHENTICATED -> {
-							ready = true
-						}
-						SpectatorNative.RCON_STATE_AUTH_FAILED -> {
-							failSession(AdminPhase.AuthFailed, "服务器拒绝了管理员凭据。")
-							return@withLock
-						}
-						SpectatorNative.RCON_STATE_FAILED -> {
-							failSession(AdminPhase.Failed, "无法连接服务器。")
-							return@withLock
-						}
-						SpectatorNative.RCON_STATE_TIMEOUT -> {
-							failSession(AdminPhase.Timeout, "服务器连接超时。")
-							return@withLock
-						}
-						SpectatorNative.RCON_STATE_DISCONNECTED,
-						SpectatorNative.RCON_STATE_IDLE -> {
-							if(!cancelRequested) {
-								failSession(AdminPhase.Disconnected, "连接已被服务器关闭。")
-							} else {
-								phase = AdminPhase.Disconnected
-								statusDetail = "已取消连接。"
-							}
-							return@withLock
-						}
-					}
-					if(ready) break
-					if(SystemClock.elapsedRealtime() >= joinDeadline) {
-						failSession(AdminPhase.Timeout, "等待服务器加入超时（15 秒）。")
-						return@withLock
-					}
-					delay(100)
-				}
-				if(!ready) {
-					if(cancelRequested) {
-						phase = AdminPhase.Disconnected
-						statusDetail = "已取消连接。"
-					} else {
-						failSession(AdminPhase.Timeout, "等待服务器加入超时。")
-					}
-					return@withLock
-				}
-				if(cancelRequested) return@withLock
-
-				phase = AdminPhase.Authenticating
-				statusDetail = "正在提交管理员凭据…"
-				val authResult = withContext(Dispatchers.IO) {
-					runCatching { SpectatorNative.rconAuth("", secret) }.getOrDefault(-1)
-				}
-				if(authResult != RCON_OK) {
-					phase = AdminPhase.Failed
-					errorText = "无法提交鉴权：${rconResultLabel(authResult)}"
-					statusDetail = ""
-					return@withLock
-				}
-
-				val authDeadline = SystemClock.elapsedRealtime() + 15_000
-				var authenticated = false
-				snapshotFailures = 0
-				while(isActive && !cancelRequested) {
-					val snapshot = withContext(Dispatchers.IO) {
-						runCatching { SpectatorNative.rconSnapshot() }.getOrNull()
-					}
-					if(snapshot == null) {
-						snapshotFailures++
-						if(snapshotFailures >= 20) {
-							phase = AdminPhase.Failed
-							errorText = "无法读取 RCON 鉴权状态。"
-							statusDetail = ""
-							return@withLock
-						}
-						delay(100)
-						continue
-					}
-					snapshotFailures = 0
-					when(snapshot.state) {
-						SpectatorNative.RCON_STATE_AUTHENTICATED -> {
-							authenticated = true
-						}
-						SpectatorNative.RCON_STATE_AUTH_FAILED -> {
-							failSession(AdminPhase.AuthFailed, "管理员鉴权被服务器拒绝。")
-							return@withLock
-						}
-						SpectatorNative.RCON_STATE_FAILED -> {
-							failSession(AdminPhase.Failed, "鉴权过程中连接失败。")
-							return@withLock
-						}
-						SpectatorNative.RCON_STATE_TIMEOUT -> {
-							failSession(AdminPhase.Timeout, "等待鉴权结果超时。")
-							return@withLock
-						}
-						SpectatorNative.RCON_STATE_DISCONNECTED,
-						SpectatorNative.RCON_STATE_IDLE -> {
-							if(!cancelRequested) {
-								failSession(AdminPhase.Disconnected, "鉴权前连接已断开。")
-							} else {
-								phase = AdminPhase.Disconnected
-								statusDetail = "已取消鉴权。"
-							}
-							return@withLock
+							statusDetail = if(authDone) "连接状态恢复中…" else "连接已建立，正在加入服务器…"
 						}
 						SpectatorNative.RCON_STATE_READY,
 						SpectatorNative.RCON_STATE_AUTHENTICATING -> {
 							phase = AdminPhase.Authenticating
-							statusDetail = "等待服务器返回鉴权结果…"
+							statusDetail = if(authDone) "服务器正在重新鉴权，命令暂不可用…" else "等待服务器返回鉴权结果…"
 						}
-						SpectatorNative.RCON_STATE_CONNECTING,
-						SpectatorNative.RCON_STATE_JOINING -> {
-							phase = AdminPhase.Joining
-							statusDetail = "连接正在重新建立…"
-						}
-					}
-					if(authenticated) break
-					if(SystemClock.elapsedRealtime() >= authDeadline) {
-						failSession(AdminPhase.Timeout, "等待鉴权结果超时（15 秒）。")
-						return@withLock
-					}
-					delay(100)
-				}
-				if(!authenticated) {
-					if(cancelRequested) {
-						phase = AdminPhase.Disconnected
-						statusDetail = "已取消鉴权。"
-					} else {
-						failSession(AdminPhase.Timeout, "等待鉴权结果超时。")
-					}
-					return@withLock
-				}
-				if(cancelRequested) return@withLock
-
-				secret = ""
-				password = ""
-				authorized = true
-				phase = AdminPhase.Connected
-				statusDetail = ""
-				connectedAddress = withContext(Dispatchers.IO) {
-					runCatching { SpectatorNative.rconServerAddress() }.getOrDefault("")
-				}.ifBlank { target }
-
-				snapshotFailures = 0
-				while(isActive && !cancelRequested) {
-					val snapshot = withContext(Dispatchers.IO) {
-						runCatching { SpectatorNative.rconSnapshot() }.getOrNull()
-					}
-					if(snapshot == null) {
-						snapshotFailures++
-						if(snapshotFailures >= 20) {
-							phase = AdminPhase.Failed
-							errorText = "无法读取 RCON 会话状态。"
-							statusDetail = ""
-							return@withLock
-						}
-						delay(250)
-						continue
-					}
-					snapshotFailures = 0
-					when(snapshot.state) {
 						SpectatorNative.RCON_STATE_AUTHENTICATED -> {
-							if(phase != AdminPhase.Connected) {
-								phase = AdminPhase.Connected
-								statusDetail = ""
+							if(!authDone) {
+								authDone = true
+								secret = ""
+								password = ""
+								authorized = true
+								connectedAddress = snapshot.serverAddress.ifBlank { target }
 							}
-							val now = SystemClock.elapsedRealtime()
-							if(now - lastStatusRequestAt >= 1_000) {
-								lastStatusRequestAt = now
-								withContext(Dispatchers.IO) {
-									runCatching { SpectatorNative.rconStatus() }
-								}
-							}
-							val latestPlayers = withContext(Dispatchers.IO) {
-								runCatching { SpectatorNative.rconPlayers() }.getOrDefault(emptyList())
-							}
-							val complete = withContext(Dispatchers.IO) {
-								runCatching { SpectatorNative.rconPlayersComplete() }.getOrDefault(false)
-							}
-							val visiblePlayers = latestPlayers
+							phase = AdminPhase.Connected
+							statusDetail = ""
+							playersVersion
+							val visiblePlayers = snapshot.players
 								.filterNot { it.client.equals("connecting", ignoreCase = true) }
 								.sortedBy { it.id }
 							if(visiblePlayers != players) players = visiblePlayers
-							if(complete != playersComplete) playersComplete = complete
+							if(snapshot.playersComplete != playersComplete) playersComplete = snapshot.playersComplete
 							val chunk = withContext(Dispatchers.IO) {
 								runCatching { SpectatorNative.rconPollLog(8_192) }.getOrDefault("")
 							}
 							appendLog(chunk)
 						}
-						SpectatorNative.RCON_STATE_READY,
-						SpectatorNative.RCON_STATE_AUTHENTICATING -> {
-							phase = AdminPhase.Authenticating
-							statusDetail = "服务器正在重新鉴权，命令暂不可用…"
-						}
-						SpectatorNative.RCON_STATE_CONNECTING,
-						SpectatorNative.RCON_STATE_JOINING -> {
-							phase = AdminPhase.Joining
-							statusDetail = "连接状态恢复中…"
-						}
 						SpectatorNative.RCON_STATE_AUTH_FAILED -> {
-							failSession(AdminPhase.AuthFailed, "服务器重新鉴权失败。")
+							failSession(AdminPhase.AuthFailed, if(authDone) "服务器重新鉴权失败。" else "管理员鉴权被服务器拒绝。")
 							return@withLock
 						}
 						SpectatorNative.RCON_STATE_FAILED -> {
-							failSession(AdminPhase.Failed, "RCON 连接失败。")
+							failSession(AdminPhase.Failed, if(authDone) "RCON 连接失败。" else "无法连接服务器。")
 							return@withLock
 						}
 						SpectatorNative.RCON_STATE_TIMEOUT -> {
-							failSession(AdminPhase.Timeout, "服务器响应超时。")
+							failSession(AdminPhase.Timeout, if(authDone) "服务器响应超时。" else "等待服务器加入超时。")
 							return@withLock
 						}
 						SpectatorNative.RCON_STATE_DISCONNECTED,
 						SpectatorNative.RCON_STATE_IDLE -> {
 							if(!cancelRequested) {
-								failSession(AdminPhase.Disconnected, "与服务器的连接已断开。")
+								failSession(AdminPhase.Disconnected, if(authDone) "与服务器的连接已断开。" else "连接已被服务器关闭。")
+							} else {
+								phase = AdminPhase.Disconnected
+								statusDetail = if(authDone) "已断开连接。" else "已取消连接。"
 							}
 							return@withLock
 						}
 					}
-					delay(250)
+					delay(if(authDone) 250 else 100)
 				}
 				if(cancelRequested) {
 					phase = AdminPhase.Disconnected

@@ -19,7 +19,7 @@
 #include <utility>
 #include <vector>
 
-static_assert(QM_SPECTATOR_ABI_VERSION == 3, "The mobile spectator C ABI version must be bumped deliberately");
+static_assert(QM_SPECTATOR_ABI_VERSION == 4, "The mobile spectator C ABI version must be bumped deliberately");
 
 namespace
 {
@@ -751,7 +751,7 @@ TEST(MobileSpectator, AbiVersionAndSettingsApplyRoundTrip)
 	QmSpectatorVersion Version{};
 	Version.struct_size = sizeof(Version);
 	ASSERT_EQ(qm_spectator_get_version(&Version), QM_SPECTATOR_STATUS_OK);
-	EXPECT_EQ(Version.abi_version, 3u);
+	EXPECT_EQ(Version.abi_version, 4u);
 	EXPECT_EQ(qm_spectator_get_version(nullptr), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
 
 	QmSpectator *pHandle = nullptr;
@@ -908,4 +908,34 @@ TEST(MobileSpectator, DragSmootherRejectsNonFiniteInput)
 	EXPECT_FLOAT_EQ(Dx, 0.0f);
 	EXPECT_FLOAT_EQ(Dy, 0.0f);
 	EXPECT_TRUE(Smoother.Settled());
+}
+
+TEST(MobileSpectator, AbiRconAdminSnapshotAndConnectValidation)
+{
+	QmSpectator *pHandle = nullptr;
+	ASSERT_EQ(qm_spectator_create(&pHandle), QM_SPECTATOR_STATUS_OK);
+	ASSERT_NE(pHandle, nullptr);
+
+	// 未连接时一致快照可读：Idle、玩家为空、complete 为假。
+	QmSpectatorRconSessionSnapshot Session{};
+	Session.struct_size = sizeof(Session);
+	QmSpectatorRconPlayer Players[4];
+	QmSpectatorRconPlayersSnapshot PlayersSnapshot{};
+	PlayersSnapshot.struct_size = sizeof(PlayersSnapshot);
+	PlayersSnapshot.players = Players;
+	PlayersSnapshot.capacity = 4;
+	ASSERT_EQ(qm_spectator_rcon_session_admin_snapshot(pHandle, &Session, &PlayersSnapshot), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Session.state, QM_SPECTATOR_RCON_STATE_IDLE);
+	EXPECT_EQ(PlayersSnapshot.player_count, 0u);
+	EXPECT_EQ(PlayersSnapshot.complete, 0u);
+	EXPECT_EQ(Session.revision, PlayersSnapshot.revision);
+
+	// 参数校验：空地址/坏超时/超长密码被拒，空快照双指针被拒。
+	EXPECT_EQ(qm_spectator_rcon_session_connect(pHandle, "", 5000, "", ""), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_rcon_session_connect(pHandle, "1.2.3.4:8303", 60001, "", ""), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_rcon_session_connect(pHandle, "1.2.3.4:8303", 5000, "", std::string(256, 'x').c_str()), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_rcon_session_admin_snapshot(pHandle, nullptr, nullptr), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_rcon_session_admin_snapshot(nullptr, &Session, &PlayersSnapshot), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+
+	qm_spectator_destroy(pHandle);
 }

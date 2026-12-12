@@ -25,6 +25,7 @@ namespace
 	// The C ABI fills caller-provided storage. Keep one buffer per UI thread so
 	// Swift can read the player list without allocating C memory itself.
 	thread_local std::vector<QmSpectatorRconPlayer> s_Players;
+	thread_local int s_PlayerCount = 0;
 
 } // namespace
 
@@ -43,25 +44,15 @@ void DDNetRconDestroy(void *pHandle)
 	qm_spectator_destroy(Handle(pHandle));
 }
 
-int DDNetRconConnect(void *pHandle, const char *pAddress, int TimeoutMs)
+int DDNetRconConnect(void *pHandle, const char *pAddress, int TimeoutMs, const char *pPassword)
 {
 	return static_cast<int>(qm_spectator_rcon_session_connect(Handle(pHandle), pAddress,
-		TimeoutMs > 0 ? static_cast<uint32_t>(TimeoutMs) : 0));
-}
-
-int DDNetRconAuth(void *pHandle, const char *pPassword)
-{
-	return static_cast<int>(qm_spectator_rcon_session_auth(Handle(pHandle), "", pPassword));
+		TimeoutMs > 0 ? static_cast<uint32_t>(TimeoutMs) : 0, "", pPassword));
 }
 
 int DDNetRconExecute(void *pHandle, const char *pCommand)
 {
 	return static_cast<int>(qm_spectator_rcon_session_execute(Handle(pHandle), pCommand));
-}
-
-int DDNetRconStatus(void *pHandle)
-{
-	return static_cast<int>(qm_spectator_rcon_session_status(Handle(pHandle)));
 }
 
 int DDNetRconDisconnect(void *pHandle)
@@ -70,11 +61,25 @@ int DDNetRconDisconnect(void *pHandle)
 }
 
 int DDNetRconSnapshot(void *pHandle, int *pState, int *pConnected, char *pAddress, int AddressCapacity,
-	char *pError, int ErrorCapacity, uint64_t *pRevision)
+	char *pError, int ErrorCapacity, uint64_t *pRevision, int *pComplete)
 {
 	QmSpectatorRconSessionSnapshot Snapshot{};
 	Snapshot.struct_size = sizeof(Snapshot);
-	const QmSpectatorStatus Status = qm_spectator_rcon_session_snapshot(Handle(pHandle), &Snapshot);
+	if(s_Players.size() < 64)
+		s_Players.resize(64);
+	QmSpectatorRconPlayersSnapshot PlayersSnapshot{};
+	PlayersSnapshot.struct_size = sizeof(PlayersSnapshot);
+	PlayersSnapshot.players = s_Players.data();
+	PlayersSnapshot.capacity = static_cast<uint32_t>(s_Players.size());
+	QmSpectatorStatus Status = qm_spectator_rcon_session_admin_snapshot(Handle(pHandle), &Snapshot, &PlayersSnapshot);
+	if(Status == QM_SPECTATOR_STATUS_OK && PlayersSnapshot.player_count > PlayersSnapshot.capacity)
+	{
+		s_Players.resize(PlayersSnapshot.player_count);
+		PlayersSnapshot.players = s_Players.data();
+		PlayersSnapshot.capacity = static_cast<uint32_t>(s_Players.size());
+		PlayersSnapshot.struct_size = sizeof(PlayersSnapshot);
+		Status = qm_spectator_rcon_session_admin_snapshot(Handle(pHandle), &Snapshot, &PlayersSnapshot);
+	}
 	if(Status != QM_SPECTATOR_STATUS_OK)
 		return static_cast<int>(Status);
 	if(pState != nullptr)
@@ -83,6 +88,9 @@ int DDNetRconSnapshot(void *pHandle, int *pState, int *pConnected, char *pAddres
 		*pConnected = static_cast<int>(Snapshot.connected);
 	if(pRevision != nullptr)
 		*pRevision = Snapshot.revision;
+	s_PlayerCount = static_cast<int>(PlayersSnapshot.player_count);
+	if(pComplete != nullptr)
+		*pComplete = static_cast<int>(PlayersSnapshot.complete);
 	CopyOut(Snapshot.server_address, pAddress, AddressCapacity);
 	CopyOut(Snapshot.last_error, pError, ErrorCapacity);
 	return 0;
@@ -101,39 +109,21 @@ int DDNetRconPollLog(void *pHandle, char *pOut, int Capacity, int *pLength, int 
 	return static_cast<int>(Status);
 }
 
+// 玩家列表读上一次 DDNetRconSnapshot 填进缓存的同一份数据，不再单独取快照。
 int DDNetRconPlayers(void *pHandle, int *pCount, int *pComplete)
 {
-	if(pHandle == nullptr || pCount == nullptr)
+	(void)pHandle;
+	(void)pComplete;
+	if(pCount == nullptr)
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	if(s_Players.size() < 64)
-		s_Players.resize(64);
-	QmSpectatorRconPlayersSnapshot Snapshot{};
-	Snapshot.struct_size = sizeof(Snapshot);
-	Snapshot.players = s_Players.data();
-	Snapshot.capacity = static_cast<uint32_t>(s_Players.size());
-	QmSpectatorStatus Status = qm_spectator_rcon_session_players_snapshot(Handle(pHandle), &Snapshot);
-	if(Status != QM_SPECTATOR_STATUS_OK)
-		return static_cast<int>(Status);
-	if(Snapshot.player_count > Snapshot.capacity)
-	{
-		s_Players.resize(Snapshot.player_count);
-		Snapshot.players = s_Players.data();
-		Snapshot.capacity = static_cast<uint32_t>(s_Players.size());
-		Snapshot.struct_size = sizeof(Snapshot);
-		Status = qm_spectator_rcon_session_players_snapshot(Handle(pHandle), &Snapshot);
-		if(Status != QM_SPECTATOR_STATUS_OK)
-			return static_cast<int>(Status);
-	}
-	*pCount = static_cast<int>(Snapshot.player_count);
-	if(pComplete != nullptr)
-		*pComplete = static_cast<int>(Snapshot.complete);
+	*pCount = s_PlayerCount;
 	return 0;
 }
 
 int DDNetRconPlayerAt(void *pHandle, int Index, int *pId, char *pName, int NameCapacity,
 	char *pAddress, int AddressCapacity, char *pClient, int ClientCapacity, int *pFlags)
 {
-	if(pHandle == nullptr || Index < 0 || static_cast<size_t>(Index) >= s_Players.size())
+	if(pHandle == nullptr || Index < 0 || Index >= s_PlayerCount)
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	const QmSpectatorRconPlayer &Player = s_Players[static_cast<size_t>(Index)];
 	if(pId != nullptr)

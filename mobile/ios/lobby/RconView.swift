@@ -87,23 +87,14 @@ final class RconModel: ObservableObject {
         errorText = ""
         log.removeAll()
         players.removeAll()
-        let status = DDNetRconConnect(handle, address, 5000)
+        // 连接时带密码，会话线程在 Ready 后自动鉴权，不再需要单独登录一步。
+        let status = DDNetRconConnect(handle, address, 5000, password)
         if status != 0 { errorText = "连接请求失败（\(status)）" }
     }
 
-    func auth() {
-        guard let handle else { return }
-        let status = DDNetRconAuth(handle, password)
-        if status != 0 { errorText = "登录请求被拒绝（\(status)）" }
-    }
-
     func refreshPlayers() {
-        guard let handle else { return }
-        _ = DDNetRconStatus(handle)
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 700_000_000)
-            loadPlayers()
-        }
+        // 玩家列表由会话线程按秒自动刷新；手动刷新只需立刻取一次快照（含玩家）。
+        poll()
     }
 
     func execute(_ command: String) {
@@ -124,7 +115,8 @@ final class RconModel: ObservableObject {
         var addressBuffer = [CChar](repeating: 0, count: 256)
         var errorBuffer = [CChar](repeating: 0, count: 256)
         var newRevision: UInt64 = 0
-        _ = DDNetRconSnapshot(handle, &newState, &newConnected, &addressBuffer, 256, &errorBuffer, 256, &newRevision)
+        var newComplete: Int32 = 0
+        _ = DDNetRconSnapshot(handle, &newState, &newConnected, &addressBuffer, 256, &errorBuffer, 256, &newRevision, &newComplete)
         revision = newRevision
         state = newState
         connected = newConnected != 0
@@ -133,8 +125,8 @@ final class RconModel: ObservableObject {
         if newState == RconState.authenticated {
             if lastState != newState {
                 errorText = ""
-                refreshPlayers()
             }
+            loadPlayers()
         } else if newState == RconState.authFailed
             || newState == RconState.failed
             || newState == RconState.timeout {
@@ -242,10 +234,8 @@ struct RconView: View {
                 SecureField("RCON 密码", text: $model.password)
             }
             Section {
-                Button("连接") { model.connect() }
+                Button("连接并登录") { model.connect() }
                     .disabled(!model.canConnect || model.connected)
-                Button("登录") { model.auth() }
-                    .disabled(model.state != RconState.ready)
                 LabeledContent("状态", value: model.stateText)
                 if !model.errorText.isEmpty {
                     Text(model.errorText).foregroundStyle(.red)

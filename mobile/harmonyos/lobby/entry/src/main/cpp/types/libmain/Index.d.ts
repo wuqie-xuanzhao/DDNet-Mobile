@@ -53,6 +53,8 @@ export interface RconSnapshot {
   revision: number;
   address: string;
   lastError: string;
+  playersComplete: boolean;
+  players: RconPlayer[];
 }
 
 export interface RconPlayer {
@@ -63,15 +65,11 @@ export interface RconPlayer {
   client: string;
 }
 
-export const rconConnect: (address: string, timeoutMs: number) => number;
-export const rconAuth: (username: string, password: string) => number;
+export const rconConnect: (address: string, timeoutMs: number, username: string, password: string) => number;
 export const rconExecute: (command: string) => number;
-export const rconStatus: () => number;
 export const rconDisconnect: () => number;
 export const rconSnapshot: () => RconSnapshot;
 export const rconPollLog: (maxBytes: number) => string;
-export const rconPlayers: () => RconPlayer[];
-export const rconPlayersComplete: () => boolean;
 export const consumeSpectatorMenuRequest: () => boolean;
 export const spectatorMenuAction: (action: number) => void;
 export const spectatorMenuServerAddress: () => string;

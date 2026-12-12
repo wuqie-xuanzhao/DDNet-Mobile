@@ -130,17 +130,21 @@ static napi_value GetAbiVersion(napi_env Env, napi_callback_info Info)
 
 static napi_value RconConnect(napi_env Env, napi_callback_info Info)
 {
-	napi_value aArguments[2];
-	size_t Count = 2;
-	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 2)
+	napi_value aArguments[4];
+	size_t Count = 4;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 4)
 	{
-		napi_throw_type_error(Env, nullptr, "Expected a server address and timeout");
+		napi_throw_type_error(Env, nullptr, "Expected address, timeout, username and password");
 		return nullptr;
 	}
 	std::string Address;
+	std::string Username;
+	std::string Password;
 	int32_t Timeout = 0;
 	if(!GetStringArgument(Env, aArguments[0], &Address, 255) || Address.empty() ||
-		napi_get_value_int32(Env, aArguments[1], &Timeout) != napi_ok || Timeout <= 0 || Timeout > 60000)
+		napi_get_value_int32(Env, aArguments[1], &Timeout) != napi_ok || Timeout <= 0 || Timeout > 60000 ||
+		!GetStringArgument(Env, aArguments[2], &Username, 64) ||
+		!GetStringArgument(Env, aArguments[3], &Password, 256))
 	{
 		napi_throw_type_error(Env, nullptr, "Invalid RCON connection parameters");
 		return nullptr;
@@ -151,32 +155,7 @@ static napi_value RconConnect(napi_env Env, napi_callback_info Info)
 		napi_throw_error(Env, nullptr, "RCON session unavailable");
 		return nullptr;
 	}
-	return MakeInt32(Env, static_cast<int32_t>(qm_spectator_rcon_session_connect(pHandle, Address.c_str(), static_cast<uint32_t>(Timeout))));
-}
-
-static napi_value RconAuth(napi_env Env, napi_callback_info Info)
-{
-	napi_value aArguments[2];
-	size_t Count = 2;
-	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 2)
-	{
-		napi_throw_type_error(Env, nullptr, "Expected a username and password");
-		return nullptr;
-	}
-	std::string Username, Password;
-	if(!GetStringArgument(Env, aArguments[0], &Username, 64) ||
-		!GetStringArgument(Env, aArguments[1], &Password, 256))
-	{
-		napi_throw_type_error(Env, nullptr, "Invalid RCON credentials");
-		return nullptr;
-	}
-	QmSpectator *pHandle = RconSpectator();
-	if(pHandle == nullptr)
-	{
-		napi_throw_error(Env, nullptr, "RCON session unavailable");
-		return nullptr;
-	}
-	const QmSpectatorStatus Status = qm_spectator_rcon_session_auth(pHandle, Username.c_str(), Password.c_str());
+	const QmSpectatorStatus Status = qm_spectator_rcon_session_connect(pHandle, Address.c_str(), static_cast<uint32_t>(Timeout), Username.c_str(), Password.c_str());
 	std::memset(Password.data(), 0, Password.size());
 	return MakeInt32(Env, static_cast<int32_t>(Status));
 }
@@ -203,23 +182,6 @@ static napi_value RconExecute(napi_env Env, napi_callback_info Info)
 		return nullptr;
 	}
 	return MakeInt32(Env, static_cast<int32_t>(qm_spectator_rcon_session_execute(pHandle, Command.c_str())));
-}
-
-static napi_value RconStatus(napi_env Env, napi_callback_info Info)
-{
-	size_t Count = 0;
-	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
-	{
-		napi_throw_type_error(Env, nullptr, "Expected no arguments");
-		return nullptr;
-	}
-	QmSpectator *pHandle = RconSpectator();
-	if(pHandle == nullptr)
-	{
-		napi_throw_error(Env, nullptr, "RCON session unavailable");
-		return nullptr;
-	}
-	return MakeInt32(Env, static_cast<int32_t>(qm_spectator_rcon_session_status(pHandle)));
 }
 
 static napi_value RconDisconnect(napi_env Env, napi_callback_info Info)
@@ -254,25 +216,54 @@ static napi_value RconSnapshot(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "Expected no arguments");
 		return nullptr;
 	}
-	QmSpectatorRconSessionSnapshot Snapshot{};
-	Snapshot.struct_size = sizeof(Snapshot);
+	QmSpectatorRconSessionSnapshot Session{};
+	Session.struct_size = sizeof(Session);
+	std::vector<QmSpectatorRconPlayer> Players(256);
+	QmSpectatorRconPlayersSnapshot PlayersSnapshot{};
+	PlayersSnapshot.struct_size = sizeof(PlayersSnapshot);
+	PlayersSnapshot.players = Players.data();
+	PlayersSnapshot.capacity = static_cast<uint32_t>(Players.size());
 	QmSpectator *pHandle = RconSpectator();
 	const QmSpectatorStatus Status = pHandle != nullptr ?
-						 qm_spectator_rcon_session_snapshot(pHandle, &Snapshot) :
+						 qm_spectator_rcon_session_admin_snapshot(pHandle, &Session, &PlayersSnapshot) :
 						 QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	napi_value Object;
 	napi_create_object(Env, &Object);
 	napi_value Value;
 	napi_create_int32(Env, static_cast<int32_t>(Status), &Value);
 	napi_set_named_property(Env, Object, "status", Value);
-	napi_create_int32(Env, static_cast<int32_t>(Snapshot.state), &Value);
+	napi_create_int32(Env, static_cast<int32_t>(Session.state), &Value);
 	napi_set_named_property(Env, Object, "state", Value);
-	napi_get_boolean(Env, Snapshot.connected, &Value);
+	napi_get_boolean(Env, Session.connected, &Value);
 	napi_set_named_property(Env, Object, "connected", Value);
-	napi_create_double(Env, static_cast<double>(Snapshot.revision), &Value);
+	napi_create_double(Env, static_cast<double>(Session.revision), &Value);
 	napi_set_named_property(Env, Object, "revision", Value);
-	SetStringProperty(Env, Object, "address", Snapshot.server_address);
-	SetStringProperty(Env, Object, "lastError", Snapshot.last_error);
+	SetStringProperty(Env, Object, "address", Session.server_address);
+	SetStringProperty(Env, Object, "lastError", Session.last_error);
+	napi_get_boolean(Env, Status == QM_SPECTATOR_STATUS_OK && PlayersSnapshot.complete != 0, &Value);
+	napi_set_named_property(Env, Object, "playersComplete", Value);
+	napi_value Array;
+	napi_create_array(Env, &Array);
+	if(Status == QM_SPECTATOR_STATUS_OK)
+	{
+		const uint32_t PlayerCount = (std::min)(PlayersSnapshot.player_count, PlayersSnapshot.capacity);
+		uint32_t Index = 0;
+		for(uint32_t i = 0; i < PlayerCount; i++)
+		{
+			const QmSpectatorRconPlayer &Player = Players[i];
+			napi_value PlayerObject;
+			napi_create_object(Env, &PlayerObject);
+			napi_create_int32(Env, Player.id, &Value);
+			napi_set_named_property(Env, PlayerObject, "id", Value);
+			napi_create_uint32(Env, Player.flags, &Value);
+			napi_set_named_property(Env, PlayerObject, "flags", Value);
+			SetStringProperty(Env, PlayerObject, "name", Player.name);
+			SetStringProperty(Env, PlayerObject, "address", Player.address);
+			SetStringProperty(Env, PlayerObject, "client", Player.client);
+			napi_set_element(Env, Array, Index++, PlayerObject);
+		}
+	}
+	napi_set_named_property(Env, Object, "players", Array);
 	return Object;
 }
 
@@ -309,69 +300,6 @@ static napi_value RconPollLog(napi_env Env, napi_callback_info Info)
 	}
 	napi_create_string_utf8(Env, Buffer.data(), Length, &Result);
 	std::memset(Buffer.data(), 0, Buffer.size());
-	return Result;
-}
-
-static napi_value RconPlayers(napi_env Env, napi_callback_info Info)
-{
-	size_t Count = 0;
-	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
-	{
-		napi_throw_type_error(Env, nullptr, "Expected no arguments");
-		return nullptr;
-	}
-	napi_value Array;
-	napi_create_array(Env, &Array);
-	QmSpectator *pHandle = RconSpectator();
-	if(pHandle == nullptr)
-	{
-		return Array;
-	}
-	std::vector<QmSpectatorRconPlayer> Players(256);
-	QmSpectatorRconPlayersSnapshot Snapshot{};
-	Snapshot.struct_size = sizeof(Snapshot);
-	Snapshot.players = Players.data();
-	Snapshot.capacity = static_cast<uint32_t>(Players.size());
-	if(qm_spectator_rcon_session_players_snapshot(pHandle, &Snapshot) != QM_SPECTATOR_STATUS_OK)
-	{
-		return Array;
-	}
-	const uint32_t PlayerCount = (std::min)(Snapshot.player_count, Snapshot.capacity);
-	uint32_t Index = 0;
-	for(uint32_t i = 0; i < PlayerCount; i++)
-	{
-		const QmSpectatorRconPlayer &Player = Players[i];
-		napi_value Object;
-		napi_create_object(Env, &Object);
-		napi_value Value;
-		napi_create_int32(Env, Player.id, &Value);
-		napi_set_named_property(Env, Object, "id", Value);
-		napi_create_uint32(Env, Player.flags, &Value);
-		napi_set_named_property(Env, Object, "flags", Value);
-		SetStringProperty(Env, Object, "name", Player.name);
-		SetStringProperty(Env, Object, "address", Player.address);
-		SetStringProperty(Env, Object, "client", Player.client);
-		napi_set_element(Env, Array, Index++, Object);
-	}
-	return Array;
-}
-
-static napi_value RconPlayersComplete(napi_env Env, napi_callback_info Info)
-{
-	size_t Count = 0;
-	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
-	{
-		napi_throw_type_error(Env, nullptr, "Expected no arguments");
-		return nullptr;
-	}
-	QmSpectator *pHandle = RconSpectator();
-	QmSpectatorRconPlayersSnapshot Snapshot{};
-	Snapshot.struct_size = sizeof(Snapshot);
-	const bool Complete = pHandle != nullptr &&
-			      qm_spectator_rcon_session_players_snapshot(pHandle, &Snapshot) == QM_SPECTATOR_STATUS_OK &&
-			      Snapshot.complete != 0;
-	napi_value Result;
-	napi_get_boolean(Env, Complete, &Result);
 	return Result;
 }
 
@@ -1086,14 +1014,10 @@ static napi_value RegisterSession(napi_env Env, napi_value Exports)
 		{"setLobbyQuery", nullptr, LobbyQuerySet, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"friendsReplace", nullptr, FriendsReplace, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconConnect", nullptr, RconConnect, nullptr, nullptr, nullptr, napi_default, nullptr},
-		{"rconAuth", nullptr, RconAuth, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconExecute", nullptr, RconExecute, nullptr, nullptr, nullptr, napi_default, nullptr},
-		{"rconStatus", nullptr, RconStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconDisconnect", nullptr, RconDisconnect, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconSnapshot", nullptr, RconSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconPollLog", nullptr, RconPollLog, nullptr, nullptr, nullptr, napi_default, nullptr},
-		{"rconPlayers", nullptr, RconPlayers, nullptr, nullptr, nullptr, napi_default, nullptr},
-		{"rconPlayersComplete", nullptr, RconPlayersComplete, nullptr, nullptr, nullptr, napi_default, nullptr},
 	};
 	napi_define_properties(Env, Exports, std::size(aDescriptors), aDescriptors);
 	return Exports;

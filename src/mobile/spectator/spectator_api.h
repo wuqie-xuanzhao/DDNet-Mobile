@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define QM_SPECTATOR_ABI_VERSION 3u
+#define QM_SPECTATOR_ABI_VERSION 4u
 
 typedef struct QmSpectator QmSpectator;
 typedef struct QmSpectatorPingRequest QmSpectatorPingRequest;
@@ -295,14 +295,18 @@ QmSpectatorStatus qm_spectator_settings_snapshot(const QmSpectator *p_self, QmSp
 QmSpectatorStatus qm_spectator_settings_apply(QmSpectator *p_self, const QmSpectatorSettingsSnapshot *p_settings);
 
 /* RconSession */
-QmSpectatorStatus qm_spectator_rcon_session_snapshot(const QmSpectator *p_self, QmSpectatorRconSessionSnapshot *p_out);
-QmSpectatorStatus qm_spectator_rcon_session_connect(QmSpectator *p_self, const char *p_address, uint32_t timeout_ms);
-QmSpectatorStatus qm_spectator_rcon_session_auth(QmSpectator *p_self, const char *p_username, const char *p_password);
+/* Connect (with optional credentials) starts the session thread; when a
+ * password is given the session authenticates by itself once Ready.
+ * Empty username + password means "no credentials supplied yet". */
+QmSpectatorStatus qm_spectator_rcon_session_connect(QmSpectator *p_self, const char *p_address, uint32_t timeout_ms, const char *p_username, const char *p_password);
+/* One consistent read: session snapshot + players + complete, taken
+ * under a single lock. Either out-param may be null; at least one must
+ * be non-null. For players, the caller presets capacity/players as with
+ * the historical players snapshot. */
+QmSpectatorStatus qm_spectator_rcon_session_admin_snapshot(const QmSpectator *p_self, QmSpectatorRconSessionSnapshot *p_session, QmSpectatorRconPlayersSnapshot *p_players);
 QmSpectatorStatus qm_spectator_rcon_session_execute(QmSpectator *p_self, const char *p_command);
-QmSpectatorStatus qm_spectator_rcon_session_status(QmSpectator *p_self);
 QmSpectatorStatus qm_spectator_rcon_session_disconnect(QmSpectator *p_self);
 QmSpectatorStatus qm_spectator_rcon_session_poll_log(QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length, uint32_t *p_dropped);
-QmSpectatorStatus qm_spectator_rcon_session_players_snapshot(const QmSpectator *p_self, QmSpectatorRconPlayersSnapshot *p_out);
 
 #ifdef __cplusplus
 }

@@ -41,13 +41,27 @@ public:
 		std::string m_LastError;
 	};
 
+	// 一次拿全的管理视图：状态 + 玩家列表 + 完整性。三端壳的轮询循环只调
+	// 这一个接口，不再分别取 Snapshot()/Players()/PlayersComplete。
+	struct SAdminView
+	{
+		SSnapshot m_Snapshot;
+		std::vector<SPlayer> m_Players;
+		bool m_PlayersComplete = false;
+	};
+	SAdminView AdminView() const;
+
 	CQmRconSession();
 	~CQmRconSession();
 
 	CQmRconSession(const CQmRconSession &) = delete;
 	CQmRconSession &operator=(const CQmRconSession &) = delete;
 
+	// 带密码连接：同一调用内登记凭据并请求鉴权，会话线程在 Ready 后自动发送
+	// （与 shells 分步调 Auth 等价，但不需要壳等 Ready）。Username 可为空串
+	// （官方服务端空用户名时校验默认 admin/mod/helper key）。
 	void Connect(const std::string &Address, uint32_t TimeoutMs);
+	void Connect(const std::string &Address, uint32_t TimeoutMs, const std::string &Username, const std::string &Password);
 	bool Auth(const std::string &Username, const std::string &Password);
 	bool Execute(const std::string &Command, bool CaptureStatus);
 	void Disconnect();
@@ -57,6 +71,8 @@ public:
 	size_t Players(std::vector<SPlayer> *pOut, bool *pComplete) const;
 
 private:
+	void SetCredentialsLocked(const std::string &Username, const std::string &Password);
+
 	struct SPendingCommand
 	{
 		std::string m_Text;
@@ -97,6 +113,7 @@ private:
 	bool m_StatusComplete = false;
 	bool m_StatusActive = false;
 	int64_t m_StatusLastLineTime = 0;
+	int64_t m_LastStatusRequestTime = 0;
 };
 
 #endif

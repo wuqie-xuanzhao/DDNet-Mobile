@@ -721,29 +721,63 @@ extern "C" QmSpectatorStatus qm_spectator_settings_apply(QmSpectator *p_self, co
 	return QM_SPECTATOR_STATUS_OK;
 }
 
-extern "C" QmSpectatorStatus qm_spectator_rcon_session_snapshot(const QmSpectator *p_self, QmSpectatorRconSessionSnapshot *p_out)
+extern "C" QmSpectatorStatus qm_spectator_rcon_session_admin_snapshot(const QmSpectator *p_self, QmSpectatorRconSessionSnapshot *p_session, QmSpectatorRconPlayersSnapshot *p_players)
 {
-	if(p_self == nullptr || p_out == nullptr || !BeginSnapshot(p_out))
+	if(p_self == nullptr || (p_session == nullptr && p_players == nullptr))
 	{
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
-
-	const CQmRconSession::SSnapshot Snapshot = p_self->Rcon.Snapshot();
-	p_out->revision = Snapshot.m_Revision;
-	p_out->state = static_cast<uint32_t>(Snapshot.m_State);
-	p_out->connected = Snapshot.m_Connected ? 1 : 0;
-	CopyString(p_out->server_address, Snapshot.m_ServerAddress);
-	CopyString(p_out->last_error, Snapshot.m_LastError);
+	if(p_session != nullptr && !BeginSnapshot(p_session))
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	if(p_players != nullptr && (!BeginSnapshot(p_players) || (p_players->capacity != 0 && p_players->players == nullptr)))
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	const CQmRconSession::SAdminView View = p_self->Rcon.AdminView();
+	if(p_session != nullptr)
+	{
+		p_session->revision = View.m_Snapshot.m_Revision;
+		p_session->state = static_cast<uint32_t>(View.m_Snapshot.m_State);
+		p_session->connected = View.m_Snapshot.m_Connected ? 1 : 0;
+		CopyString(p_session->server_address, View.m_Snapshot.m_ServerAddress);
+		CopyString(p_session->last_error, View.m_Snapshot.m_LastError);
+	}
+	if(p_players != nullptr)
+	{
+		p_players->revision = View.m_Snapshot.m_Revision;
+		p_players->player_count = static_cast<uint32_t>(View.m_Players.size());
+		p_players->complete = View.m_PlayersComplete ? 1 : 0;
+		p_players->reserved = 0;
+		const uint32_t CopyCount = (std::min)(p_players->capacity, p_players->player_count);
+		for(uint32_t i = 0; i < CopyCount; i++)
+		{
+			QmSpectatorRconPlayer &Out = p_players->players[i];
+			std::memset(&Out, 0, sizeof(Out));
+			Out.id = View.m_Players[i].m_Id;
+			Out.flags = View.m_Players[i].m_Flags;
+			CopyString(Out.name, View.m_Players[i].m_Name);
+			CopyString(Out.address, View.m_Players[i].m_Address);
+			CopyString(Out.client, View.m_Players[i].m_Client);
+		}
+	}
 	return QM_SPECTATOR_STATUS_OK;
 }
 
-extern "C" QmSpectatorStatus qm_spectator_rcon_session_connect(QmSpectator *p_self, const char *p_address, uint32_t timeout_ms)
+extern "C" QmSpectatorStatus qm_spectator_rcon_session_connect(QmSpectator *p_self, const char *p_address, uint32_t timeout_ms, const char *p_username, const char *p_password)
 {
 	if(p_self == nullptr || p_address == nullptr || p_address[0] == '\0')
 	{
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
 	if(std::strlen(p_address) >= 256)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	const char *pUsername = p_username != nullptr ? p_username : "";
+	const char *pPassword = p_password != nullptr ? p_password : "";
+	if(std::strlen(pUsername) >= 256 || std::strlen(pPassword) >= 256)
 	{
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
@@ -760,22 +794,8 @@ extern "C" QmSpectatorStatus qm_spectator_rcon_session_connect(QmSpectator *p_se
 	{
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
-	p_self->Rcon.Connect(ServerAddress, timeout_ms);
+	p_self->Rcon.Connect(ServerAddress, timeout_ms, pUsername, pPassword);
 	return QM_SPECTATOR_STATUS_OK;
-}
-
-extern "C" QmSpectatorStatus qm_spectator_rcon_session_auth(QmSpectator *p_self, const char *p_username, const char *p_password)
-{
-	if(p_self == nullptr || p_password == nullptr)
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-	const char *pUsername = p_username != nullptr ? p_username : "";
-	if(std::strlen(pUsername) >= 256 || std::strlen(p_password) >= 256)
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-	return p_self->Rcon.Auth(pUsername, p_password) ? QM_SPECTATOR_STATUS_OK : QM_SPECTATOR_STATUS_BUSY;
 }
 
 extern "C" QmSpectatorStatus qm_spectator_rcon_session_execute(QmSpectator *p_self, const char *p_command)
@@ -789,15 +809,6 @@ extern "C" QmSpectatorStatus qm_spectator_rcon_session_execute(QmSpectator *p_se
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
 	return p_self->Rcon.Execute(p_command, false) ? QM_SPECTATOR_STATUS_OK : QM_SPECTATOR_STATUS_BUSY;
-}
-
-extern "C" QmSpectatorStatus qm_spectator_rcon_session_status(QmSpectator *p_self)
-{
-	if(p_self == nullptr)
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-	return p_self->Rcon.Execute("status", true) ? QM_SPECTATOR_STATUS_OK : QM_SPECTATOR_STATUS_BUSY;
 }
 
 extern "C" QmSpectatorStatus qm_spectator_rcon_session_disconnect(QmSpectator *p_self)
@@ -823,40 +834,5 @@ extern "C" QmSpectatorStatus qm_spectator_rcon_session_poll_log(QmSpectator *p_s
 	}
 	const size_t Written = p_self->Rcon.PollLog(p_out, capacity, p_dropped);
 	*p_length = static_cast<uint32_t>(Written);
-	return QM_SPECTATOR_STATUS_OK;
-}
-
-extern "C" QmSpectatorStatus qm_spectator_rcon_session_players_snapshot(const QmSpectator *p_self, QmSpectatorRconPlayersSnapshot *p_out)
-{
-	if(p_self == nullptr || p_out == nullptr || !BeginSnapshot(p_out))
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-	if(p_out->capacity != 0 && p_out->players == nullptr)
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-
-	std::vector<CQmRconSession::SPlayer> Players;
-	bool Complete = false;
-	p_self->Rcon.Players(&Players, &Complete);
-
-	const CQmRconSession::SSnapshot SessionSnapshot = p_self->Rcon.Snapshot();
-	p_out->revision = SessionSnapshot.m_Revision;
-	p_out->player_count = static_cast<uint32_t>(Players.size());
-	p_out->complete = Complete ? 1 : 0;
-	p_out->reserved = 0;
-
-	const uint32_t CopyCount = (std::min)(p_out->capacity, p_out->player_count);
-	for(uint32_t i = 0; i < CopyCount; i++)
-	{
-		QmSpectatorRconPlayer &Out = p_out->players[i];
-		std::memset(&Out, 0, sizeof(Out));
-		Out.id = Players[i].m_Id;
-		Out.flags = Players[i].m_Flags;
-		CopyString(Out.name, Players[i].m_Name);
-		CopyString(Out.address, Players[i].m_Address);
-		CopyString(Out.client, Players[i].m_Client);
-	}
 	return QM_SPECTATOR_STATUS_OK;
 }

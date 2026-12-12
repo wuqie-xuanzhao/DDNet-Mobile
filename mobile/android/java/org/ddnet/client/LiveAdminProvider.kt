@@ -26,15 +26,15 @@ internal object LiveAdminSession {
 
 	@Synchronized fun call(token: String?, method: String, extras: Bundle?): Bundle {
 		val result = Bundle()
-		if(token == null || token != lease ||
-			SpectatorNative.rconSnapshot()?.state != SpectatorNative.RCON_STATE_AUTHENTICATED) {
+		val admin = SpectatorNative.rconAdminSnapshot()
+		if(token == null || token != lease || admin?.state != SpectatorNative.RCON_STATE_AUTHENTICATED) {
 			return result
 		}
 		result.putBoolean("connected", true)
 		when(method) {
 			"snapshot" -> {
-				result.putBoolean("complete", SpectatorNative.rconPlayersComplete())
-				result.putParcelableArrayList("players", ArrayList(SpectatorNative.rconPlayers().map { player ->
+				result.putBoolean("complete", admin.playersComplete)
+				result.putParcelableArrayList("players", ArrayList(admin.players.map { player ->
 					Bundle().apply {
 						putInt("id", player.id)
 						putInt("flags", player.flags)
@@ -51,7 +51,7 @@ internal object LiveAdminSession {
 					}
 				}))
 			}
-			"status" -> result.putInt("result", SpectatorNative.rconStatus())
+			"status" -> result.putInt("result", 0) // 状态由会话线程自动刷新，手动刷新为空操作
 			"execute" -> {
 				val command = extras?.getString("command").orEmpty().trim()
 				if(command.isEmpty() || command.length > 1024 || command.any { it == '\n' || it == '\r' || it == '\u0000' })

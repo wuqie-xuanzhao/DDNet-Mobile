@@ -15,6 +15,8 @@ interface RconSnapshotValue {
   revision: number;
   address: string;
   lastError: string;
+  playersComplete: boolean;
+  players: RconPlayerRow[];
 }
 
 const STATE_IDLE = 0;
@@ -28,8 +30,6 @@ const STATE_AUTH_FAILED = 7;
 const STATE_FAILED = 8;
 const STATE_TIMEOUT = 9;
 const RCON_OK = 0;
-const JOIN_TIMEOUT_MS = 15000;
-const AUTH_TIMEOUT_MS = 15000;
 const SNAPSHOT_FAILURE_LIMIT = 10;
 
 @Component
@@ -55,11 +55,8 @@ export struct RconAdmin {
   @State private muteSeconds: string = '300';
   @State private selected: RconPlayerRow | null = null;
   @State private sheetOpen: boolean = false;
-  private authSent: boolean = false;
-  private pollTicks: number = 0;
   private pollFailures: number = 0;
   private joinStartedAt: number = 0;
-  private authStartedAt: number = 0;
   private timer: number = -1;
   private logScroller: Scroller = new Scroller();
 
@@ -212,7 +209,6 @@ export struct RconAdmin {
       return;
     }
     this.busy = true;
-    this.authSent = false;
     this.authenticated = false;
     this.players = [];
     this.playersComplete = false;
@@ -224,12 +220,10 @@ export struct RconAdmin {
     this.selected = null;
     this.sheetOpen = false;
     this.pollFailures = 0;
-    this.pollTicks = 0;
     this.joinStartedAt = Date.now();
-    this.authStartedAt = 0;
     this.stateCode = STATE_CONNECTING;
     try {
-      const status: number = session.rconConnect(target, 5000) as number;
+      const status: number = session.rconConnect(target, 5000, "", this.password) as number;
       if (status !== 0) {
         this.busy = false;
         this.joinStartedAt = 0;
@@ -251,7 +245,6 @@ export struct RconAdmin {
         this.failSession(STATE_FAILED, '无法读取 RCON 会话状态。');
         return;
       }
-      const now = Date.now();
       const previousAuthenticated = this.authenticated;
       this.pollFailures = 0;
       this.stateCode = snapshot.state;
@@ -259,72 +252,37 @@ export struct RconAdmin {
       if (snapshot.lastError.length > 0) {
         this.lastError = snapshot.lastError;
       }
-      if ((snapshot.state === STATE_READY || snapshot.state === STATE_AUTHENTICATING) &&
-        this.authStartedAt === 0) {
-        this.authStartedAt = now;
-      }
-      if ((snapshot.state === STATE_CONNECTING || snapshot.state === STATE_JOINING) &&
-        this.joinStartedAt > 0 && now - this.joinStartedAt > JOIN_TIMEOUT_MS) {
-        this.failSession(STATE_TIMEOUT, '等待服务器加入超时（15 秒）。');
-        return;
-      }
-      if ((snapshot.state === STATE_READY || snapshot.state === STATE_AUTHENTICATING) &&
-        this.authStartedAt > 0 && now - this.authStartedAt > AUTH_TIMEOUT_MS) {
-        this.failSession(STATE_TIMEOUT, '等待鉴权结果超时（15 秒）。');
-        return;
-      }
-      if (snapshot.state === STATE_READY && !this.authSent) {
-        this.authSent = true;
-        this.authStartedAt = now;
-        const status: number = session.rconAuth('', this.password) as number;
-        if (status !== RCON_OK) {
-          this.busy = false;
-          this.authStartedAt = 0;
-          this.stateCode = STATE_FAILED;
-          this.lastError = `无法提交鉴权：${this.rconResultLabel(status)}`;
-          return;
-        }
-      }
+      // 连接/鉴权/超时都由会话线程判定（连接时已带密码，自动鉴权），
+      // 这里只渲染快照状态并读玩家与日志。
       if (snapshot.state === STATE_AUTHENTICATED) {
-        this.joinStartedAt = 0;
-        this.authStartedAt = 0;
         if (!this.authenticated) {
           this.authenticated = true;
           this.busy = false;
           this.password = '';
           this.lastError = '';
-          session.rconStatus();
         }
-        this.pollTicks++;
-        if (this.pollTicks % 3 === 0) {
-          session.rconStatus();
-        }
-        const latest = (session.rconPlayers() as RconPlayerRow[])
+        const latest = (snapshot.players ?? [])
           .filter((player: RconPlayerRow) => player.client.toLowerCase() !== 'connecting')
           .sort((first: RconPlayerRow, second: RconPlayerRow) => first.id - second.id);
         if (!this.samePlayers(this.players, latest)) {
           this.players = latest;
         }
-        const complete: boolean = session.rconPlayersComplete() as boolean;
-        if (complete !== this.playersComplete) {
-          this.playersComplete = complete;
+        if (snapshot.playersComplete !== this.playersComplete) {
+          this.playersComplete = snapshot.playersComplete;
         }
       } else {
         this.authenticated = false;
         if (snapshot.state === STATE_AUTH_FAILED || snapshot.state === STATE_FAILED ||
           snapshot.state === STATE_TIMEOUT) {
           this.busy = false;
-          this.joinStartedAt = 0;
-          this.authStartedAt = 0;
           if (this.lastError.length === 0) {
             this.lastError = this.failureFallback();
           }
         } else if (snapshot.state === STATE_DISCONNECTED || snapshot.state === STATE_IDLE) {
           if (previousAuthenticated || (this.busy && this.joinStartedAt > 0 &&
-            now - this.joinStartedAt > 2000)) {
+            Date.now() - this.joinStartedAt > 2000)) {
             this.busy = false;
             this.joinStartedAt = 0;
-            this.authStartedAt = 0;
             this.stateCode = STATE_DISCONNECTED;
             if (this.lastError.length === 0) {
               this.lastError = previousAuthenticated ?
@@ -343,8 +301,7 @@ export struct RconAdmin {
         this.busy = false;
         this.authenticated = false;
         this.joinStartedAt = 0;
-        this.authStartedAt = 0;
-        this.stateCode = STATE_FAILED;
+            this.stateCode = STATE_FAILED;
         this.lastError = '无法读取 RCON 会话状态。';
         try {
           session.rconDisconnect();
@@ -359,7 +316,6 @@ export struct RconAdmin {
     this.busy = false;
     this.authenticated = false;
     this.joinStartedAt = 0;
-    this.authStartedAt = 0;
     if (this.lastError.length === 0) {
       this.lastError = fallback;
     }
@@ -401,7 +357,6 @@ export struct RconAdmin {
     }
     this.authenticated = false;
     this.busy = false;
-    this.authSent = false;
     this.players = [];
     this.playersComplete = false;
     this.stateCode = STATE_IDLE;
@@ -410,7 +365,6 @@ export struct RconAdmin {
     this.actionBusy = false;
     this.pollFailures = 0;
     this.joinStartedAt = 0;
-    this.authStartedAt = 0;
     this.selected = null;
     this.sheetOpen = false;
   }
@@ -430,7 +384,6 @@ export struct RconAdmin {
         `发送失败：${this.rconResultLabel(status)}`;
       if (status === RCON_OK) {
         this.command = '';
-        session.rconStatus();
       }
     } catch {
       this.actionMessage = '发送失败';
@@ -462,7 +415,6 @@ export struct RconAdmin {
         this.actionMessage = label;
         this.sheetOpen = false;
         this.selected = null;
-        session.rconStatus();
       } else {
         this.actionError = `发送失败：${this.rconResultLabel(status)}`;
       }

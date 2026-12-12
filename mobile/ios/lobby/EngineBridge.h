@@ -9,13 +9,12 @@ extern "C" {
 
 void *DDNetRconCreate(void);
 void DDNetRconDestroy(void *pHandle);
-int DDNetRconConnect(void *pHandle, const char *pAddress, int TimeoutMs);
-int DDNetRconAuth(void *pHandle, const char *pPassword);
+int DDNetRconConnect(void *pHandle, const char *pAddress, int TimeoutMs, const char *pPassword);
 int DDNetRconExecute(void *pHandle, const char *pCommand);
-int DDNetRconStatus(void *pHandle);
 int DDNetRconDisconnect(void *pHandle);
+/* 一次取状态+错误+玩家完整性；玩家列表同时填进 DDNetRconPlayers 的缓存。 */
 int DDNetRconSnapshot(void *pHandle, int *pState, int *pConnected, char *pAddress, int AddressCapacity,
-	char *pError, int ErrorCapacity, uint64_t *pRevision);
+	char *pError, int ErrorCapacity, uint64_t *pRevision, int *pComplete);
 int DDNetRconPollLog(void *pHandle, char *pOut, int Capacity, int *pLength, int *pDropped);
 int DDNetRconPlayers(void *pHandle, int *pCount, int *pComplete);
 int DDNetRconPlayerAt(void *pHandle, int Index, int *pId, char *pName, int NameCapacity,

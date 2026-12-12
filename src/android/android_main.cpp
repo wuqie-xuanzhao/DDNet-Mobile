@@ -18,8 +18,8 @@
 #include <mobile/spectator/spectator_util.h>
 
 #include <algorithm>
-#include <cstdio>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <mutex>
@@ -946,19 +946,13 @@ extern "C" JNIEXPORT jbyteArray JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JN
 }
 
 extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconConnect)(
-	JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Address, jint TimeoutMs)
+	JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Address, jint TimeoutMs, jbyteArray Username, jbyteArray Password)
 {
 	const std::string AddressString = CopyUtf8(pEnv, Address);
-	return qm_spectator_rcon_session_connect(SpectatorFromJlong(Handle), AddressString.c_str(), static_cast<uint32_t>(TimeoutMs));
-}
-
-extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconAuth)(
-	JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Username, jbyteArray Password)
-{
 	const std::string UsernameString = CopyUtf8(pEnv, Username);
 	std::string PasswordString = CopyUtf8(pEnv, Password);
-	const QmSpectatorStatus Status = qm_spectator_rcon_session_auth(
-		SpectatorFromJlong(Handle), UsernameString.c_str(), PasswordString.c_str());
+	const QmSpectatorStatus Status = qm_spectator_rcon_session_connect(
+		SpectatorFromJlong(Handle), AddressString.c_str(), static_cast<uint32_t>(TimeoutMs), UsernameString.c_str(), PasswordString.c_str());
 	ClearString(PasswordString);
 	return Status;
 }
@@ -970,64 +964,59 @@ extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, 
 	return qm_spectator_rcon_session_execute(SpectatorFromJlong(Handle), CommandString.c_str());
 }
 
-extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconStatus)(
-	JNIEnv *pEnv, jobject Object, jlong Handle)
-{
-	return qm_spectator_rcon_session_status(SpectatorFromJlong(Handle));
-}
-
 extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconDisconnect)(
 	JNIEnv *pEnv, jobject Object, jlong Handle)
 {
 	return qm_spectator_rcon_session_disconnect(SpectatorFromJlong(Handle));
 }
 
-extern "C" JNIEXPORT jlongArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconSnapshot)(
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconAdminSnapshot)(
 	JNIEnv *pEnv, jobject Object, jlong Handle)
 {
-	QmSpectatorRconSessionSnapshot Snapshot{};
-	Snapshot.struct_size = sizeof(Snapshot);
-	const QmSpectatorStatus Status = qm_spectator_rcon_session_snapshot(SpectatorFromJlong(Handle), &Snapshot);
+	QmSpectatorRconSessionSnapshot Session{};
+	Session.struct_size = sizeof(Session);
+	std::vector<QmSpectatorRconPlayer> Players(256);
+	QmSpectatorRconPlayersSnapshot PlayersSnapshot{};
+	PlayersSnapshot.struct_size = sizeof(PlayersSnapshot);
+	PlayersSnapshot.players = Players.data();
+	PlayersSnapshot.capacity = static_cast<uint32_t>(Players.size());
+	const QmSpectatorStatus Status = qm_spectator_rcon_session_admin_snapshot(
+		SpectatorFromJlong(Handle), &Session, &PlayersSnapshot);
 	if(Status != QM_SPECTATOR_STATUS_OK)
 	{
 		return nullptr;
 	}
-	const jlong Values[4] = {
-		Status,
-		static_cast<jlong>(Snapshot.state),
-		static_cast<jlong>(Snapshot.connected),
-		static_cast<jlong>(Snapshot.revision),
-	};
-	jlongArray Result = pEnv->NewLongArray(4);
-	if(Result != nullptr)
+	std::string Output;
+	Output.append(std::to_string(Status));
+	Output.push_back('\t');
+	Output.append(std::to_string(Session.state));
+	Output.push_back('\t');
+	Output.append(std::to_string(Session.connected));
+	Output.push_back('\t');
+	Output.append(std::to_string(Session.revision));
+	Output.push_back('\t');
+	Output.append(Session.server_address);
+	Output.push_back('\t');
+	Output.append(Session.last_error);
+	Output.push_back('\t');
+	Output.append(std::to_string(PlayersSnapshot.complete));
+	Output.push_back('\n');
+	const uint32_t Count = (std::min)(PlayersSnapshot.player_count, PlayersSnapshot.capacity);
+	for(uint32_t i = 0; i < Count; i++)
 	{
-		pEnv->SetLongArrayRegion(Result, 0, 4, Values);
+		const QmSpectatorRconPlayer &Player = Players[i];
+		Output.append(std::to_string(Player.id));
+		Output.push_back('\t');
+		Output.append(std::to_string(Player.flags));
+		Output.push_back('\t');
+		Output.append(Player.name);
+		Output.push_back('\t');
+		Output.append(Player.address);
+		Output.push_back('\t');
+		Output.append(Player.client);
+		Output.push_back('\n');
 	}
-	return Result;
-}
-
-extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconServerAddress)(
-	JNIEnv *pEnv, jobject Object, jlong Handle)
-{
-	QmSpectatorRconSessionSnapshot Snapshot{};
-	Snapshot.struct_size = sizeof(Snapshot);
-	if(qm_spectator_rcon_session_snapshot(SpectatorFromJlong(Handle), &Snapshot) != QM_SPECTATOR_STATUS_OK)
-	{
-		return nullptr;
-	}
-	return BytesFromString(pEnv, Snapshot.server_address);
-}
-
-extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconLastError)(
-	JNIEnv *pEnv, jobject Object, jlong Handle)
-{
-	QmSpectatorRconSessionSnapshot Snapshot{};
-	Snapshot.struct_size = sizeof(Snapshot);
-	if(qm_spectator_rcon_session_snapshot(SpectatorFromJlong(Handle), &Snapshot) != QM_SPECTATOR_STATUS_OK)
-	{
-		return nullptr;
-	}
-	return BytesFromString(pEnv, Snapshot.last_error);
+	return BytesFromString(pEnv, Output);
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconPollLog)(
@@ -1053,50 +1042,6 @@ extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME
 	}
 	std::memset(Buffer.data(), 0, Buffer.size());
 	return Result;
-}
-
-extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconPlayers)(
-	JNIEnv *pEnv, jobject Object, jlong Handle)
-{
-	std::vector<QmSpectatorRconPlayer> Players(256);
-	QmSpectatorRconPlayersSnapshot Snapshot{};
-	Snapshot.struct_size = sizeof(Snapshot);
-	Snapshot.players = Players.data();
-	Snapshot.capacity = static_cast<uint32_t>(Players.size());
-	if(qm_spectator_rcon_session_players_snapshot(SpectatorFromJlong(Handle), &Snapshot) != QM_SPECTATOR_STATUS_OK)
-	{
-		return nullptr;
-	}
-
-	std::string Output;
-	const uint32_t Count = (std::min)(Snapshot.player_count, Snapshot.capacity);
-	for(uint32_t i = 0; i < Count; i++)
-	{
-		const QmSpectatorRconPlayer &Player = Players[i];
-		Output.append(std::to_string(Player.id));
-		Output.push_back('\t');
-		Output.append(std::to_string(Player.flags));
-		Output.push_back('\t');
-		Output.append(Player.name);
-		Output.push_back('\t');
-		Output.append(Player.address);
-		Output.push_back('\t');
-		Output.append(Player.client);
-		Output.push_back('\n');
-	}
-	return BytesFromString(pEnv, Output);
-}
-
-extern "C" JNIEXPORT jboolean JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconPlayersComplete)(
-	JNIEnv *pEnv, jobject Object, jlong Handle)
-{
-	QmSpectatorRconPlayersSnapshot Snapshot{};
-	Snapshot.struct_size = sizeof(Snapshot);
-	if(qm_spectator_rcon_session_players_snapshot(SpectatorFromJlong(Handle), &Snapshot) != QM_SPECTATOR_STATUS_OK)
-	{
-		return JNI_FALSE;
-	}
-	return Snapshot.complete != 0 ? JNI_TRUE : JNI_FALSE;
 }
 
 static void NotifyAndroidActivity(const char *pMethod)

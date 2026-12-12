@@ -271,7 +271,22 @@ CQmRconSession::~CQmRconSession()
 	m_Players.clear();
 }
 
+void CQmRconSession::SetCredentialsLocked(const std::string &Username, const std::string &Password)
+{
+	ClearString(m_Username);
+	ClearString(m_Password);
+	m_Username = Username;
+	m_Password = Password;
+	m_HasCredentials = true;
+	m_AuthRequested = true;
+}
+
 void CQmRconSession::Connect(const std::string &Address, uint32_t TimeoutMs)
+{
+	Connect(Address, TimeoutMs, "", "");
+}
+
+void CQmRconSession::Connect(const std::string &Address, uint32_t TimeoutMs, const std::string &Username, const std::string &Password)
 {
 	JoinThread();
 
@@ -290,10 +305,15 @@ void CQmRconSession::Connect(const std::string &Address, uint32_t TimeoutMs)
 		m_StatusComplete = false;
 		m_StatusActive = false;
 		m_StatusLastLineTime = 0;
+		m_LastStatusRequestTime = 0;
 		m_PendingCommands.clear();
 		ClearCredentialsLocked();
 		m_AuthRequested = false;
 		m_AuthSent = false;
+		if(!Password.empty())
+		{
+			SetCredentialsLocked(Username, Password);
+		}
 	}
 
 	m_Thread = std::thread(&CQmRconSession::Run, this, Address, TimeoutMs);
@@ -308,12 +328,7 @@ bool CQmRconSession::Auth(const std::string &Username, const std::string &Passwo
 		return false;
 	}
 
-	ClearString(m_Username);
-	ClearString(m_Password);
-	m_Username = Username;
-	m_Password = Password;
-	m_HasCredentials = true;
-	m_AuthRequested = true;
+	SetCredentialsLocked(Username, Password);
 	return true;
 }
 
@@ -366,6 +381,20 @@ CQmRconSession::SSnapshot CQmRconSession::Snapshot() const
 	Result.m_ServerAddress = m_ServerAddress;
 	Result.m_LastError = m_LastError;
 	return Result;
+}
+
+CQmRconSession::SAdminView CQmRconSession::AdminView() const
+{
+	const std::lock_guard<std::mutex> Lock(m_Mutex);
+	SAdminView View;
+	View.m_Snapshot.m_State = m_State;
+	View.m_Snapshot.m_Connected = m_Connected;
+	View.m_Snapshot.m_Revision = m_Revision;
+	View.m_Snapshot.m_ServerAddress = m_ServerAddress;
+	View.m_Snapshot.m_LastError = m_LastError;
+	View.m_Players = m_Players;
+	View.m_PlayersComplete = m_StatusComplete;
+	return View;
 }
 
 size_t CQmRconSession::PollLog(char *pOut, size_t Capacity, uint32_t *pDropped)
@@ -516,6 +545,21 @@ void CQmRconSession::RunInternal(std::string Address, uint32_t TimeoutMs)
 			SendRconAuth(&Client, Username, Password);
 			ClearString(Username);
 			ClearString(Password);
+		}
+
+		// 已鉴权后会话自己定时请求 status，玩家列表自动刷新，壳不用管节奏。
+		// 在途 status 期间不重发；发送点仍是下面同一条队列 drain。
+		{
+			const std::lock_guard<std::mutex> Lock(m_Mutex);
+			if(m_State == EState::Authenticated && !m_StatusActive)
+			{
+				const int64_t Now = time_get();
+				if(Now - m_LastStatusRequestTime >= time_freq())
+				{
+					m_LastStatusRequestTime = Now;
+					m_PendingCommands.push_back({"status", true});
+				}
+			}
 		}
 
 		{

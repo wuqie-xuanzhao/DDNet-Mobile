@@ -68,7 +68,7 @@ internal object SpectatorNative {
 	const val FRIEND_PROFILE_FLAG_HAS_COLOR_FEET = 2
 
 	// Must match QM_SPECTATOR_ABI_VERSION in spectator_api.h.
-	private const val EXPECTED_ABI_VERSION = 3
+	private const val EXPECTED_ABI_VERSION = 4
 
 	init {
 		System.loadLibrary("DDNet")
@@ -209,12 +209,6 @@ internal object SpectatorNative {
 		nativeSpectatorPingDestroy(request)
 	}
 
-	data class RconSnapshot(
-		val state: Int,
-		val connected: Boolean,
-		val revision: Long,
-	)
-
 	data class RconPlayer(
 		val id: Int,
 		val flags: Int,
@@ -224,12 +218,25 @@ internal object SpectatorNative {
 		val team: Int? = null,
 	)
 
-	fun rconConnect(address: String, timeoutMs: Int = 5_000): Int =
-		nativeSpectatorRconConnect(handle, address.toByteArray(Charsets.UTF_8), timeoutMs)
+	// 一次拿全的管理视图：状态 + 地址/错误 + 玩家 + complete。
+	// 第一行是表头（tab 分隔）：status, state, connected, revision,
+	// serverAddress, lastError, playersComplete；其余每行一个玩家
+	// （id, flags, name, address, client）。
+	data class RconAdminSnapshot(
+		val state: Int,
+		val connected: Boolean,
+		val revision: Long,
+		val serverAddress: String,
+		val lastError: String,
+		val players: List<RconPlayer>,
+		val playersComplete: Boolean,
+	)
 
-	fun rconAuth(username: String, password: String): Int =
-		nativeSpectatorRconAuth(
+	fun rconConnect(address: String, timeoutMs: Int = 5_000, username: String = "", password: String = ""): Int =
+		nativeSpectatorRconConnect(
 			handle,
+			address.toByteArray(Charsets.UTF_8),
+			timeoutMs,
 			username.toByteArray(Charsets.UTF_8),
 			password.toByteArray(Charsets.UTF_8),
 		)
@@ -237,45 +244,40 @@ internal object SpectatorNative {
 	fun rconExecute(command: String): Int =
 		nativeSpectatorRconExecute(handle, command.toByteArray(Charsets.UTF_8))
 
-	fun rconStatus(): Int = nativeSpectatorRconStatus(handle)
-
 	fun rconDisconnect(): Int = nativeSpectatorRconDisconnect(handle)
 
-	fun rconSnapshot(): RconSnapshot? {
-		val values = nativeSpectatorRconSnapshot(handle) ?: return null
-		if(values.size < 4 || values[0].toInt() != STATUS_OK) {
-			return null
+	fun rconAdminSnapshot(): RconAdminSnapshot? {
+		val text = nativeSpectatorRconAdminSnapshot(handle)?.toString(Charsets.UTF_8) ?: return null
+		val lines = text.lineSequence().filter { it.isNotEmpty() }.toList()
+		if(lines.isEmpty()) return null
+		val head = lines[0].split('\t', limit = 7)
+		if(head.size < 7 || head[0].toIntOrNull() != STATUS_OK) return null
+		val players = lines.drop(1).mapNotNull { line ->
+			val parts = line.split('\t', limit = 5)
+			if(parts.size < 5) return@mapNotNull null
+			RconPlayer(
+				id = parts[0].toIntOrNull() ?: return@mapNotNull null,
+				flags = parts[1].toIntOrNull() ?: 0,
+				name = parts[2],
+				address = parts[3],
+				client = parts[4],
+			)
 		}
-		return RconSnapshot(values[1].toInt(), values[2] != 0L, values[3])
+		return RconAdminSnapshot(
+			state = head[1].toIntOrNull() ?: return null,
+			connected = head[2].toIntOrNull() != 0,
+			revision = head[3].toLongOrNull() ?: return null,
+			serverAddress = head[4],
+			lastError = head[5],
+			players = players,
+			playersComplete = head[6].toIntOrNull() != 0,
+		)
 	}
 
-	fun rconServerAddress(): String =
-		nativeSpectatorRconServerAddress(handle)?.toString(Charsets.UTF_8) ?: ""
-
-	fun rconLastError(): String =
-		nativeSpectatorRconLastError(handle)?.toString(Charsets.UTF_8) ?: ""
+	fun rconSnapshotState(): Int = rconAdminSnapshot()?.state ?: -1
 
 	fun rconPollLog(maxBytes: Int = 8_192): String =
 		nativeSpectatorRconPollLog(handle, maxBytes)?.toString(Charsets.UTF_8) ?: ""
-
-	fun rconPlayers(): List<RconPlayer> =
-		(nativeSpectatorRconPlayers(handle)?.toString(Charsets.UTF_8) ?: "")
-			.lineSequence()
-			.filter { it.isNotBlank() }
-			.mapNotNull { line ->
-				val parts = line.split('\t', limit = 5)
-				if(parts.size < 5) return@mapNotNull null
-				RconPlayer(
-					id = parts[0].toIntOrNull() ?: return@mapNotNull null,
-					flags = parts[1].toIntOrNull() ?: 0,
-					name = parts[2],
-					address = parts[3],
-					client = parts[4],
-				)
-			}
-			.toList()
-
-	fun rconPlayersComplete(): Boolean = nativeSpectatorRconPlayersComplete(handle)
 
 	fun validateSound(data: ByteArray): Int = nativeValidateSound(data)
 	fun validateTexture(data: ByteArray, columns: Int, rows: Int, requireRgba: Boolean): Boolean =
@@ -321,15 +323,9 @@ internal object SpectatorNative {
 	private external fun nativeSpectatorPingPoll(request: Long): IntArray?
 	private external fun nativeSpectatorPingCancel(request: Long): Int
 	private external fun nativeSpectatorPingDestroy(request: Long)
-	private external fun nativeSpectatorRconConnect(handle: Long, address: ByteArray, timeoutMs: Int): Int
-	private external fun nativeSpectatorRconAuth(handle: Long, username: ByteArray, password: ByteArray): Int
+	private external fun nativeSpectatorRconConnect(handle: Long, address: ByteArray, timeoutMs: Int, username: ByteArray, password: ByteArray): Int
 	private external fun nativeSpectatorRconExecute(handle: Long, command: ByteArray): Int
-	private external fun nativeSpectatorRconStatus(handle: Long): Int
 	private external fun nativeSpectatorRconDisconnect(handle: Long): Int
-	private external fun nativeSpectatorRconSnapshot(handle: Long): LongArray?
-	private external fun nativeSpectatorRconServerAddress(handle: Long): ByteArray?
-	private external fun nativeSpectatorRconLastError(handle: Long): ByteArray?
+	private external fun nativeSpectatorRconAdminSnapshot(handle: Long): ByteArray?
 	private external fun nativeSpectatorRconPollLog(handle: Long, maxBytes: Int): ByteArray?
-	private external fun nativeSpectatorRconPlayers(handle: Long): ByteArray?
-	private external fun nativeSpectatorRconPlayersComplete(handle: Long): Boolean
 }
