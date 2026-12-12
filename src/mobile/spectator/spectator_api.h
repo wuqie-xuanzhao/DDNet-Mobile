@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define QM_SPECTATOR_ABI_VERSION 4u
+#define QM_SPECTATOR_ABI_VERSION 5u
 
 typedef struct QmSpectator QmSpectator;
 typedef struct QmSpectatorPingRequest QmSpectatorPingRequest;
@@ -241,14 +241,23 @@ QmSpectatorStatus qm_spectator_server_browser_refresh(QmSpectator *p_self);
 /* Cheap revision/loading probe: reads the same state revision the JSON
  * snapshot carries, without building the JSON. Equal revision plus
  * loading==0 means the shell may skip fetching and rebuilding. */
+typedef struct QmSpectatorPingResultsSnapshot
+{
+	uint32_t struct_size;
+	uint32_t abi_version;
+	int32_t *latencies_ms;
+	uint32_t capacity;
+	uint32_t count;
+} QmSpectatorPingResultsSnapshot;
+
 QmSpectatorStatus qm_spectator_server_browser_revision(const QmSpectator *p_self, uint64_t *p_revision, uint32_t *p_loading);
 /* Serializes the same snapshot as compact UTF-8 JSON for native shells.
  * Pass capacity 0 and a null buffer to query the required length. */
 QmSpectatorStatus qm_spectator_server_browser_snapshot_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
-QmSpectatorStatus qm_spectator_server_browser_ping_start(QmSpectator *p_self, const char *p_address, uint32_t timeout_ms, QmSpectatorPingRequest **pp_out);
-QmSpectatorStatus qm_spectator_server_browser_ping_poll(const QmSpectatorPingRequest *p_request, QmSpectatorPingSnapshot *p_out);
-QmSpectatorStatus qm_spectator_server_browser_ping_cancel(QmSpectatorPingRequest *p_request);
-void qm_spectator_server_browser_ping_destroy(QmSpectatorPingRequest *p_request);
+/* Blocking batch ping: measures every address (at most 12 in flight),
+ * fills p_out->latencies_ms[i] with the measured ms or -1 (no response /
+ * failed / invalid entry). Caller presets capacity and the buffer. */
+QmSpectatorStatus qm_spectator_server_browser_ping_measure(const QmSpectator *p_self, const char *const *p_addresses, uint32_t count, uint32_t timeout_ms, QmSpectatorPingResultsSnapshot *p_out);
 
 /* Friends */
 /* Blocking exact-ID lookup against the official public DDNet player directory. Use a worker thread. */

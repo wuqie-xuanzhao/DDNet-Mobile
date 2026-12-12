@@ -459,11 +459,6 @@ static QmSpectator *SpectatorFromJlong(jlong Handle)
 	return reinterpret_cast<QmSpectator *>(static_cast<intptr_t>(Handle));
 }
 
-static QmSpectatorPingRequest *SpectatorPingFromJlong(jlong Handle)
-{
-	return reinterpret_cast<QmSpectatorPingRequest *>(static_cast<intptr_t>(Handle));
-}
-
 static QmSpectatorStatus ApplySettings(QmSpectator *pHandle, int32_t FrameRate, bool AutoSpectate, bool HideHud, bool Vsync)
 {
 	QmSpectatorSettingsSnapshot Snapshot{};
@@ -666,45 +661,58 @@ extern "C" JNIEXPORT jlongArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME
 	return Result;
 }
 
-extern "C" JNIEXPORT jlong JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorPingStart)(
-	JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Address, jint TimeoutMs)
+extern "C" JNIEXPORT jintArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorPingMeasure)(
+	JNIEnv *pEnv, jobject Object, jlong Handle, jobjectArray Addresses, jint TimeoutMs)
 {
-	const std::string AddressString = CopyUtf8(pEnv, Address);
-	QmSpectatorPingRequest *pRequest = nullptr;
-	const QmSpectatorStatus Status = qm_spectator_server_browser_ping_start(
-		SpectatorFromJlong(Handle), AddressString.c_str(), static_cast<uint32_t>(TimeoutMs), &pRequest);
-	return Status == QM_SPECTATOR_STATUS_OK ? static_cast<jlong>(reinterpret_cast<intptr_t>(pRequest)) : 0;
-}
-
-extern "C" JNIEXPORT jintArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorPingPoll)(
-	JNIEnv *pEnv, jobject Object, jlong Request)
-{
-	QmSpectatorPingSnapshot Snapshot{};
+	if(Addresses == nullptr)
+	{
+		return nullptr;
+	}
+	const jsize Count = pEnv->GetArrayLength(Addresses);
+	if(Count <= 0 || Count > 256)
+	{
+		return nullptr;
+	}
+	std::vector<std::string> AddressStrings(static_cast<size_t>(Count));
+	std::vector<const char *> AddressPointers(static_cast<size_t>(Count));
+	for(jsize i = 0; i < Count; i++)
+	{
+		auto *Element = static_cast<jbyteArray>(pEnv->GetObjectArrayElement(Addresses, i));
+		AddressStrings[static_cast<size_t>(i)] = CopyUtf8(pEnv, Element);
+		if(Element != nullptr)
+		{
+			pEnv->DeleteLocalRef(Element);
+		}
+		AddressPointers[static_cast<size_t>(i)] = AddressStrings[static_cast<size_t>(i)].c_str();
+	}
+	std::vector<int32_t> Latencies(static_cast<size_t>(Count), -1);
+	QmSpectatorPingResultsSnapshot Snapshot{};
 	Snapshot.struct_size = sizeof(Snapshot);
-	const QmSpectatorStatus Status = qm_spectator_server_browser_ping_poll(SpectatorPingFromJlong(Request), &Snapshot);
+	Snapshot.latencies_ms = Latencies.data();
+	Snapshot.capacity = static_cast<uint32_t>(Count);
+	const QmSpectatorStatus Status = qm_spectator_server_browser_ping_measure(
+		SpectatorFromJlong(Handle), AddressPointers.data(), static_cast<uint32_t>(Count),
+		TimeoutMs > 0 ? static_cast<uint32_t>(TimeoutMs) : 0, &Snapshot);
 	if(Status != QM_SPECTATOR_STATUS_OK)
 	{
 		return nullptr;
 	}
-	const jint Values[4] = {Status, static_cast<jint>(Snapshot.state), Snapshot.latency_ms, static_cast<jint>(Snapshot.abi_version)};
-	jintArray Result = pEnv->NewIntArray(4);
+	jintArray Result = pEnv->NewIntArray(Count);
 	if(Result != nullptr)
 	{
-		pEnv->SetIntArrayRegion(Result, 0, 4, Values);
+		std::vector<jint> Values(static_cast<size_t>(Count));
+		for(jsize i = 0; i < Count; i++)
+		{
+			Values[static_cast<size_t>(i)] = Latencies[static_cast<size_t>(i)];
+		}
+		pEnv->SetIntArrayRegion(Result, 0, Count, Values.data());
 	}
 	return Result;
 }
 
-extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorPingCancel)(
-	JNIEnv *pEnv, jobject Object, jlong Request)
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeServerBrowserRefresh)(JNIEnv *pEnv, jobject Object, jlong Handle)
 {
-	return qm_spectator_server_browser_ping_cancel(SpectatorPingFromJlong(Request));
-}
-
-extern "C" JNIEXPORT void JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorPingDestroy)(
-	JNIEnv *pEnv, jobject Object, jlong Request)
-{
-	qm_spectator_server_browser_ping_destroy(SpectatorPingFromJlong(Request));
+	return qm_spectator_server_browser_refresh(SpectatorFromJlong(Handle));
 }
 
 static jbyteArray BytesFromString(JNIEnv *pEnv, const std::string &Value)
@@ -715,11 +723,6 @@ static jbyteArray BytesFromString(JNIEnv *pEnv, const std::string &Value)
 		pEnv->SetByteArrayRegion(Result, 0, static_cast<jsize>(Value.size()), reinterpret_cast<const jbyte *>(Value.data()));
 	}
 	return Result;
-}
-
-extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeServerBrowserRefresh)(JNIEnv *pEnv, jobject Object, jlong Handle)
-{
-	return qm_spectator_server_browser_refresh(SpectatorFromJlong(Handle));
 }
 
 using FJsonSnapshot = QmSpectatorStatus (*)(const QmSpectator *, char *, uint32_t, uint32_t *);

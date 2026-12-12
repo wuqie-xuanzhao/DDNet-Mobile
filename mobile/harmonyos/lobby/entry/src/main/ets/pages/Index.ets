@@ -119,7 +119,7 @@ struct Index {
       this.notify('无法读取本地数据');
     }
     this.applyAppearance();
-    if ((session.getAbiVersion() as number) !== 4) {
+    if ((session.getAbiVersion() as number) !== 5) {
       this.notify('大厅与引擎版本不匹配，请更新应用');
       this.failed = true;
       hilog.error(0, 'DDNet', 'Spectator ABI version mismatch: %{public}d', session.getAbiVersion() as number);
@@ -544,8 +544,8 @@ struct Index {
         if (batch.length === 0) {
           break;
         }
-        const results = await Promise.all(batch.map((address: string): Promise<number> =>
-          session.pingServer(address).catch((): number => -1)));
+        // 整块交给 C++ 批量测量（内部限并发），不再逐个发 Promise。
+        const results: number[] = await session.pingBatch(batch).catch((): number[] => batch.map((): number => -1));
         if (this.active && generation === this.pingGeneration) {
           const updated = new Map<string, number>(this.pings);
           batch.forEach((address: string, index: number) => { updated.set(address, results[index]); });

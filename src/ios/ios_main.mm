@@ -157,39 +157,20 @@ extern "C" int DDNetLobbySettingsSnapshot(int *pFrameRate, int *pAutoSpectate, i
 	return QM_SPECTATOR_STATUS_OK;
 }
 
-extern "C" void *DDNetLobbyPingStart(const char *pAddress, int TimeoutMs)
+// 批量测量：阻塞调用，Swift 侧在 global queue 上调用。结果与输入同序，-1 表示无响应。
+extern "C" int DDNetLobbyPingBatch(const char *const *pAddresses, int Count, int TimeoutMs, int *pLatencies)
 {
-	QmSpectatorPingRequest *pRequest = nullptr;
 	QmSpectator *pHandle = LobbySpectator();
-	if(pHandle == nullptr || qm_spectator_server_browser_ping_start(pHandle, pAddress,
-		    TimeoutMs > 0 ? static_cast<uint32_t>(TimeoutMs) : 0, &pRequest) != QM_SPECTATOR_STATUS_OK)
-		return nullptr;
-	return pRequest;
-}
-
-extern "C" int DDNetLobbyPingPoll(void *pRequest, int *pState, int *pLatencyMs)
-{
-	QmSpectatorPingSnapshot Snapshot{};
+	if(pHandle == nullptr || pAddresses == nullptr || Count <= 0 || pLatencies == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	QmSpectatorPingResultsSnapshot Snapshot{};
 	Snapshot.struct_size = sizeof(Snapshot);
-	const QmSpectatorStatus Status = qm_spectator_server_browser_ping_poll(
-		static_cast<QmSpectatorPingRequest *>(pRequest), &Snapshot);
-	if(Status != QM_SPECTATOR_STATUS_OK)
-		return Status;
-	if(pState != nullptr)
-		*pState = static_cast<int>(Snapshot.state);
-	if(pLatencyMs != nullptr)
-		*pLatencyMs = Snapshot.latency_ms;
-	return QM_SPECTATOR_STATUS_OK;
-}
-
-extern "C" int DDNetLobbyPingCancel(void *pRequest)
-{
-	return qm_spectator_server_browser_ping_cancel(static_cast<QmSpectatorPingRequest *>(pRequest));
-}
-
-extern "C" void DDNetLobbyPingDestroy(void *pRequest)
-{
-	qm_spectator_server_browser_ping_destroy(static_cast<QmSpectatorPingRequest *>(pRequest));
+	Snapshot.latencies_ms = reinterpret_cast<int32_t *>(pLatencies);
+	Snapshot.capacity = static_cast<uint32_t>(Count);
+	return qm_spectator_server_browser_ping_measure(pHandle, pAddresses,
+		static_cast<uint32_t>(Count), TimeoutMs > 0 ? static_cast<uint32_t>(TimeoutMs) : 0, &Snapshot);
 }
 
 using FLobbyJson = QmSpectatorStatus (*)(const QmSpectator *, char *, uint32_t, uint32_t *);

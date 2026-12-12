@@ -387,90 +387,115 @@ static napi_value PrepareSession(napi_env Env, napi_callback_info Info)
 	return Undefined;
 }
 
-struct SQmPingRequestDeleter
-{
-	void operator()(QmSpectatorPingRequest *pRequest) const
-	{
-		qm_spectator_server_browser_ping_destroy(pRequest);
-	}
-};
-
 static constexpr uint32_t LOBBY_PING_TIMEOUT_MS = 1200;
-
-static int RunLobbyPing(QmSpectator *pSpectator, const char *pAddress)
-{
-	if(pSpectator == nullptr || pAddress == nullptr || pAddress[0] == '\0')
-	{
-		return -1;
-	}
-	QmSpectatorPingRequest *pRawRequest = nullptr;
-	if(qm_spectator_server_browser_ping_start(pSpectator, pAddress, LOBBY_PING_TIMEOUT_MS, &pRawRequest) != QM_SPECTATOR_STATUS_OK ||
-		pRawRequest == nullptr)
-	{
-		return -1;
-	}
-	std::unique_ptr<QmSpectatorPingRequest, SQmPingRequestDeleter> pRequest(pRawRequest);
-	while(true)
-	{
-		QmSpectatorPingSnapshot Snapshot{};
-		Snapshot.struct_size = sizeof(Snapshot);
-		if(qm_spectator_server_browser_ping_poll(pRequest.get(), &Snapshot) != QM_SPECTATOR_STATUS_OK)
-		{
-			return -1;
-		}
-		if(Snapshot.state == QM_SPECTATOR_PING_STATE_READY)
-		{
-			return Snapshot.latency_ms;
-		}
-		if(Snapshot.state != QM_SPECTATOR_PING_STATE_PENDING)
-		{
-			return -1;
-		}
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
-	}
-}
+static constexpr uint32_t LOBBY_PING_MAX_BATCH = 256;
 
 struct CLobbyPingWork
 {
-	char m_aAddress[256];
+	std::vector<std::string> m_Addresses;
 	QmSpectator *m_pSpectator = nullptr;
-	int m_Ping = -1;
+	std::vector<int32_t> m_Pings;
 	napi_deferred m_Deferred = nullptr;
 	napi_async_work m_Work = nullptr;
+	bool m_StatusOk = false;
 };
 
-static napi_value PingServer(napi_env Env, napi_callback_info Info)
+static napi_value PingBatch(napi_env Env, napi_callback_info Info)
 {
 	auto pWork = std::make_unique<CLobbyPingWork>();
-	size_t Count = 1;
-	size_t Length;
-	napi_value Argument, Promise, Name;
-	if(napi_get_cb_info(Env, Info, &Count, &Argument, nullptr, nullptr) != napi_ok || Count != 1 ||
-		napi_get_value_string_utf8(Env, Argument, nullptr, 0, &Length) != napi_ok || Length >= sizeof(pWork->m_aAddress) ||
-		napi_get_value_string_utf8(Env, Argument, pWork->m_aAddress, sizeof(pWork->m_aAddress), &Length) != napi_ok)
+	size_t Argc = 1;
+	napi_value Argument = nullptr;
+	if(napi_get_cb_info(Env, Info, &Argc, &Argument, nullptr, nullptr) != napi_ok || Argc != 1)
 	{
-		napi_throw_type_error(Env, nullptr, "Invalid server address");
+		napi_throw_type_error(Env, nullptr, "Invalid ping batch");
 		return nullptr;
 	}
+	uint32_t Length = 0;
+	if(napi_get_array_length(Env, Argument, &Length) != napi_ok || Length == 0 || Length > LOBBY_PING_MAX_BATCH)
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid ping batch");
+		return nullptr;
+	}
+	pWork->m_Addresses.reserve(Length);
+	for(uint32_t i = 0; i < Length; i++)
+	{
+		napi_value Element = nullptr;
+		size_t ElementLength = 0;
+		if(napi_get_element(Env, Argument, i, &Element) != napi_ok ||
+			napi_typeof(Env, Element, nullptr) != napi_ok)
+		{
+			napi_throw_type_error(Env, nullptr, "Invalid ping batch");
+			return nullptr;
+		}
+		napi_valuetype Type;
+		napi_typeof(Env, Element, &Type);
+		if(Type != napi_string)
+		{
+			napi_throw_type_error(Env, nullptr, "Invalid ping batch");
+			return nullptr;
+		}
+		if(napi_get_value_string_utf8(Env, Element, nullptr, 0, &ElementLength) != napi_ok)
+		{
+			napi_throw_type_error(Env, nullptr, "Invalid ping batch");
+			return nullptr;
+		}
+		std::string Address(ElementLength, '\0');
+		size_t Copied = 0;
+		if(napi_get_value_string_utf8(Env, Element, Address.data(), Address.size() + 1, &Copied) != napi_ok)
+		{
+			napi_throw_type_error(Env, nullptr, "Invalid ping batch");
+			return nullptr;
+		}
+		Address.resize(Copied);
+		pWork->m_Addresses.push_back(std::move(Address));
+	}
 	pWork->m_pSpectator = RconSpectator();
+	napi_value Promise = nullptr;
+	napi_value Name = nullptr;
 	if(napi_create_promise(Env, &pWork->m_Deferred, &Promise) != napi_ok ||
-		napi_create_string_utf8(Env, "LobbyPing", NAPI_AUTO_LENGTH, &Name) != napi_ok ||
+		napi_create_string_utf8(Env, "LobbyPingBatch", NAPI_AUTO_LENGTH, &Name) != napi_ok ||
 		napi_create_async_work(Env, nullptr, Name, [](napi_env, void *pData) {
 			auto *pRequest = static_cast<CLobbyPingWork *>(pData);
-			pRequest->m_Ping = RunLobbyPing(pRequest->m_pSpectator, pRequest->m_aAddress); }, [](napi_env CallbackEnv, napi_status Status, void *pData) {
+			std::vector<const char *> Pointers;
+			Pointers.reserve(pRequest->m_Addresses.size());
+			for(const std::string &Address : pRequest->m_Addresses)
+			{
+				Pointers.push_back(Address.c_str());
+			}
+			pRequest->m_Pings.assign(pRequest->m_Addresses.size(), -1);
+			QmSpectatorPingResultsSnapshot Snapshot{};
+			Snapshot.struct_size = sizeof(Snapshot);
+			Snapshot.latencies_ms = pRequest->m_Pings.data();
+			Snapshot.capacity = static_cast<uint32_t>(pRequest->m_Pings.size());
+			pRequest->m_StatusOk = qm_spectator_server_browser_ping_measure(
+				pRequest->m_pSpectator, Pointers.data(), static_cast<uint32_t>(Pointers.size()),
+				LOBBY_PING_TIMEOUT_MS, &Snapshot) == QM_SPECTATOR_STATUS_OK; }, [](napi_env CallbackEnv, napi_status Status, void *pData) {
 			std::unique_ptr<CLobbyPingWork> pRequest(static_cast<CLobbyPingWork *>(pData));
-			napi_value Result;
-			napi_create_int32(CallbackEnv, Status == napi_ok ? pRequest->m_Ping : -1, &Result);
+			napi_value Result = nullptr;
+			if(Status == napi_ok && pRequest->m_StatusOk)
+			{
+				napi_create_array_with_length(CallbackEnv, pRequest->m_Pings.size(), &Result);
+				for(size_t i = 0; i < pRequest->m_Pings.size(); i++)
+				{
+					napi_value Item = nullptr;
+					napi_create_int32(CallbackEnv, pRequest->m_Pings[i], &Item);
+					napi_set_element(CallbackEnv, Result, static_cast<uint32_t>(i), Item);
+				}
+			}
+			else
+			{
+				napi_create_array_with_length(CallbackEnv, 0, &Result);
+			}
 			napi_resolve_deferred(CallbackEnv, pRequest->m_Deferred, Result);
 			napi_delete_async_work(CallbackEnv, pRequest->m_Work); }, pWork.get(), &pWork->m_Work) != napi_ok)
 	{
-		napi_throw_error(Env, nullptr, "Could not create ping request");
+		napi_throw_error(Env, nullptr, "Could not create ping batch");
 		return nullptr;
 	}
 	if(napi_queue_async_work(Env, pWork->m_Work) != napi_ok)
 	{
 		napi_delete_async_work(Env, pWork->m_Work);
-		napi_throw_error(Env, nullptr, "Could not schedule ping request");
+		napi_throw_error(Env, nullptr, "Could not schedule ping batch");
 		return nullptr;
 	}
 	pWork.release();
@@ -487,7 +512,7 @@ struct CLookupPlayerWork
 };
 
 // qm_spectator_friends_lookup_player is blocking network I/O, so it runs on
-// an async work item like PingServer instead of the JS thread. Resolves with
+// an async work item like PingBatch instead of the JS thread. Resolves with
 // the canonical player name, resolves with "" when not found, and rejects
 // on network/internal errors.
 static napi_value LookupPlayer(napi_env Env, napi_callback_info Info)
@@ -991,7 +1016,7 @@ static napi_value RegisterSession(napi_env Env, napi_value Exports)
 {
 	const napi_property_descriptor aDescriptors[] = {
 		{"prepareSession", nullptr, PrepareSession, nullptr, nullptr, nullptr, napi_default, nullptr},
-		{"pingServer", nullptr, PingServer, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"pingBatch", nullptr, PingBatch, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"getAbiVersion", nullptr, GetAbiVersion, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"lookupPlayer", nullptr, LookupPlayer, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"fetchFriendProfile", nullptr, FetchFriendProfile, nullptr, nullptr, nullptr, napi_default, nullptr},

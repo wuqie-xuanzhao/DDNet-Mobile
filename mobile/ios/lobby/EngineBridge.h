@@ -54,11 +54,8 @@ int DDNetLobbySettingsApply(int FrameRate, int AutoSpectate, int HideHud, int Vs
 int DDNetLobbySettingsSnapshot(int *pFrameRate, int *pAutoSpectate, int *pHideHud, int *pVsync,
 	uint64_t *pRevision);
 
-/* ABI async ping handle (start/poll/cancel/destroy). */
-void *DDNetLobbyPingStart(const char *pAddress, int TimeoutMs);
-int DDNetLobbyPingPoll(void *pRequest, int *pState, int *pLatencyMs);
-int DDNetLobbyPingCancel(void *pRequest);
-void DDNetLobbyPingDestroy(void *pRequest);
+/* 批量测量服务器延迟：阻塞，结果与输入同序（-1 表示无响应）。 */
+int DDNetLobbyPingBatch(const char *const *pAddresses, int Count, int TimeoutMs, int *pLatencies);
 
 /* Spectate session organised through the ABI spectate-session start, then
  * queued for the engine with settings read from the ABI settings snapshot.

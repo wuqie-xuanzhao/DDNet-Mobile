@@ -29,17 +29,7 @@ internal data class SpectatorSettingsSnapshot(
 	val sndVolumeUi: Int = 30,
 )
 
-internal data class SpectatorPingSnapshot(
-	val state: Int,
-	val latencyMs: Int,
-)
-
 internal object SpectatorNative {
-	const val PING_STATE_PENDING = 0
-	const val PING_STATE_READY = 1
-	const val PING_STATE_TIMEOUT = 2
-	const val PING_STATE_CANCELLED = 3
-	const val PING_STATE_FAILED = 4
 
 	const val RCON_STATE_IDLE = 0
 	const val RCON_STATE_CONNECTING = 1
@@ -68,7 +58,7 @@ internal object SpectatorNative {
 	const val FRIEND_PROFILE_FLAG_HAS_COLOR_FEET = 2
 
 	// Must match QM_SPECTATOR_ABI_VERSION in spectator_api.h.
-	private const val EXPECTED_ABI_VERSION = 4
+	private const val EXPECTED_ABI_VERSION = 5
 
 	init {
 		System.loadLibrary("DDNet")
@@ -190,23 +180,11 @@ internal object SpectatorNative {
 		)
 	}
 
-	fun pingStart(address: String, timeoutMs: Int): Long =
-		nativeSpectatorPingStart(handle, address.toByteArray(Charsets.UTF_8), timeoutMs)
-
-	fun pingPoll(request: Long): SpectatorPingSnapshot {
-		val values = nativeSpectatorPingPoll(request)
-		if(values == null || values.size < 3) {
-			return SpectatorPingSnapshot(PING_STATE_FAILED, -1)
-		}
-		return SpectatorPingSnapshot(values[1], values[2])
-	}
-
-	fun pingCancel(request: Long) {
-		nativeSpectatorPingCancel(request)
-	}
-
-	fun pingDestroy(request: Long) {
-		nativeSpectatorPingDestroy(request)
+	// 批量测量：返回与输入同序的毫秒数组，-1 表示无响应/失败。阻塞调用，须在 IO 线程。
+	fun pingMeasure(addresses: List<String>, timeoutMs: Int): IntArray? {
+		if(addresses.isEmpty()) return IntArray(0)
+		val encoded = Array(addresses.size) { addresses[it].toByteArray(Charsets.UTF_8) }
+		return nativeSpectatorPingMeasure(handle, encoded, timeoutMs)
 	}
 
 	data class RconPlayer(
@@ -319,10 +297,7 @@ internal object SpectatorNative {
 		vsync: Boolean,
 	): Int
 	private external fun nativeSpectatorSettingsSnapshot(handle: Long): LongArray?
-	private external fun nativeSpectatorPingStart(handle: Long, address: ByteArray, timeoutMs: Int): Long
-	private external fun nativeSpectatorPingPoll(request: Long): IntArray?
-	private external fun nativeSpectatorPingCancel(request: Long): Int
-	private external fun nativeSpectatorPingDestroy(request: Long)
+	private external fun nativeSpectatorPingMeasure(handle: Long, addresses: Array<ByteArray>, timeoutMs: Int): IntArray?
 	private external fun nativeSpectatorRconConnect(handle: Long, address: ByteArray, timeoutMs: Int, username: ByteArray, password: ByteArray): Int
 	private external fun nativeSpectatorRconExecute(handle: Long, command: ByteArray): Int
 	private external fun nativeSpectatorRconDisconnect(handle: Long): Int

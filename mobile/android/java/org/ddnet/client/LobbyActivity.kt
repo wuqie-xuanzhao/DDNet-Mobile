@@ -589,9 +589,9 @@ LaunchedEffect(snapshot) {
 						if(pings[key] != null || pendingPings[key] != null) pendingPings[key] = null
 					}
 					if(!serverListState.isScrollInProgress) publishPings()
-					val results = coroutineScope {
-						chunk.map { (key, endpoint) -> async { key to ServerPing.ping(endpoint) } }.awaitAll()
-					}
+					// 整块交给 C++ 批量测量（内部限并发 12），不再在壳里逐个 async。
+					val measured = ServerPing.pingBatch(chunk.map { (_, endpoint) -> endpoint })
+					val results = chunk.indices.map { index -> chunk[index].first to measured[index] }
 					pendingPings.putAll(results)
 					val completedAt = SystemClock.elapsedRealtime()
 					for((key, value) in results) pingExpiry[key] = completedAt + if(value == null) 30_000L else 180_000L

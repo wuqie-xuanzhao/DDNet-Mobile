@@ -19,7 +19,7 @@
 #include <utility>
 #include <vector>
 
-static_assert(QM_SPECTATOR_ABI_VERSION == 4, "The mobile spectator C ABI version must be bumped deliberately");
+static_assert(QM_SPECTATOR_ABI_VERSION == 5, "The mobile spectator C ABI version must be bumped deliberately");
 
 namespace
 {
@@ -751,7 +751,7 @@ TEST(MobileSpectator, AbiVersionAndSettingsApplyRoundTrip)
 	QmSpectatorVersion Version{};
 	Version.struct_size = sizeof(Version);
 	ASSERT_EQ(qm_spectator_get_version(&Version), QM_SPECTATOR_STATUS_OK);
-	EXPECT_EQ(Version.abi_version, 4u);
+	EXPECT_EQ(Version.abi_version, 5u);
 	EXPECT_EQ(qm_spectator_get_version(nullptr), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
 
 	QmSpectator *pHandle = nullptr;
@@ -936,6 +936,37 @@ TEST(MobileSpectator, AbiRconAdminSnapshotAndConnectValidation)
 	EXPECT_EQ(qm_spectator_rcon_session_connect(pHandle, "1.2.3.4:8303", 5000, "", std::string(256, 'x').c_str()), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
 	EXPECT_EQ(qm_spectator_rcon_session_admin_snapshot(pHandle, nullptr, nullptr), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
 	EXPECT_EQ(qm_spectator_rcon_session_admin_snapshot(nullptr, &Session, &PlayersSnapshot), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+
+	qm_spectator_destroy(pHandle);
+}
+
+TEST(MobileSpectator, AbiPingMeasureValidation)
+{
+	QmSpectator *pHandle = nullptr;
+	ASSERT_EQ(qm_spectator_create(&pHandle), QM_SPECTATOR_STATUS_OK);
+	ASSERT_NE(pHandle, nullptr);
+
+	int32_t Latencies[2] = {7, 7};
+	QmSpectatorPingResultsSnapshot Snapshot{};
+	Snapshot.struct_size = sizeof(Snapshot);
+	Snapshot.latencies_ms = Latencies;
+	Snapshot.capacity = 2;
+	const char *Addresses[2] = {"", "256.256.256.256:8303"};
+	// 空地址与不可达地址都只记 -1，不报错；整批返回成功。
+	EXPECT_EQ(qm_spectator_server_browser_ping_measure(pHandle, Addresses, 2, 100, &Snapshot), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Snapshot.count, 2u);
+	EXPECT_EQ(Latencies[0], -1);
+	EXPECT_EQ(Latencies[1], -1);
+
+	// 参数校验。
+	EXPECT_EQ(qm_spectator_server_browser_ping_measure(pHandle, nullptr, 1, 100, &Snapshot), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_server_browser_ping_measure(pHandle, Addresses, 0, 100, &Snapshot), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_server_browser_ping_measure(pHandle, Addresses, 2, 60001, &Snapshot), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	Snapshot.capacity = 1;
+	EXPECT_EQ(qm_spectator_server_browser_ping_measure(pHandle, Addresses, 2, 100, &Snapshot), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	Snapshot.capacity = 2;
+	Snapshot.latencies_ms = nullptr;
+	EXPECT_EQ(qm_spectator_server_browser_ping_measure(pHandle, Addresses, 2, 100, &Snapshot), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
 
 	qm_spectator_destroy(pHandle);
 }

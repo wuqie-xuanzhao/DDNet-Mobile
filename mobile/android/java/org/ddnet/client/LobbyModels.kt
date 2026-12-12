@@ -764,26 +764,16 @@ object SkinRepository {
 }
 
 object ServerPing {
-	suspend fun ping(address: String, timeoutMs: Int = 1_200): Int? = withContext(Dispatchers.IO) {
-		if(address.isBlank()) return@withContext null
-		val request = SpectatorNative.pingStart(address, timeoutMs)
-		if(request == 0L) return@withContext null
-		try {
-			while(true) {
-				val snapshot = SpectatorNative.pingPoll(request)
-				when(snapshot.state) {
-					SpectatorNative.PING_STATE_READY -> return@withContext snapshot.latencyMs
-					SpectatorNative.PING_STATE_PENDING -> delay(10)
-					else -> return@withContext null
-				}
-			}
-			@Suppress("UNREACHABLE_CODE")
-			null
-		} catch(exception: CancellationException) {
-			throw exception
-		} finally {
-			SpectatorNative.pingCancel(request)
-			SpectatorNative.pingDestroy(request)
+	// 批量测量整块地址（最多 12 并发由 C++ 侧控制），结果与输入同序，None 表示无响应。
+	suspend fun pingBatch(addresses: List<String>, timeoutMs: Int = 1_200): List<Int?> = withContext(Dispatchers.IO) {
+		if(addresses.isEmpty()) return@withContext emptyList()
+		val results = SpectatorNative.pingMeasure(addresses, timeoutMs)
+		addresses.indices.map { index ->
+			val value = results?.getOrNull(index) ?: -1
+			if(value < 0) null else value
 		}
 	}
+
+	suspend fun ping(address: String, timeoutMs: Int = 1_200): Int? =
+		pingBatch(listOf(address), timeoutMs).firstOrNull()
 }

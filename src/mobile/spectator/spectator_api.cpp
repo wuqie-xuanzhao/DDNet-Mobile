@@ -449,70 +449,76 @@ extern "C" QmSpectatorStatus qm_spectator_server_browser_snapshot_json(const QmS
 	return CopyJsonToBuffer(Json, p_out, capacity, p_length);
 }
 
-extern "C" QmSpectatorStatus qm_spectator_server_browser_ping_start(QmSpectator *p_self, const char *p_address, uint32_t timeout_ms, QmSpectatorPingRequest **pp_out)
+extern "C" QmSpectatorStatus qm_spectator_server_browser_ping_measure(const QmSpectator *p_self, const char *const *p_addresses, uint32_t count, uint32_t timeout_ms, QmSpectatorPingResultsSnapshot *p_out)
 {
-	if(p_self == nullptr || p_address == nullptr || p_address[0] == '\0' || pp_out == nullptr)
+	if(p_self == nullptr || p_addresses == nullptr || count == 0 || count > 256 || p_out == nullptr || !BeginSnapshot(p_out))
 	{
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
-	if(timeout_ms == 0 || timeout_ms > 60000)
+	if(p_out->capacity < count || p_out->latencies_ms == nullptr)
 	{
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
-	*pp_out = nullptr;
-
-	QmSpectatorPingRequest *p_request = new(std::nothrow) QmSpectatorPingRequest();
-	if(p_request == nullptr)
+	if(timeout_ms == 0)
 	{
-		return QM_SPECTATOR_STATUS_INTERNAL_ERROR;
+		timeout_ms = 1200;
 	}
-	p_request->Address = p_address;
-	p_request->TimeoutMs = timeout_ms;
-	p_request->Thread = std::thread(RunPing, p_request);
+	else if(timeout_ms > 60000)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	for(uint32_t i = 0; i < count; i++)
+	{
+		p_out->latencies_ms[i] = -1;
+	}
+	p_out->count = count;
 
-	*pp_out = p_request;
+	std::atomic<uint32_t> NextIndex{0};
+	const auto Worker = [&]() {
+		while(true)
+		{
+			const uint32_t Index = NextIndex.fetch_add(1, std::memory_order_acq_rel);
+			if(Index >= count)
+			{
+				return;
+			}
+			const char *pAddress = p_addresses[Index];
+			if(pAddress == nullptr || pAddress[0] == '\0' || std::strlen(pAddress) >= 256)
+			{
+				continue;
+			}
+			QmSpectatorPingRequest *pRequest = new(std::nothrow) QmSpectatorPingRequest();
+			if(pRequest == nullptr)
+			{
+				continue;
+			}
+			pRequest->Address = pAddress;
+			pRequest->TimeoutMs = timeout_ms;
+			pRequest->Thread = std::thread(RunPing, pRequest);
+			while(pRequest->State.load(std::memory_order_acquire) == QM_SPECTATOR_PING_STATE_PENDING)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			}
+			if(pRequest->State.load(std::memory_order_acquire) == QM_SPECTATOR_PING_STATE_READY)
+			{
+				p_out->latencies_ms[Index] = pRequest->LatencyMs.load(std::memory_order_acquire);
+			}
+			pRequest->Thread.join();
+			delete pRequest;
+		}
+	};
+	const uint32_t Threads = (std::min<uint32_t>)(12, count);
+	std::vector<std::thread> Workers;
+	Workers.reserve(Threads);
+	for(uint32_t t = 0; t < Threads; t++)
+	{
+		Workers.emplace_back(Worker);
+	}
+	for(std::thread &Thread : Workers)
+	{
+		Thread.join();
+	}
 	return QM_SPECTATOR_STATUS_OK;
-}
-
-extern "C" QmSpectatorStatus qm_spectator_server_browser_ping_poll(const QmSpectatorPingRequest *p_request, QmSpectatorPingSnapshot *p_out)
-{
-	if(p_request == nullptr || p_out == nullptr || !BeginSnapshot(p_out))
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-
-	p_out->state = p_request->State.load(std::memory_order_acquire);
-	p_out->latency_ms = p_out->state == QM_SPECTATOR_PING_STATE_READY ?
-				    p_request->LatencyMs.load(std::memory_order_acquire) :
-				    -1;
-	std::memset(p_out->address, 0, sizeof(p_out->address));
-	const size_t length = (std::min)(p_request->Address.size(), sizeof(p_out->address) - 1);
-	std::memcpy(p_out->address, p_request->Address.data(), length);
-	return QM_SPECTATOR_STATUS_OK;
-}
-
-extern "C" QmSpectatorStatus qm_spectator_server_browser_ping_cancel(QmSpectatorPingRequest *p_request)
-{
-	if(p_request == nullptr)
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-	p_request->Cancel.store(true, std::memory_order_release);
-	return QM_SPECTATOR_STATUS_OK;
-}
-
-extern "C" void qm_spectator_server_browser_ping_destroy(QmSpectatorPingRequest *p_request)
-{
-	if(p_request == nullptr)
-	{
-		return;
-	}
-	p_request->Cancel.store(true, std::memory_order_release);
-	if(p_request->Thread.joinable())
-	{
-		p_request->Thread.join();
-	}
-	delete p_request;
 }
 
 extern "C" QmSpectatorStatus qm_spectator_friends_replace(QmSpectator *p_self, const char *p_json)

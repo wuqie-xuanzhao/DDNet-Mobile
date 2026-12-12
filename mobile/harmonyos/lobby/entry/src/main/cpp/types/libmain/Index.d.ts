@@ -1,7 +1,7 @@
 export const prepareSession: (directory: string, server: string, followName: string, demo: string,
   playerName: string, playerClan: string, skinUrl: string, languageFile: string,
   frameRate: number, skinSource: number, autoSpectate: boolean, hideHud: boolean, vsync: boolean) => void;
-export const pingServer: (address: string) => Promise<number>;
+export const pingBatch: (addresses: string[]) => Promise<number[]>;
 export const getAbiVersion: () => number;
 export const lookupPlayer: (name: string) => Promise<string>;
 

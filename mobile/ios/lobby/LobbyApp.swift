@@ -4,9 +4,9 @@ import UniformTypeIdentifiers
 
 // Settings, ping and session organisation all go through the C ABI bridges
 // in EngineBridge.h; Swift only renders and forwards user intent.
-// Literals below mirror spectator_api.h (QM_SPECTATOR_ABI_VERSION = 4,
+// Literals below mirror spectator_api.h (QM_SPECTATOR_ABI_VERSION = 5,
 // PING states 0...4).
-private let lobbyAbiExpectedVersion: Int32 = 4
+private let lobbyAbiExpectedVersion: Int32 = 5
 
 private func readLobbySettings() -> (frameRate: Int, autoSpectate: Bool, hideHud: Bool, vsync: Bool)? {
     var frameRate: Int32 = 0
@@ -22,36 +22,22 @@ private func applyLobbySettings(frameRate: Int, autoSpectate: Bool, hideHud: Boo
     _ = DDNetLobbySettingsApply(Int32(frameRate), autoSpectate ? 1 : 0, hideHud ? 1 : 0, vsync ? 1 : 0)
 }
 
-private func lobbyPingOne(_ address: String) async -> Int {
-    await withCheckedContinuation { continuation in
+// 整块交给 C++ 批量测量（内部限并发 12），结果与输入同序，-1 表示无响应。
+private func lobbyPingBatch(_ addresses: [String]) async -> [Int] {
+    guard !addresses.isEmpty else { return [] }
+    return await withCheckedContinuation { continuation in
         DispatchQueue.global(qos: .utility).async {
-            let request = address.withCString { DDNetLobbyPingStart($0, 1200) }
-            guard let request else {
-                continuation.resume(returning: -1)
-                return
+            // 地址复制成 C 字符串（用完释放），指针数组借给 C ABI 整块测量。
+            let cStrings = addresses.map { strdup($0) }
+            defer { cStrings.forEach { free($0) } }
+            var pointers: [UnsafePointer<CChar>?] = cStrings.map { UnsafePointer($0) }
+            var latencies = [Int32](repeating: -1, count: addresses.count)
+            _ = pointers.withUnsafeMutableBufferPointer { pointerPointer in
+                latencies.withUnsafeMutableBufferPointer { latencyPointer in
+                    DDNetLobbyPingBatch(UnsafePointer(pointerPointer.baseAddress), Int32(addresses.count), 1200, latencyPointer.baseAddress)
+                }
             }
-            defer { DDNetLobbyPingDestroy(request) }
-            let deadline = Date().addingTimeInterval(2)
-            while Date() < deadline {
-                var state: Int32 = 0
-                var latency: Int32 = -1
-                if DDNetLobbyPingPoll(request, &state, &latency) != 0 {
-                    _ = DDNetLobbyPingCancel(request)
-                    continuation.resume(returning: -1)
-                    return
-                }
-                if state == 1 {
-                    continuation.resume(returning: Int(latency))
-                    return
-                }
-                if state != 0 {
-                    continuation.resume(returning: -1)
-                    return
-                }
-                Thread.sleep(forTimeInterval: 0.01)
-            }
-            _ = DDNetLobbyPingCancel(request)
-            continuation.resume(returning: -1)
+            continuation.resume(returning: latencies.map { Int($0) })
         }
     }
 }
@@ -78,7 +64,7 @@ private struct FriendProfileFetch: Sendable {
 }
 
 // DDStats friend profile through the C ABI; the blocking call runs on a
-// global queue (same pattern as lobbyPingOne / lookupLobbyPlayer), never
+// global queue (same pattern as lobbyPingBatch), never
 // on the main thread. Non-OK statuses (incl. NOT_FOUND / NETWORK_ERROR)
 // map to nil so callers keep their retry/merge behaviour.
 private func fetchFriendProfile(_ name: String) async -> FriendProfileFetch? {
@@ -683,20 +669,13 @@ private struct ServerBrowser: View {
 @MainActor
 private func loadLobbyPings(_ addresses: [String], into pings: Binding<[String: Int]>) async {
     let pending = addresses.filter { pings.wrappedValue[$0] == nil }
-    // ABI async ping (states 1=READY carries latency; 2/4 become -1 so the
-    // lobby view renders measured-no-response distinctly).
+    // 整块交给 C++ 批量测量（内部限并发 12）；-1 表示已测无响应。
     for start in stride(from: 0, to: pending.count, by: 12) {
         guard !Task.isCancelled else { return }
-        let batch = pending[start..<min(start + 12, pending.count)]
-        let results = await withTaskGroup(of: (String, Int).self) { group in
-            for address in batch {
-                group.addTask { (address, await lobbyPingOne(address)) }
-            }
-            var collected: [(String, Int)] = []
-            for await result in group { collected.append(result) }
-            return collected
-        }
+        let batch = Array(pending[start..<min(start + 12, pending.count)])
+        let latencies = await lobbyPingBatch(batch)
         guard !Task.isCancelled else { return }
+        let results = zip(batch, latencies)
         pings.wrappedValue.merge(results, uniquingKeysWith: { _, new in new })
     }
 }
