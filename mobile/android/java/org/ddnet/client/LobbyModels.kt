@@ -55,7 +55,11 @@ data class ServerInfo(
 	val connectAddress: String = address,
 	val mapDifficulty: MapDifficulty? = null,
 	val pingMs: Int = -2,
-)
+	// QM_SPECTATOR_SERVER_FLAG_PASSWORD (1u << 0) lives in this bit.
+	val flags: Int = 0,
+) {
+	val hasPassword: Boolean get() = flags and 1 != 0
+}
 
 data class FriendPresence(
 	val server: ServerInfo,
@@ -110,15 +114,68 @@ sealed interface LobbyState {
 object LobbyRepository {
 	private const val MAX_SNAPSHOT_BYTES = 32L * 1024 * 1024
 
+	// Last live-decoded server snapshot, keyed by its JSON revision.
+	// Only primed by load() in this process: a revision read back from
+	// the offline cache file belongs to a previous process whose
+	// revision counter restarted, so it must never short-circuit.
+	@Volatile private var lastRevision: Long = -1L
+	@Volatile private var lastSnapshot: LobbySnapshot? = null
+
+	/** Revision from the snapshot header (`{"revision":N,"loading":...}`); -1 when absent. */
+	internal fun revisionOf(body: String): Long {
+		val marker = "\"revision\":"
+		val start = body.indexOf(marker)
+		if(start < 0) return -1L
+		var index = start + marker.length
+		var value = 0L
+		var any = false
+		while(index < body.length && body[index].isDigit()) {
+			value = value * 10 + (body[index] - '0')
+			index++
+			any = true
+		}
+		return if(any) value else -1L
+	}
+
+	private fun loadingOf(body: String): Boolean? {
+		val marker = "\"loading\":"
+		val start = body.indexOf(marker)
+		if(start < 0) return null
+		return when {
+			body.startsWith("true", start + marker.length) -> true
+			body.startsWith("false", start + marker.length) -> false
+			else -> null
+		}
+	}
+
 	suspend fun load(context: Context): LobbySnapshot = withContext(Dispatchers.IO) {
 		if(SpectatorNative.serverBrowserRefresh() != 0) throw IOException("无法启动服务器列表刷新")
+		val difficulties = MapDifficultyCatalog.cached(context)
 		val deadline = System.nanoTime() + 30_000_000_000L
 		while(System.nanoTime() < deadline) {
 			val body = SpectatorNative.serverBrowserSnapshot() ?: throw IOException("无法读取服务器列表快照")
-			val root = JSONObject(body)
-			if(!root.optBoolean("loading", false)) {
-				val snapshot = decode(root, MapDifficultyCatalog.cached(context))
+			// Header scan first: avoids a full JSONObject parse of the
+			// (large) list on every 150ms poll while loading.
+			var root: JSONObject? = null
+			var loading = loadingOf(body)
+			if(loading == null) {
+				root = JSONObject(body)
+				loading = root.optBoolean("loading", false)
+			}
+			if(!loading) {
+				val revision = revisionOf(body)
+				val previous = lastSnapshot
+				if(revision >= 0 && revision == lastRevision && previous != null) {
+					// Unchanged revision: keep the decoded snapshot and
+					// skip both the full decode and the cache rewrite.
+					return@withContext previous
+				}
+				val snapshot = decode(root ?: JSONObject(body), difficulties)
 				if(snapshot.servers.isEmpty()) throw IOException("DDNet 主服务器未返回服务器列表")
+				if(revision >= 0) {
+					lastRevision = revision
+					lastSnapshot = snapshot
+				}
 				val cache = snapshotFile(context)
 				try {
 					val output = cache.startWrite()
@@ -195,6 +252,7 @@ object LobbyRepository {
 				connectAddress = item.optString("connect_address").trim().ifEmpty { address },
 				mapDifficulty = if(communityId == "ddnet") difficulties?.find(mapName, name) else null,
 				pingMs = item.optInt("ping_ms", -2),
+				flags = item.optInt("flags", 0),
 			)
 		}
 

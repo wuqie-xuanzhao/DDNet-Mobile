@@ -65,7 +65,14 @@ class LobbySettingsStore(context: Context) {
 				prefs.getInt("game_${option.name}", option.default).coerceIn(option.range)
 			},
 		)
+		// ABI settings are the runtime truth for autoSpectate / hideHud /
+		// vsync / frameRate. SharedPreferences only seeds them once per
+		// process (the native handle is in-memory) and mirrors the
+		// ABI-synced values back on save(); it never overrides the ABI.
+		// The frame-rate setting page reads/writes gameOptions[RenderFps],
+		// so keep that entry synced from the ABI snapshot here.
 		val spectator = SpectatorNative.initializeSettings(
+			persisted.gameOptions.gameValue(GamePreference.RenderFps),
 			persisted.autoSpectate,
 			persisted.hideHud,
 			persisted.vsync,
@@ -74,6 +81,7 @@ class LobbySettingsStore(context: Context) {
 			autoSpectate = spectator.autoSpectate,
 			hideHud = spectator.hideHud,
 			vsync = spectator.vsync,
+			gameOptions = persisted.gameOptions + (GamePreference.RenderFps to spectator.frameRate.coerceIn(0, 1000)),
 		)
 	}
 

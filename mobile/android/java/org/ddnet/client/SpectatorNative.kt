@@ -5,9 +5,11 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 
 internal data class SpectatorSettingsSnapshot(
+	val frameRate: Int,
 	val autoSpectate: Boolean,
 	val hideHud: Boolean,
 	val vsync: Boolean,
+	val revision: Long,
 )
 
 internal data class SpectatorPingSnapshot(
@@ -33,6 +35,9 @@ internal object SpectatorNative {
 	const val RCON_STATE_FAILED = 8
 	const val RCON_STATE_TIMEOUT = 9
 
+	// Must match QM_SPECTATOR_ABI_VERSION in spectator_api.h.
+	private const val EXPECTED_ABI_VERSION = 2
+	private const val SETTINGS_COMMAND_SET_FRAME_RATE = 1
 	private const val SETTINGS_COMMAND_SET_AUTO_SPECTATE = 2
 	private const val SETTINGS_COMMAND_SET_HIDE_HUD = 3
 	private const val SETTINGS_COMMAND_SET_VSYNC = 4
@@ -43,6 +48,9 @@ internal object SpectatorNative {
 	}
 
 	private val handle: Long by lazy {
+		// Version handshake: refuse a mismatched native ABI instead of
+		// silently driving a handle built for another ABI version.
+		check(nativeSpectatorAbiVersion() == EXPECTED_ABI_VERSION) { "spectator ABI 版本不匹配" }
 		val value = nativeSpectatorCreate()
 		check(value != 0L) { "无法创建 spectator 句柄" }
 		value
@@ -83,10 +91,10 @@ internal object SpectatorNative {
 		nativeSpectatorLobbyView(handle)?.toString(Charsets.UTF_8)
 
 	@Synchronized
-	fun initializeSettings(autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
+	fun initializeSettings(frameRate: Int, autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
 		if(!settingsInitialized) {
 			check(
-				nativeSpectatorSettingsInit(handle, 0, autoSpectate, hideHud, vsync) == STATUS_OK,
+				nativeSpectatorSettingsInit(handle, frameRate.coerceIn(0, 1000), autoSpectate, hideHud, vsync) == STATUS_OK,
 			) { "初始化 spectator 设置失败" }
 			settingsInitialized = true
 		}
@@ -94,7 +102,10 @@ internal object SpectatorNative {
 	}
 
 	@Synchronized
-	fun commitSettings(autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
+	fun commitSettings(frameRate: Int, autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
+		check(nativeSpectatorSettingsCommand(handle, SETTINGS_COMMAND_SET_FRAME_RATE, frameRate.coerceIn(0, 1000)) == STATUS_OK) {
+			"设置帧率失败"
+		}
 		check(nativeSpectatorSettingsCommand(handle, SETTINGS_COMMAND_SET_AUTO_SPECTATE, if(autoSpectate) 1 else 0) == STATUS_OK) {
 			"设置自动观战失败"
 		}
@@ -111,11 +122,13 @@ internal object SpectatorNative {
 	@Synchronized
 	fun settingsSnapshot(): SpectatorSettingsSnapshot {
 		val values = checkNotNull(nativeSpectatorSettingsSnapshot(handle)) { "读取 spectator 设置失败" }
-		check(values.size >= 4) { "spectator 设置快照不完整" }
+		check(values.size >= 5) { "spectator 设置快照不完整" }
 		return SpectatorSettingsSnapshot(
-			autoSpectate = values[1] != 0,
-			hideHud = values[2] != 0,
-			vsync = values[3] != 0,
+			frameRate = values[0].toInt(),
+			autoSpectate = values[1] != 0L,
+			hideHud = values[2] != 0L,
+			vsync = values[3] != 0L,
+			revision = values[4],
 		)
 	}
 
@@ -214,6 +227,7 @@ internal object SpectatorNative {
 	private external fun nativeValidateSound(data: ByteArray): Int
 	private external fun nativeValidateTexture(data: ByteArray, columns: Int, rows: Int, requireRgba: Boolean): Boolean
 	private external fun nativeValidateDemo(path: ByteArray): Boolean
+	private external fun nativeSpectatorAbiVersion(): Int
 	private external fun nativeSpectatorCreate(): Long
 	private external fun nativeLookupPlayer(name: ByteArray): ByteArray?
 	private external fun nativeServerBrowserRefresh(handle: Long): Int
@@ -230,7 +244,7 @@ internal object SpectatorNative {
 		vsync: Boolean,
 	): Int
 	private external fun nativeSpectatorSettingsCommand(handle: Long, command: Int, value: Int): Int
-	private external fun nativeSpectatorSettingsSnapshot(handle: Long): IntArray?
+	private external fun nativeSpectatorSettingsSnapshot(handle: Long): LongArray?
 	private external fun nativeSpectatorPingStart(handle: Long, address: ByteArray, timeoutMs: Int): Long
 	private external fun nativeSpectatorPingPoll(request: Long): IntArray?
 	private external fun nativeSpectatorPingCancel(request: Long): Int

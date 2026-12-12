@@ -255,7 +255,7 @@ class LobbyActivity : ComponentActivity() {
 		startSession(ClientSession.intent(this, server, target?.name, target?.clan, demo,
 			true, spectator.hideHud, fitGameUtf8(settings.playerName, 15), fitGameUtf8(settings.playerClan, 11),
 			settings.skinSource.ordinal, skinUrl, spectator.vsync, languageFile, settings.backend,
-			settings.gameOptions.encodeGameOptions(), settings.panelOpacity)
+			(settings.gameOptions + (GamePreference.RenderFps to spectator.frameRate.coerceIn(0, 1000))).encodeGameOptions(), settings.panelOpacity)
 			.putExtra(ClientSession.ADMIN_TOKEN, adminToken)
 			.putExtra(ClientSession.THEME_MODE, settings.themeMode.ordinal)
 			.putExtra(ClientSession.DYNAMIC_COLOR, settings.dynamicColor)
@@ -453,6 +453,7 @@ private fun LobbyApp(
 	var populationSort by rememberSaveable { mutableStateOf(false) }
 var reverseSort by rememberSaveable { mutableStateOf(false) }
 var lobbyView by remember { mutableStateOf<LobbyView?>(null) }
+var lastLobbyViewKey by remember { mutableStateOf<String?>(null) }
 suspend fun refreshLobbyView() {
 	val currentSnapshot = (state as? LobbyState.Ready)?.snapshot
 	val presenceKnown = (state as? LobbyState.Ready)?.takeUnless { it.cached } != null
@@ -479,7 +480,15 @@ suspend fun refreshLobbyView() {
 		if(SpectatorNative.setLobbyQuery(queryJson) != 0) return@withContext null
 		SpectatorNative.lobbyView()
 	} ?: return
-	val decoded = withContext(Dispatchers.Default) { LobbyRepository.decodeView(body, MapDifficultyCatalog.cached(context)) }
+	// Revision short-circuit: lobbyView JSON depends on the server/friend
+	// revision plus the query just sent (search/filter/pings/last-seen),
+	// so key on both. Unchanged means the previous decoded view stands;
+	// still skip replaceFriends/setLobbyQuery above so C++ state is fresh.
+	val difficulties = MapDifficultyCatalog.cached(context)
+	val viewKey = "${LobbyRepository.revisionOf(body)}|$queryJson"
+	if(viewKey == lastLobbyViewKey && lobbyView != null) return
+	lastLobbyViewKey = viewKey
+	val decoded = withContext(Dispatchers.Default) { LobbyRepository.decodeView(body, difficulties) }
 	lobbyView = decoded
 	if(currentSnapshot != null && selectedCommunity != "all" &&
 		currentSnapshot.communities.none { it.id == selectedCommunity }
@@ -830,7 +839,11 @@ private const val PROFILE_TTL_MS = 24L * 60L * 60L * 1000L
 private const val PROFILE_RETRY_MS = 30L * 60L * 1000L
 
 private fun commitSpectatorSettings(settings: LobbySettings): LobbySettings {
+	// ABI settings are the single truth; the returned snapshot feeds back
+	// into LobbySettings (incl. gameOptions[RenderFps] for the settings
+	// page and session launch) so no caller keeps a divergent copy.
 	val spectator = SpectatorNative.commitSettings(
+		settings.gameOptions.gameValue(GamePreference.RenderFps),
 		settings.autoSpectate,
 		settings.hideHud,
 		settings.vsync,
@@ -839,5 +852,6 @@ private fun commitSpectatorSettings(settings: LobbySettings): LobbySettings {
 		autoSpectate = spectator.autoSpectate,
 		hideHud = spectator.hideHud,
 		vsync = spectator.vsync,
+		gameOptions = settings.gameOptions + (GamePreference.RenderFps to spectator.frameRate.coerceIn(0, 1000)),
 	)
 }

@@ -526,7 +526,7 @@ extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, 
 	return ApplySettingsCommand(SpectatorFromJlong(Handle), static_cast<uint32_t>(Command), Value);
 }
 
-extern "C" JNIEXPORT jintArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorSettingsSnapshot)(
+extern "C" JNIEXPORT jlongArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorSettingsSnapshot)(
 	JNIEnv *pEnv, jobject Object, jlong Handle)
 {
 	QmSpectatorSettingsSnapshot Snapshot{};
@@ -536,16 +536,18 @@ extern "C" JNIEXPORT jintArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_
 	{
 		return nullptr;
 	}
-	const jint Values[4] = {
+	// LongArray: revision is uint64 and does not fit in a jint.
+	const jlong Values[5] = {
 		Snapshot.frame_rate,
-		static_cast<jint>(Snapshot.auto_spectate),
-		static_cast<jint>(Snapshot.hide_hud),
-		static_cast<jint>(Snapshot.vsync),
+		static_cast<jlong>(Snapshot.auto_spectate),
+		static_cast<jlong>(Snapshot.hide_hud),
+		static_cast<jlong>(Snapshot.vsync),
+		static_cast<jlong>(Snapshot.revision),
 	};
-	jintArray Result = pEnv->NewIntArray(4);
+	jlongArray Result = pEnv->NewLongArray(5);
 	if(Result != nullptr)
 	{
-		pEnv->SetIntArrayRegion(Result, 0, 4, Values);
+		pEnv->SetLongArrayRegion(Result, 0, 5, Values);
 	}
 	return Result;
 }
