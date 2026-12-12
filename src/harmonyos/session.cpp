@@ -601,6 +601,99 @@ static napi_value LookupPlayer(napi_env Env, napi_callback_info Info)
 	return Promise;
 }
 
+// 好友资料接口定义在 spectator_api.h；flags bit0/bit1 标记 color_body/color_feet 是否有效。
+#define QM_SPECTATOR_FRIEND_PROFILE_FLAG_HAS_COLOR_BODY (1u << 0)
+#define QM_SPECTATOR_FRIEND_PROFILE_FLAG_HAS_COLOR_FEET (1u << 1)
+
+struct CFetchFriendProfileWork
+{
+	char m_aName[256] = {};
+	QmSpectatorFriendProfile m_Profile{};
+	int32_t m_Status = QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	napi_deferred m_Deferred = nullptr;
+	napi_async_work m_Work = nullptr;
+};
+
+// qm_spectator_friends_fetch_profile is blocking network I/O, so it runs on an
+// async work item like LookupPlayer instead of the JS thread. Always resolves
+// with {ok, notFound, profile}: ok only on QM_SPECTATOR_STATUS_OK, notFound
+// on QM_SPECTATOR_STATUS_NOT_FOUND; network/internal errors resolve ok=false.
+static napi_value FetchFriendProfile(napi_env Env, napi_callback_info Info)
+{
+	auto pWork = std::make_unique<CFetchFriendProfileWork>();
+	napi_value aArguments[1];
+	size_t Count = 1;
+	napi_value Promise, Name;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1 ||
+		napi_get_value_string_utf8(Env, aArguments[0], nullptr, 0, &Count) != napi_ok || Count >= sizeof(pWork->m_aName) ||
+		napi_get_value_string_utf8(Env, aArguments[0], pWork->m_aName, sizeof(pWork->m_aName), &Count) != napi_ok || Count == 0)
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid player name");
+		return nullptr;
+	}
+	if(napi_create_promise(Env, &pWork->m_Deferred, &Promise) != napi_ok ||
+		napi_create_string_utf8(Env, "LobbyFetchFriendProfile", NAPI_AUTO_LENGTH, &Name) != napi_ok ||
+		napi_create_async_work(Env, nullptr, Name, [](napi_env, void *pData) {
+			auto *pRequest = static_cast<CFetchFriendProfileWork *>(pData);
+			QmSpectatorFriendProfile Profile{};
+			Profile.struct_size = sizeof(Profile);
+			Profile.abi_version = QM_SPECTATOR_ABI_VERSION;
+			pRequest->m_Status = static_cast<int32_t>(qm_spectator_friends_fetch_profile(pRequest->m_aName, &Profile));
+			Profile.last_seen[sizeof(Profile.last_seen) - 1] = '\0';
+			Profile.skin_name[sizeof(Profile.skin_name) - 1] = '\0';
+			Profile.clan[sizeof(Profile.clan) - 1] = '\0';
+			pRequest->m_Profile = Profile; }, [](napi_env CallbackEnv, napi_status WorkStatus, void *pData) {
+			std::unique_ptr<CFetchFriendProfileWork> pRequest(static_cast<CFetchFriendProfileWork *>(pData));
+			napi_value Result;
+			napi_create_object(CallbackEnv, &Result);
+			napi_value Value;
+			const bool Ok = WorkStatus == napi_ok && pRequest->m_Status == QM_SPECTATOR_STATUS_OK;
+			napi_get_boolean(CallbackEnv, Ok, &Value);
+			napi_set_named_property(CallbackEnv, Result, "ok", Value);
+			napi_get_boolean(CallbackEnv, WorkStatus == napi_ok && pRequest->m_Status == QM_SPECTATOR_STATUS_NOT_FOUND, &Value);
+			napi_set_named_property(CallbackEnv, Result, "notFound", Value);
+			if(Ok)
+			{
+				napi_value Profile;
+				napi_create_object(CallbackEnv, &Profile);
+				napi_create_int32(CallbackEnv, pRequest->m_Profile.country, &Value);
+				napi_set_named_property(CallbackEnv, Profile, "country", Value);
+				SetStringProperty(CallbackEnv, Profile, "lastSeen", pRequest->m_Profile.last_seen);
+				SetStringProperty(CallbackEnv, Profile, "skinName", pRequest->m_Profile.skin_name);
+				SetStringProperty(CallbackEnv, Profile, "clan", pRequest->m_Profile.clan);
+				if((pRequest->m_Profile.flags & QM_SPECTATOR_FRIEND_PROFILE_FLAG_HAS_COLOR_BODY) != 0)
+				{
+					napi_create_int32(CallbackEnv, pRequest->m_Profile.color_body, &Value);
+					napi_set_named_property(CallbackEnv, Profile, "colorBody", Value);
+				}
+				if((pRequest->m_Profile.flags & QM_SPECTATOR_FRIEND_PROFILE_FLAG_HAS_COLOR_FEET) != 0)
+				{
+					napi_create_int32(CallbackEnv, pRequest->m_Profile.color_feet, &Value);
+					napi_set_named_property(CallbackEnv, Profile, "colorFeet", Value);
+				}
+				napi_set_named_property(CallbackEnv, Result, "profile", Profile);
+			}
+			else
+			{
+				napi_get_undefined(CallbackEnv, &Value);
+				napi_set_named_property(CallbackEnv, Result, "profile", Value);
+			}
+			napi_resolve_deferred(CallbackEnv, pRequest->m_Deferred, Result);
+			napi_delete_async_work(CallbackEnv, pRequest->m_Work); }, pWork.get(), &pWork->m_Work) != napi_ok)
+	{
+		napi_throw_error(Env, nullptr, "Could not create friend profile request");
+		return nullptr;
+	}
+	if(napi_queue_async_work(Env, pWork->m_Work) != napi_ok)
+	{
+		napi_delete_async_work(Env, pWork->m_Work);
+		napi_throw_error(Env, nullptr, "Could not schedule friend profile request");
+		return nullptr;
+	}
+	pWork.release();
+	return Promise;
+}
+
 static napi_value ConsumeSpectatorMenuRequest(napi_env Env, napi_callback_info Info)
 {
 	size_t Count = 0;
@@ -963,6 +1056,7 @@ static napi_value RegisterSession(napi_env Env, napi_value Exports)
 		{"pingServer", nullptr, PingServer, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"getAbiVersion", nullptr, GetAbiVersion, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"lookupPlayer", nullptr, LookupPlayer, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"fetchFriendProfile", nullptr, FetchFriendProfile, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"consumeSpectatorMenuRequest", nullptr, ConsumeSpectatorMenuRequest, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"spectatorMenuAction", nullptr, SpectatorMenuAction, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"spectatorMenuServerAddress", nullptr, SpectatorMenuServerAddress, nullptr, nullptr, nullptr, napi_default, nullptr},

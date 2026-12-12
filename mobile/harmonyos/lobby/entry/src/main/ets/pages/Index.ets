@@ -697,7 +697,7 @@ struct Index {
           this.refreshView();
         }
         this.profileWarning = failures > 0 ?
-          '部分好友的 DDStats 资料获取失败，暂时使用缓存或默认皮肤。' : '';
+          '部分好友资料获取失败，暂时使用缓存或默认皮肤。' : '';
       }
     } catch {
       this.notify('无法保存好友资料');

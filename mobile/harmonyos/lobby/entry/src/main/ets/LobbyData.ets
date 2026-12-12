@@ -1,4 +1,3 @@
-import { http } from '@kit.NetworkKit';
 import session from 'libmain.so';
 
 interface AbiClient {
@@ -53,6 +52,21 @@ interface AbiFriend {
 interface AbiFriendsSnapshot {
   loading: boolean;
   friends?: AbiFriend[];
+}
+
+interface AbiFriendProfile {
+  country: number;
+  colorBody?: number;
+  colorFeet?: number;
+  lastSeen: string;
+  skinName: string;
+  clan: string;
+}
+
+interface AbiFriendProfileResult {
+  ok: boolean;
+  notFound: boolean;
+  profile?: AbiFriendProfile;
 }
 
 export interface LobbyCommunity {
@@ -376,91 +390,6 @@ export interface FriendProfileResult {
   ok: boolean;
 }
 
-interface DdStatsPlayerInfo {
-  name?: string | null;
-  last_seen?: string | null;
-  skin_name?: string | null;
-  skin_color_body?: number | string | null;
-  skin_color_feet?: number | string | null;
-  clan?: string | null;
-  country?: number | string | null;
-  seconds_played?: number | string | null;
-}
-
-interface DdStatsPlayerResponse {
-  recent_player_info?: DdStatsPlayerInfo[] | null;
-}
-
-const PLAYER_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-
-function parsePlayerSeconds(value: number | string | null | undefined): number {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : 0;
-  }
-  if (typeof value === 'string' && value.trim().length > 0) {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : 0;
-  }
-  return 0;
-}
-
-function parsePlayerInteger(value: number | string | null | undefined, fallback: number): number {
-  const parsed = parseColor(value);
-  return parsed !== undefined && Number.isInteger(parsed) ? parsed : fallback;
-}
-
-function parseFriendProfile(body: string, name: string): FriendProfileResult {
-  try {
-    const root = JSON.parse(body) as DdStatsPlayerResponse;
-    const entries = root.recent_player_info;
-    if (!Array.isArray(entries)) {
-      return { ok: false };
-    }
-    let best: DdStatsPlayerInfo | undefined;
-    let bestDate = '';
-    let bestSeconds = -1;
-    for (const entry of entries) {
-      const entryName = typeof entry?.name === 'string' ? entry.name : '';
-      if (entryName !== name) {
-        continue;
-      }
-      const date = typeof entry?.last_seen === 'string' ? entry.last_seen : '';
-      if (!PLAYER_DATE_PATTERN.test(date)) {
-        continue;
-      }
-      const seconds = parsePlayerSeconds(entry?.seconds_played);
-      if (best === undefined || date > bestDate || (date === bestDate && seconds > bestSeconds)) {
-        best = entry;
-        bestDate = date;
-        bestSeconds = seconds;
-      }
-    }
-    if (best === undefined) {
-      return {
-        ok: true,
-        profile: {
-          name, lastSeen: '', skinName: '', clan: '', country: -1, fetchedAt: Date.now()
-        }
-      };
-    }
-    return {
-      ok: true,
-      profile: {
-        name,
-        lastSeen: bestDate,
-        skinName: typeof best.skin_name === 'string' ? best.skin_name.trim() : '',
-        clan: typeof best.clan === 'string' ? best.clan.trim() : '',
-        country: parsePlayerInteger(best.country, -1),
-        colorBody: parseColor(best.skin_color_body),
-        colorFeet: parseColor(best.skin_color_feet),
-        fetchedAt: Date.now()
-      }
-    };
-  } catch {
-    return { ok: false };
-  }
-}
-
 // 官方精确好友查询：转发 C ABI qm_spectator_friends_lookup_player，
 // 返回官方档案中的规范玩家名；查无此人返回空字符串，网络/内部错误抛错。
 export async function lookupPlayer(name: string): Promise<string> {
@@ -471,29 +400,46 @@ export async function lookupPlayer(name: string): Promise<string> {
   return session.lookupPlayer(player) as Promise<string>;
 }
 
-// TODO(ABI 收敛): DDStats 离线资料仍由本文件的 loadFriendProfile 直连
-// ddstats.tw；C++ 端尚无对应好友资料接口（仅 qm_spectator_friends_lookup_player
-// 提供官方精确名查询），待 C ABI 补资料接口后再收敛，壳内不得新造协议。
+// 好友离线资料经 C ABI qm_spectator_friends_fetch_profile 获取（NAPI fetchFriendProfile），
+// 壳内不再直连第三方数据源。查无此人与无匹配记录一致：返回 ok=true 的空资料
+// （沿用此前语义，大厅侧据此标记已取过并回退默认皮肤）；网络/内部错误 ok=false。
 export async function loadFriendProfile(name: string): Promise<FriendProfileResult> {
   const player = name.trim();
   if (player.length === 0) {
     return { ok: false };
   }
-  const request = http.createHttp();
   try {
-    const response = await request.request(`https://ddstats.tw/player/json?player=${encodeURIComponent(player)}`, {
-      method: http.RequestMethod.GET,
-      header: { 'Accept': 'application/json', 'User-Agent': 'DDNet-Mobile-MVP/0.3' },
-      expectDataType: http.HttpDataType.STRING, connectTimeout: 8000, readTimeout: 15000
-    });
-    if (response.responseCode < 200 || response.responseCode >= 300 ||
-      typeof response.result !== 'string') {
-      return { ok: false };
+    const result: AbiFriendProfileResult =
+      await (session.fetchFriendProfile(player) as Promise<AbiFriendProfileResult>);
+    if (result.ok) {
+      const profile = result.profile;
+      if (profile === undefined) {
+        return { ok: false };
+      }
+      return {
+        ok: true,
+        profile: {
+          name: player,
+          lastSeen: profile.lastSeen,
+          skinName: profile.skinName.trim(),
+          clan: profile.clan.trim(),
+          country: profile.country,
+          colorBody: profile.colorBody,
+          colorFeet: profile.colorFeet,
+          fetchedAt: Date.now()
+        }
+      };
     }
-    return parseFriendProfile(response.result, player);
+    if (result.notFound) {
+      return {
+        ok: true,
+        profile: {
+          name: player, lastSeen: '', skinName: '', clan: '', country: -1, fetchedAt: Date.now()
+        }
+      };
+    }
+    return { ok: false };
   } catch {
     return { ok: false };
-  } finally {
-    request.destroy();
   }
 }

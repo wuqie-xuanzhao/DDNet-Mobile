@@ -5,6 +5,23 @@ export const pingServer: (address: string) => Promise<number>;
 export const getAbiVersion: () => number;
 export const lookupPlayer: (name: string) => Promise<string>;
 
+export interface FriendProfileSnapshot {
+  country: number;
+  colorBody?: number;
+  colorFeet?: number;
+  lastSeen: string;
+  skinName: string;
+  clan: string;
+}
+
+export interface FriendProfileFetchResult {
+  ok: boolean;
+  notFound: boolean;
+  profile?: FriendProfileSnapshot;
+}
+
+export const fetchFriendProfile: (name: string) => Promise<FriendProfileFetchResult>;
+
 export interface DemoSnapshot {
   active: boolean;
   paused: boolean;
