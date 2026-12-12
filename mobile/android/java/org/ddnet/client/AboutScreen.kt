@@ -59,14 +59,14 @@ private object UpdateDownload {
 	var status by mutableStateOf("")
 		private set
 
-	fun start(context: Context, release: AndroidRelease, source: String, versionCode: Long) {
+	fun start(context: Context, release: AndroidRelease, source: String, fallbackSource: String?, versionCode: Long) {
 		if(busy) return
 		busy = true
 		apk = null
 		status = ""
 		job = scope.launch {
 			try {
-				apk = downloadAndroidRelease(context, release, source, versionCode) { progress = it }
+				apk = downloadAndroidRelease(context, release, source, fallbackSource, versionCode) { progress = it }
 				status = "下载并校验完成"
 			} catch(exception: CancellationException) {
 				status = "已取消下载"
@@ -186,7 +186,8 @@ internal fun AboutScreen(onBack: () -> Unit) {
 				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 					for((label, source) in listOfNotNull("GitHub" to update.apk, mirror?.let { "镜像" to it })) {
 						OutlinedButton(enabled = !busy, onClick = {
-							UpdateDownload.start(context.applicationContext, update, source, PackageInfoCompat.getLongVersionCode(app))
+							val fallback = if(source == update.apk) mirror else update.apk
+							UpdateDownload.start(context.applicationContext, update, source, fallback, PackageInfoCompat.getLongVersionCode(app))
 						}) { Text(label) }
 					}
 				}
@@ -310,12 +311,12 @@ private fun findAndroidReleaseApi(channel: String): AndroidRelease? {
 		json.optBoolean("prerelease"))
 }
 
-private fun apkChecksum(text: String): String? =
+internal fun apkChecksum(text: String): String? =
 	text.lineSequence().map { it.trim().split(Regex("\\s+"), limit = 2) }
 		.firstOrNull { it.size == 2 && it[1].trimStart('*').removePrefix("./") == APK_NAME }
 		?.first()?.lowercase()?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
 
-private fun compareReleaseVersions(a: String, b: String): Int {
+internal fun compareReleaseVersions(a: String, b: String): Int {
 	val first = RELEASE_VERSION.matchEntire(a)
 	val second = RELEASE_VERSION.matchEntire(b)
 	if(first == null || second == null) return compareValues(first != null, second != null)
@@ -367,26 +368,38 @@ internal suspend fun checkStartupRelease(context: Context): AndroidRelease? = wi
 }
 
 private suspend fun downloadAndroidRelease(
-	context: Context, update: AndroidRelease, source: String, versionCode: Long, onProgress: (Float) -> Unit,
+	context: Context, update: AndroidRelease, source: String, fallbackSource: String?, versionCode: Long, onProgress: (Float) -> Unit,
 ): File = withContext(Dispatchers.IO) {
 	val expected = releaseTextOrNull(update.sums, 65536)?.let(::apkChecksum)
 		?: error("发布校验文件里没有 APK 的 SHA-256")
 	val dir = context.cacheDir.resolve("updates")
 	check(dir.isDirectory || dir.mkdirs()) { "无法创建更新目录" }
 	val target = dir.resolve("${update.version}-$APK_NAME")
-	if(!target.isFile || target.inputStream().use { stream ->
-		val digest = MessageDigest.getInstance("SHA-256")
-		val bytes = ByteArray(65536)
-		while(true) {
-			ensureActive()
-			val count = stream.read(bytes)
-			if(count < 0) break
-			digest.update(bytes, 0, count)
+	fun validateCandidate(file: File) {
+		val signatureFlag = if(Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+		val manager = context.packageManager
+		val archive = manager.getPackageArchiveInfo(file.path, signatureFlag) ?: error("APK 无法解析")
+		check(archive.packageName == context.packageName && PackageInfoCompat.getLongVersionCode(archive) > versionCode &&
+			compareReleaseVersions(archive.versionName.orEmpty(), update.version) == 0) {
+			"APK 包名或版本不适用于当前安装"
 		}
-		digest.digest().joinToString("") { "%02x".format(it) }
-	} != expected) {
+		val installed = manager.getPackageInfo(context.packageName, signatureFlag)
+		val matchingSignature = if(Build.VERSION.SDK_INT >= 28) {
+			val current = installed.signingInfo?.apkContentsSigners.orEmpty().toSet()
+			val incoming = archive.signingInfo
+			val candidate = incoming?.apkContentsSigners.orEmpty().toSet()
+			current.isNotEmpty() && (current == candidate ||
+				(current.size == 1 && incoming?.hasMultipleSigners() == false &&
+					incoming.signingCertificateHistory.orEmpty().any { it in current }))
+		} else {
+			val current = installed.signatures.orEmpty().toSet()
+			current.isNotEmpty() && current == archive.signatures.orEmpty().toSet()
+		}
+		check(matchingSignature) { "APK 签名与当前安装不兼容，请使用同一发行渠道的安装包" }
+	}
+	suspend fun downloadOnce(downloadSource: String) {
 		val temporary = File.createTempFile("download-", ".tmp", dir)
-		val connection = releaseConnection(source)
+		val connection = releaseConnection(downloadSource)
 		try {
 			check(connection.responseCode == 200) { "下载失败，HTTP ${connection.responseCode}" }
 			val limit = 512L * 1024 * 1024
@@ -417,32 +430,42 @@ private suspend fun downloadAndroidRelease(
 				}
 			}
 			check(digest.digest().joinToString("") { "%02x".format(it) } == expected) { "APK 校验失败" }
+			validateCandidate(temporary)
 			check(temporary.renameTo(target)) { "无法保存 APK" }
 		} finally {
 			connection.disconnect()
 			temporary.delete()
 		}
 	}
-	val signatureFlag = if(Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
-	val manager = context.packageManager
-	val archive = manager.getPackageArchiveInfo(target.path, signatureFlag) ?: error("APK 无法解析")
-	check(archive.packageName == context.packageName && PackageInfoCompat.getLongVersionCode(archive) >= versionCode &&
-		compareReleaseVersions(archive.versionName.orEmpty(), update.version) == 0) {
-		"APK 包名或版本不适用于当前安装"
+	val targetValid = target.isFile && target.inputStream().use { stream ->
+		val digest = MessageDigest.getInstance("SHA-256")
+		val bytes = ByteArray(65536)
+		while(true) {
+			ensureActive()
+			val count = stream.read(bytes)
+			if(count < 0) break
+			digest.update(bytes, 0, count)
+		}
+		digest.digest().joinToString("") { "%02x".format(it) } == expected
 	}
-	val installed = manager.getPackageInfo(context.packageName, signatureFlag)
-	val matchingSignature = if(Build.VERSION.SDK_INT >= 28) {
-		val current = installed.signingInfo?.apkContentsSigners.orEmpty().toSet()
-		val incoming = archive.signingInfo
-		val candidate = incoming?.apkContentsSigners.orEmpty().toSet()
-		current.isNotEmpty() && (current == candidate ||
-			(current.size == 1 && incoming?.hasMultipleSigners() == false &&
-				incoming.signingCertificateHistory.orEmpty().any { it in current }))
+	if(!targetValid) {
+		try {
+			downloadOnce(source)
+		} catch(exception: CancellationException) {
+			throw exception
+		} catch(exception: Exception) {
+			val fallback = fallbackSource?.takeIf { it != source } ?: throw exception
+			try {
+				downloadOnce(fallback)
+			} catch(fallbackException: CancellationException) {
+				throw fallbackException
+			} catch(fallbackException: Exception) {
+				throw java.io.IOException("更新源均下载失败：${exception.message ?: source}；备用源：${fallbackException.message ?: fallback}")
+			}
+		}
 	} else {
-		val current = installed.signatures.orEmpty().toSet()
-		current.isNotEmpty() && current == archive.signatures.orEmpty().toSet()
+		validateCandidate(target)
 	}
-	check(matchingSignature) { "APK 签名与当前安装不兼容，请使用同一发行渠道的安装包" }
 	dir.listFiles()?.filter { it != target && it.extension == "apk" }?.forEach { it.delete() }
 	target
 }
