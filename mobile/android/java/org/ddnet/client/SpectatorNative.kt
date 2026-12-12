@@ -35,13 +35,27 @@ internal object SpectatorNative {
 	const val RCON_STATE_FAILED = 8
 	const val RCON_STATE_TIMEOUT = 9
 
+	// Must match QM_SPECTATOR_STATUS_* in spectator_api.h.
+	const val STATUS_OK = 0
+	const val STATUS_INVALID_ARGUMENT = 1
+	const val STATUS_UNSUPPORTED = 2
+	const val STATUS_NOT_FOUND = 3
+	const val STATUS_BUSY = 4
+	const val STATUS_TIMEOUT = 5
+	const val STATUS_CANCELLED = 6
+	const val STATUS_NETWORK_ERROR = 7
+	const val STATUS_INTERNAL_ERROR = 8
+
+	// FriendProfile flag bits from QmSpectatorFriendProfile.
+	const val FRIEND_PROFILE_FLAG_HAS_COLOR_BODY = 1
+	const val FRIEND_PROFILE_FLAG_HAS_COLOR_FEET = 2
+
 	// Must match QM_SPECTATOR_ABI_VERSION in spectator_api.h.
 	private const val EXPECTED_ABI_VERSION = 2
 	private const val SETTINGS_COMMAND_SET_FRAME_RATE = 1
 	private const val SETTINGS_COMMAND_SET_AUTO_SPECTATE = 2
 	private const val SETTINGS_COMMAND_SET_HIDE_HUD = 3
 	private const val SETTINGS_COMMAND_SET_VSYNC = 4
-	private const val STATUS_OK = 0
 
 	init {
 		System.loadLibrary("DDNet")
@@ -62,6 +76,13 @@ internal object SpectatorNative {
 		if(bytes.size !in 1..128) return@withContext null
 		val result = nativeLookupPlayer(bytes) ?: throw IOException("无法查询 DDNet 官方档案")
 		result.toString(Charsets.UTF_8).takeIf(String::isNotEmpty)
+	}
+
+	/** Blocking DDStats profile fetch via the C ABI (worker thread). Returns null bytes when the bridge itself fails. */
+	suspend fun fetchFriendProfile(name: String): ByteArray? = withContext(Dispatchers.IO) {
+		val bytes = name.toByteArray(Charsets.UTF_8)
+		if(bytes.size !in 1..128) return@withContext ByteArray(0)
+		nativeSpectatorFetchFriendProfile(bytes)
 	}
 
 	fun serverBrowserRefresh(): Int = nativeServerBrowserRefresh(handle)
@@ -230,6 +251,7 @@ internal object SpectatorNative {
 	private external fun nativeSpectatorAbiVersion(): Int
 	private external fun nativeSpectatorCreate(): Long
 	private external fun nativeLookupPlayer(name: ByteArray): ByteArray?
+	private external fun nativeSpectatorFetchFriendProfile(name: ByteArray): ByteArray?
 	private external fun nativeServerBrowserRefresh(handle: Long): Int
 	private external fun nativeServerBrowserSnapshot(handle: Long): ByteArray?
 	private external fun nativeSpectatorLobbyQuerySet(handle: Long, json: ByteArray): Int

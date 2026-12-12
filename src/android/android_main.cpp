@@ -18,6 +18,7 @@
 #include <mobile/spectator/spectator_util.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
@@ -665,6 +666,74 @@ extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME
 	if(Status == QM_SPECTATOR_STATUS_OK)
 		return BytesFromString(pEnv, aResult);
 	return Status == QM_SPECTATOR_STATUS_NOT_FOUND ? pEnv->NewByteArray(0) : nullptr;
+}
+
+static void AppendJsonString(std::string *pOut, const char *pValue, size_t MaxLength)
+{
+	pOut->append("\"");
+	if(pValue != nullptr)
+	{
+		for(size_t i = 0; i < MaxLength && pValue[i] != '\0'; i++)
+		{
+			const unsigned char Ch = static_cast<unsigned char>(pValue[i]);
+			if(Ch == '"' || Ch == '\\')
+			{
+				pOut->push_back('\\');
+				pOut->push_back(static_cast<char>(Ch));
+			}
+			else if(Ch < 0x20)
+			{
+				char aEscape[7];
+				snprintf(aEscape, sizeof(aEscape), "\\u%04x", Ch);
+				pOut->append(aEscape);
+			}
+			else
+			{
+				pOut->push_back(static_cast<char>(Ch));
+			}
+		}
+	}
+	pOut->append("\"");
+}
+
+/* DDStats profile: C ABI owns HTTP + parsing. The JNI layer only frames the
+ * result as JSON so status, flags and nullable colors survive the bridge:
+ * status OK carries country/flags/colors/last_seen/skin_name/clan; for other
+ * statuses only status is meaningful and the rest are neutral defaults. */
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorFetchFriendProfile)(
+	JNIEnv *pEnv, jobject Object, jbyteArray Name)
+{
+	QmSpectatorFriendProfile Profile{};
+	Profile.struct_size = sizeof(Profile);
+	const std::string Player = CopyUtf8(pEnv, Name);
+	const QmSpectatorStatus Status = Player.empty() ? QM_SPECTATOR_STATUS_INVALID_ARGUMENT : qm_spectator_friends_fetch_profile(Player.c_str(), &Profile);
+	char aJson[1024];
+	if(Status == QM_SPECTATOR_STATUS_OK)
+	{
+		int32_t Written = snprintf(aJson, sizeof(aJson),
+			"{\"status\":%d,\"flags\":%u,\"country\":%d,\"color_body\":%d,\"color_feet\":%d,\"last_seen\":",
+			static_cast<int>(Status), static_cast<unsigned>(Profile.flags), Profile.country, Profile.color_body, Profile.color_feet);
+		if(Written < 0 || static_cast<size_t>(Written) >= sizeof(aJson))
+		{
+			return nullptr;
+		}
+		std::string Json(aJson, static_cast<size_t>(Written));
+		AppendJsonString(&Json, Profile.last_seen, sizeof(Profile.last_seen));
+		Json.append(",\"skin_name\":");
+		AppendJsonString(&Json, Profile.skin_name, sizeof(Profile.skin_name));
+		Json.append(",\"clan\":");
+		AppendJsonString(&Json, Profile.clan, sizeof(Profile.clan));
+		Json.push_back('}');
+		return BytesFromString(pEnv, Json);
+	}
+	const int32_t Written = snprintf(aJson, sizeof(aJson),
+		"{\"status\":%d,\"flags\":0,\"country\":-1,\"color_body\":0,\"color_feet\":0,\"last_seen\":\"\",\"skin_name\":\"\",\"clan\":\"\"}",
+		static_cast<int>(Status));
+	if(Written < 0 || static_cast<size_t>(Written) >= sizeof(aJson))
+	{
+		return nullptr;
+	}
+	return BytesFromString(pEnv, std::string(aJson, static_cast<size_t>(Written)));
 }
 
 static void ClearString(std::string &Value)

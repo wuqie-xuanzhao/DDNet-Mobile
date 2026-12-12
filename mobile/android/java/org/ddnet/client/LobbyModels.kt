@@ -16,7 +16,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -362,9 +361,17 @@ data class FriendProfile(
 )
 
 object DdStatsClient {
-	private const val PLAYER_URL = "https://ddstats.tw/player/json?player="
-	private const val MAX_PROFILE_BYTES = 2 * 1024 * 1024
-	private val LastSeenDate = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+	// Thin shell adapter over SpectatorNative.fetchFriendProfile.
+	// Status mapping (preserves the old fetch/lookup distinction):
+	// - blank name: null without a native call (also guarded in SpectatorNative).
+	// - OK: FriendProfile from the ABI payload.
+	// - NOT_FOUND (3): null, matching the old HTTP 404 / no recent_player_info match.
+	// - NETWORK_ERROR (7) / INTERNAL_ERROR (8) / UNSUPPORTED (2) / BUSY (4) /
+	//   TIMEOUT (5) / CANCELLED (6) / INVALID_ARGUMENT (1) / unknown: IOException
+	//   from lookup, which fetch swallows to null. Old HTTP non-2xx also threw
+	//   IOException, so callers see the same two outcomes.
+	// Cancellation: the native call is blocking and not cancellable; the
+	// coroutine simply continues after it returns (same as lookupPlayer).
 
 	suspend fun fetch(name: String): FriendProfile? = try {
 		lookup(name)
@@ -372,68 +379,33 @@ object DdStatsClient {
 		null
 	}
 
-	suspend fun lookup(name: String): FriendProfile? = withContext(Dispatchers.IO) {
-		if(name.isBlank()) return@withContext null
-		val encoded = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
-		val connection = (URL(PLAYER_URL + encoded).openConnection() as HttpURLConnection).apply {
-			connectTimeout = 8_000
-			readTimeout = 15_000
-			requestMethod = "GET"
-			setRequestProperty("Accept", "application/json")
-			setRequestProperty("User-Agent", "DDNet-Mobile-MVP/0.3")
-		}
-		try {
-			val code = connection.responseCode
-			if(code == 404) return@withContext null
-			if(code !in 200..299) throw IOException("DDStats HTTP $code")
-			val body = connection.inputStream.use { input ->
-				val output = ByteArrayOutputStream()
-				val buffer = ByteArray(8192)
-				while(true) {
-					ensureActive()
-					val count = input.read(buffer)
-					if(count < 0) break
-					if(output.size() + count > MAX_PROFILE_BYTES) throw IOException("DDStats 档案响应过大")
-					output.write(buffer, 0, count)
-				}
-				output.toString(Charsets.UTF_8.name())
-			}
-			parseProfile(body, name)
+	suspend fun lookup(name: String): FriendProfile? {
+		if(name.isBlank()) return null
+		val payload = SpectatorNative.fetchFriendProfile(name)
+			?: throw IOException("DDStats 档案获取失败")
+		if(payload.isEmpty()) return null
+		val root = try {
+			JSONObject(payload.toString(Charsets.UTF_8))
 		} catch(exception: org.json.JSONException) {
 			throw IOException("DDStats 档案格式错误", exception)
-		} finally {
-			connection.disconnect()
 		}
-	}
-
-	private fun parseProfile(body: String, name: String): FriendProfile? {
-		val root = JSONObject(body)
-		val info = root.optJSONArray("recent_player_info") ?: return null
-		var best: JSONObject? = null
-		var bestDate = ""
-		var bestSeconds = -1L
-		for(i in 0 until info.length()) {
-			val entry = info.optJSONObject(i) ?: continue
-			if(entry.optString("name") != name) continue
-			val date = entry.optString("last_seen").takeIf(LastSeenDate::matches).orEmpty()
-			val seconds = entry.optLong("seconds_played", 0L)
-			if(best == null || date > bestDate || (date == bestDate && seconds > bestSeconds)) {
-				best = entry
-				bestDate = date
-				bestSeconds = seconds
+		return when(val status = root.optInt("status", SpectatorNative.STATUS_INTERNAL_ERROR)) {
+			SpectatorNative.STATUS_OK -> {
+				val flags = root.optInt("flags", 0)
+				FriendProfile(
+					name = name,
+					lastSeen = root.optString("last_seen"),
+					skinName = root.optString("skin_name").trim(),
+					clan = root.optString("clan").trim(),
+					country = root.optInt("country", -1),
+					colorBody = if(flags and SpectatorNative.FRIEND_PROFILE_FLAG_HAS_COLOR_BODY != 0) root.optInt("color_body") else null,
+					colorFeet = if(flags and SpectatorNative.FRIEND_PROFILE_FLAG_HAS_COLOR_FEET != 0) root.optInt("color_feet") else null,
+					fetchedAt = System.currentTimeMillis(),
+				)
 			}
+			SpectatorNative.STATUS_NOT_FOUND -> null
+			else -> throw IOException("DDStats 状态码 $status")
 		}
-		val selected = best ?: return null
-		return FriendProfile(
-			name = name,
-			lastSeen = bestDate,
-			skinName = selected.optString("skin_name").trim(),
-			clan = selected.optString("clan").trim(),
-			country = selected.optInt("country", -1),
-			colorBody = if(selected.isNull("skin_color_body")) null else selected.optInt("skin_color_body"),
-			colorFeet = if(selected.isNull("skin_color_feet")) null else selected.optInt("skin_color_feet"),
-			fetchedAt = System.currentTimeMillis(),
-		)
 	}
 }
 
