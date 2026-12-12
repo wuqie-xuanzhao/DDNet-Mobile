@@ -3620,11 +3620,10 @@ if((GTEST_FOUND OR DOWNLOAD_GTEST) AND SERVER)
     src/engine/client/sqlite.cpp
     src/game/client/components/censor.cpp
     src/game/client/components/censor.h
-    src/mobile/spectator/friends_profile.cpp
+    src/mobile/spectator/friends_profile_parse.cpp
     src/mobile/spectator/friends_service.cpp
     src/mobile/spectator/lobby_view.cpp
     src/mobile/spectator/rcon_status.cpp
-    src/mobile/spectator/server_browser_service.cpp
     src/mobile/spectator/server_list_parser.cpp
     src/mobile/spectator/snapshot_json.cpp
     # tidy-alphabetical-end
