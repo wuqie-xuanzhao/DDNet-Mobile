@@ -80,8 +80,7 @@ internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false) {
 			try {
 				val selection = reloadAction?.let { action ->
 					val assets = root ?: error("存储不可用")
-					if(action == RELOAD_SOUNDS) assets.resolve("mobile-audio/active")
-					else assets.resolve("${TextureSlot.entries.first { it.reloadAction == action }.folder}/mobile.png")
+					assets.resolve("${TextureSlot.entries.first { it.reloadAction == action }.folder}/mobile.png")
 				}
 				if(selection == null || reloadAction == null) {
 					operation()
@@ -112,23 +111,14 @@ internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false) {
 			}
 		}
 	}
-	val importSounds = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-		if(uri != null) perform(RELOAD_SOUNDS) {
-			withContext(Dispatchers.IO) {
-				val audio = root?.resolve("mobile-audio") ?: error("存储不可用")
-				context.contentResolver.openInputStream(uri)?.use { importSoundPack(context, audio, it) }
-					?: error("无法打开音效包")
-			}
-		}
-	}
 	fun leave() {
 		if(!busy) onBack()
 	}
 	BackHandler(onBack = ::leave)
 	Column(Modifier.fillMaxSize()) {
-		ScreenHeader("资源与工坊", "贴图与音效") {
-			TextButton(onClick = ::leave, enabled = !busy) { Text("返回") }
-		}
+		BackTitleHeader("资源与工坊") { if(!busy) leave() }
+		Text("贴图工坊：在线浏览并校验下载，或导入本地 PNG。", Modifier.padding(horizontal = 20.dp),
+			style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 		LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
 			horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 			items(TextureSlot.entries) { option ->
@@ -140,8 +130,6 @@ internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false) {
 		}
 		val target = root?.resolve("${slot.folder}/mobile.png")
 		val customized = remember(slot, refresh) { target?.isFile == true }
-		val soundSelection = root?.resolve("mobile-audio/active")
-		val customSound = remember(refresh) { soundSelection?.isFile == true }
 		val visible = remember(catalog, slot, query) {
 			val term = query.trim()
 			catalog.orEmpty().filter { it.category == slot.category && (it.name.contains(term, true) || it.author.contains(term, true)) }
@@ -168,20 +156,6 @@ internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false) {
 					TextButton(onClick = { perform { catalog = loadWorkshop(context) } }, enabled = !busy) {
 						Text(if(catalog == null) "浏览工坊" else "刷新工坊")
 					}
-				}
-			}
-			item(key = "sound-actions") {
-				Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-					TextButton(enabled = !busy, onClick = {
-						importSounds.launch(arrayOf("application/zip", "application/octet-stream"))
-					}) { Text("导入音效 ZIP") }
-					TextButton(enabled = !busy && customSound, onClick = {
-						perform(RELOAD_SOUNDS) {
-							withContext(Dispatchers.IO) {
-								check(soundSelection?.delete() == true || soundSelection?.exists() != true) { "无法恢复默认音效" }
-							}
-						}
-					}) { Text("恢复默认音效") }
 				}
 			}
 			if(catalog != null) {
@@ -221,6 +195,73 @@ internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false) {
 			},
 			dismissButton = { TextButton(onClick = { selected = null }) { Text("取消") } },
 		)
+	}
+}
+
+// 音效包管理：语义上属于声音而非贴图工坊，设置页「声音」与游戏内设置共用。
+@Composable
+internal fun SoundPackSection(liveSession: Boolean = false) {
+	val context = LocalContext.current
+	val scope = rememberCoroutineScope()
+	var busy by remember { mutableStateOf(false) }
+	var error by remember { mutableStateOf("") }
+	var notice by remember { mutableStateOf("") }
+	var refresh by remember { mutableIntStateOf(0) }
+	val root = context.getExternalFilesDir(null)?.resolve("user/assets")
+	val selection = root?.resolve("mobile-audio/active")
+	val customSound = remember(refresh) { selection?.isFile == true }
+	fun performSound(operation: suspend () -> Unit) {
+		if(busy) return
+		scope.launch {
+			busy = true
+			error = ""
+			notice = ""
+			try {
+				val target = selection ?: error("存储不可用")
+				notice = if(liveSession) "正在校验并应用到当前会话" else "正在校验并保存"
+				applyResource(context, target, RELOAD_SOUNDS, liveSession, operation)
+				notice = if(liveSession) "已应用到当前会话" else "已保存，下次进入观战或回放时生效"
+			} catch(exception: CancellationException) {
+				throw exception
+			} catch(exception: Exception) {
+				notice = ""
+				error = exception.message ?: "操作失败"
+			} finally {
+				refresh++
+				busy = false
+			}
+		}
+	}
+	val importSounds = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+		if(uri != null) performSound {
+			withContext(Dispatchers.IO) {
+				val audio = root?.resolve("mobile-audio") ?: error("存储不可用")
+				context.contentResolver.openInputStream(uri)?.use { importSoundPack(context, audio, it) }
+					?: error("无法打开音效包")
+			}
+		}
+	}
+	Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+		Text(if(customSound) "当前音效：自定义音效包" else "当前音效：默认",
+			style = MaterialTheme.typography.bodyMedium)
+		Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			TextButton(enabled = !busy, onClick = {
+				importSounds.launch(arrayOf("application/zip", "application/octet-stream"))
+			}) { Text("导入音效 ZIP") }
+			TextButton(enabled = !busy && customSound, onClick = {
+				performSound {
+					withContext(Dispatchers.IO) {
+						check(selection?.delete() == true || selection?.exists() != true) { "无法恢复默认音效" }
+					}
+				}
+			}) { Text("恢复默认音效") }
+		}
+		if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+		if(error.isNotEmpty() || notice.isNotEmpty()) {
+			Text(error.ifEmpty { notice },
+				color = if(error.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+				style = MaterialTheme.typography.bodySmall)
+		}
 	}
 }
 

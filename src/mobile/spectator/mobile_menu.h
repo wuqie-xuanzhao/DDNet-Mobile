@@ -57,6 +57,8 @@ int QmMobileQuickSettingsSnapshot();
 void QmMobileSetQuickSetting(int Flag, bool Enabled);
 int QmMobilePanelOpacity();
 void QmMobileSetPanelOpacity(int Percent);
+int QmMobileDragSmooth();
+void QmMobileSetDragSmooth(int Percent);
 bool QmMobileZenActive();
 int QmMobileRenderFps();
 void QmMobileSetRenderFps(int Fps);

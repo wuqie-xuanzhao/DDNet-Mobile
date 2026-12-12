@@ -8,12 +8,16 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Xml
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -103,6 +107,23 @@ internal fun AboutScreen(onBack: () -> Unit) {
 	var checking by remember { mutableStateOf(false) }
 	val busy = checking || UpdateDownload.busy
 	var status by remember { mutableStateOf("") }
+	var changelogOpen by remember { mutableStateOf(false) }
+	var licenseOpen by remember { mutableStateOf(false) }
+	var thirdPartyOpen by remember { mutableStateOf(false) }
+	var changelog by remember { mutableStateOf<List<ReleaseNote>?>(null) }
+	var changelogError by remember { mutableStateOf("") }
+	LaunchedEffect(changelogOpen) {
+		if(changelogOpen && changelog == null && changelogError.isEmpty()) {
+			try {
+				changelog = withContext(Dispatchers.IO) { loadReleaseNotes() }
+			} catch(exception: Exception) {
+				changelogError = exception.message ?: "加载更新日志失败"
+			}
+		}
+	}
+	val licenseText = remember(context) {
+		context.resources.openRawResource(R.raw.ddnet_license).bufferedReader().use { it.readText() }
+	}
 	fun run(action: suspend () -> Unit) {
 		if(checking || UpdateDownload.busy) return
 		checking = true
@@ -151,13 +172,15 @@ internal fun AboutScreen(onBack: () -> Unit) {
 			dismissButton = { TextButton(onClick = { mirrorDraft = null }) { Text("取消") } },
 		)
 	}
-	Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-		ScreenHeader("关于 DDNet Mobile", "版本 ${app.versionName} · DYL") {
-			TextButton(onClick = onBack) { Text("返回") }
-		}
-		Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-			Text("DDraceNetwork 观战、回放与服务器管理")
-			Text("更新通道")
+	Column(Modifier.fillMaxSize()) {
+		BackTitleHeader("关于", onBack)
+		Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+			Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+				Text("版本 ${app.versionName}", style = MaterialTheme.typography.titleMedium)
+				Text("作者 DYL · DDraceNetwork 观战、回放与服务器管理", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+			}
+			SectionCard("更新") {
+			Text("更新通道", style = MaterialTheme.typography.bodyMedium)
 			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 				for((value, label) in listOf(CHANNEL_STABLE to "正式版", CHANNEL_PREVIEW to "预览版")) {
 					FilterChip(
@@ -175,10 +198,19 @@ internal fun AboutScreen(onBack: () -> Unit) {
 					)
 				}
 			}
-			Button(enabled = !busy, onClick = {
-				refresh()
-			}) { Text("检查更新") }
-			TextButton(enabled = !busy, onClick = { mirrorDraft = mirrorBase }) { Text("更新镜像") }
+			AboutRow(
+				title = "检查更新",
+				trailing = when {
+					UpdateDownload.busy -> "下载中…"
+					checking -> "检查中…"
+					release != null -> "可更新至 ${release?.version}"
+					else -> "已是最新"
+				},
+				enabled = !busy,
+			) { refresh() }
+			AboutRow("更新镜像", mirrorBase.ifBlank { "GitHub 直连" }, enabled = !busy) { mirrorDraft = mirrorBase }
+			AboutRow("更新日志", "") { changelogOpen = true }
+			}
 			val update = release
 			if(update != null) {
 				Text("可更新至 ${update.version}${if(update.prerelease) "（预览版）" else ""}")
@@ -212,9 +244,101 @@ internal fun AboutScreen(onBack: () -> Unit) {
 			}
 			if(UpdateDownload.busy) TextButton(onClick = UpdateDownload::cancel) { Text("取消下载") }
 			if(UpdateDownload.status.isNotBlank()) Text(UpdateDownload.status)
-			if(status.isNotBlank()) Text(status)
+			if(status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
+			SectionCard("项目") {
+				AboutRow("源代码", "GitHub") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(REPO_URL))) }
+				AboutRow("开源许可证", "") { licenseOpen = true }
+				AboutRow("第三方许可证", "") { thirdPartyOpen = true }
+			}
 		}
 	}
+	if(changelogOpen) {
+		AlertDialog(
+			onDismissRequest = { changelogOpen = false },
+			title = { Text("更新日志") },
+			text = {
+				Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+					val notes = changelog
+					when {
+						notes != null -> notes.forEach { note ->
+							Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+								Text(note.version, style = MaterialTheme.typography.titleSmall)
+								if(note.date.isNotEmpty()) Text(note.date, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+								Text(note.body, style = MaterialTheme.typography.bodySmall)
+							}
+						}
+						changelogError.isNotEmpty() -> Text(changelogError, color = MaterialTheme.colorScheme.error)
+						else -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+							CircularProgressIndicator(Modifier.size(18.dp))
+							Text("正在加载更新日志…")
+						}
+					}
+				}
+			},
+			confirmButton = { TextButton(onClick = { changelogOpen = false }) { Text("关闭") } },
+		)
+	}
+	if(licenseOpen) {
+		AlertDialog(
+			onDismissRequest = { licenseOpen = false },
+			title = { Text("开源许可证") },
+			text = {
+				Column(Modifier.verticalScroll(rememberScrollState())) {
+					Text(licenseText, style = MaterialTheme.typography.bodySmall)
+				}
+			},
+			confirmButton = { TextButton(onClick = { licenseOpen = false }) { Text("关闭") } },
+		)
+	}
+	if(thirdPartyOpen) {
+		AlertDialog(
+			onDismissRequest = { thirdPartyOpen = false },
+			title = { Text("第三方许可证") },
+			text = {
+				Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+					for((name, license) in ThirdPartyLicenses) {
+						Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+							Text(name, style = MaterialTheme.typography.titleSmall)
+							Text(license, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+						}
+					}
+				}
+			},
+			confirmButton = { TextButton(onClick = { thirdPartyOpen = false }) { Text("关闭") } },
+		)
+	}
+}
+
+private const val REPO_URL = "https://github.com/wuqie-xuanzhao/DDNet-Mobile"
+
+private val ThirdPartyLicenses = listOf(
+	"DDNet 引擎（Teeworlds / DDRace / DDNet）" to "开源许可证见「开源许可证」",
+	"SDL3" to "zlib 许可证 · https://www.libsdl.org/",
+	"AndroidX Compose 与 Material 3" to "Apache-2.0",
+	"Kotlin 标准库与协程" to "Apache-2.0",
+	"ddnet-libs 预编译依赖" to "随上游各自许可证，见源代码仓库",
+)
+
+private data class ReleaseNote(val version: String, val date: String, val body: String)
+
+private fun loadReleaseNotes(): List<ReleaseNote> {
+	val text = releaseTextOrNull(RELEASES_LIST, 1024 * 1024) ?: error("无法获取更新日志")
+	val array = JSONArray(text)
+	return (0 until array.length()).mapNotNull { index ->
+		val item = runCatching { array.getJSONObject(index) }.getOrNull() ?: return@mapNotNull null
+		val tag = item.optString("tag_name").ifBlank { return@mapNotNull null }
+		ReleaseNote(tag, item.optString("published_at").take(10), item.optString("body").ifBlank { "暂无更新说明" })
+	}
+}
+
+@Composable
+private fun AboutRow(title: String, trailing: String, enabled: Boolean = true, onClick: () -> Unit) {
+	ListItem(
+		headlineContent = { Text(title) },
+		supportingContent = { if(trailing.isNotEmpty()) Text(trailing, maxLines = 1) },
+		modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
+		trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+	)
 }
 
 private fun releaseConnection(raw: String): HttpURLConnection {

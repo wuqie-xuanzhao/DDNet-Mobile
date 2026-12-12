@@ -123,6 +123,8 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 	public static native void nativeSetQuickSetting(int flag, boolean enabled);
 	public static native int nativePanelOpacity();
 	public static native void nativeSetPanelOpacity(int percent);
+	public static native int nativeDragSmooth();
+	public static native void nativeSetDragSmooth(int percent);
 	public static native int nativeRenderFps();
 	public static native void nativeSetRenderFps(int fps);
 	private static native void nativeSetWindowInsets(float left, float top, float right, float bottom);

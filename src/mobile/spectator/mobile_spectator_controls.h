@@ -10,6 +10,8 @@
 
 #include <game/client/ui_rect.h>
 
+#include "mobile_touch_rules.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -239,6 +241,9 @@ namespace qm_mobile_spectator
 		vec2 m_Direction = vec2(0.0f, 0.0f);
 		// 本帧空白区域单指位移（归一化屏幕坐标），拖动取景用；与捏合互斥。
 		vec2 m_PanDelta = vec2(0.0f, 0.0f);
+		// 拖拽平滑器：手指位移先进目标点，画面弹簧追赶，松手惯性滑行。
+		qm_mobile_touch::CDragSmoother m_DragSmoother;
+		bool m_PanDragging = false;
 		bool m_WaitForRelease = false;
 		bool m_OpenSelectorOnRelease = false;
 		struct SMapTap
@@ -296,6 +301,8 @@ namespace qm_mobile_spectator
 			m_ZoomFactor = 1.0f;
 			m_Direction = vec2(0.0f, 0.0f);
 			m_PanDelta = vec2(0.0f, 0.0f);
+			m_DragSmoother.Reset();
+			m_PanDragging = false;
 			m_WaitForRelease = true;
 			m_OpenSelectorOnRelease = false;
 			m_MapTap.reset();
@@ -304,6 +311,19 @@ namespace qm_mobile_spectator
 
 		vec2 JoystickDirection() const { return m_Direction; }
 		vec2 PanDelta() const { return m_PanDelta; }
+		// 推进拖拽平滑并返回本帧实际应用的位移；松手后无手指时继续调用即可惯性滑行到停。
+		vec2 SmoothedPanDelta(float FrameTime, int SmoothPercent)
+		{
+			float Dx = 0.0f;
+			float Dy = 0.0f;
+			m_DragSmoother.Update(FrameTime, SmoothPercent, m_PanDragging, Dx, Dy);
+			return vec2(Dx, Dy);
+		}
+		void ResetPanSmoother()
+		{
+			m_DragSmoother.Reset();
+			m_PanDragging = false;
+		}
 		float ZoomFactor() const { return m_ZoomFactor; }
 		bool MapTapped() const { return m_MapTapped; }
 
@@ -313,6 +333,7 @@ namespace qm_mobile_spectator
 			m_MapTapped = false;
 			m_Direction = vec2(0.0f, 0.0f);
 			m_PanDelta = vec2(0.0f, 0.0f);
+			m_PanDragging = false;
 			m_ZoomFactor = 1.0f;
 			if(m_WaitForRelease)
 			{
@@ -357,7 +378,10 @@ namespace qm_mobile_spectator
 				const bool NewPress = std::find(m_vPrevious.begin(), m_vPrevious.end(), Finger.m_Finger) == m_vPrevious.end();
 				// 拖动取景：只有落在空白区域的那一根手指算镜头手势，按钮与摇杆优先。
 				if(vFingers.size() == 1 && std::find(m_vMapFingers.begin(), m_vMapFingers.end(), Finger.m_Finger) != m_vMapFingers.end())
+				{
 					m_PanDelta += Finger.m_Delta;
+					m_PanDragging = true;
+				}
 				if(NewPress && Layout.m_JoystickActive && !m_JoystickFinger.has_value() && distance(Position, Layout.m_Joystick.Center()) <= Layout.m_Joystick.w * 0.5f)
 					m_JoystickFinger = Finger.m_Finger;
 				if(m_JoystickFinger.has_value() && Finger.m_Finger == *m_JoystickFinger)
@@ -390,6 +414,7 @@ namespace qm_mobile_spectator
 			}
 			if(!JoystickPresent)
 				m_JoystickFinger.reset();
+			m_DragSmoother.AddDelta(m_PanDelta.x, m_PanDelta.y);
 			RememberFingers(vFingers);
 			return Actions;
 		}

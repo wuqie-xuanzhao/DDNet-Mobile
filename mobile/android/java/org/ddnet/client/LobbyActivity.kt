@@ -59,7 +59,12 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.Layout
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -436,13 +441,6 @@ private fun LobbyApp(
 
 	val currentTab = LobbyTab.entries.firstOrNull { it.name == tabName } ?: LobbyTab.Servers
 	val focusManager = LocalFocusManager.current
-	var settingsVisited by remember { mutableStateOf(false) }
-	if(currentTab == LobbyTab.Settings) {
-		LaunchedEffect(Unit) { settingsVisited = true }
-	}
-	val composedTabs = LobbyTab.entries.filter {
-		it == currentTab || it == LobbyTab.Servers || (it == LobbyTab.Settings && settingsVisited)
-	}
 	LaunchedEffect(currentTab) { frameMetrics?.startTab(currentTab.label) }
 	val snapshot = (state as? LobbyState.Ready)?.snapshot
 	val liveSnapshot = (state as? LobbyState.Ready)?.takeUnless { it.cached }?.snapshot
@@ -694,10 +692,22 @@ LaunchedEffect(snapshot) {
 			}
 		},
 	) { innerPadding ->
-		Layout(modifier = Modifier.fillMaxSize().padding(innerPadding), content = {
-			composedTabs.forEach { tab ->
+		// M3 Expressive 切页：按 Tab 顺序方向共享轴滑动 + 淡入淡出；状态由 SaveableStateProvider 按页保活。
+		val scheme = MaterialTheme.motionScheme
+		AnimatedContent(
+			targetState = currentTab,
+			transitionSpec = {
+				val forward = targetState.ordinal > initialState.ordinal
+								(slideInHorizontally(scheme.defaultSpatialSpec()) { offset -> if(forward) offset / 4 else -offset / 4 } +
+					fadeIn(scheme.fastEffectsSpec())) togetherWith
+					(slideOutHorizontally(scheme.defaultSpatialSpec()) { offset -> if(forward) -offset / 4 else offset / 4 } +
+					fadeOut(scheme.fastEffectsSpec()))
+			},
+			modifier = Modifier.fillMaxSize().padding(innerPadding),
+			label = "lobbyTab",
+		) { tab ->
 			pageState.SaveableStateProvider(tab.name) {
-			Box {
+			Box(Modifier.fillMaxSize()) {
 			when(tab) {
 				LobbyTab.Servers -> ServersScreen(
 					state = state,
@@ -826,10 +836,6 @@ LaunchedEffect(snapshot) {
 			}
 			}
 			}
-			}
-		}) { measurables, constraints ->
-			val page = measurables[composedTabs.indexOf(currentTab)].measure(constraints)
-			layout(page.width, page.height) { page.placeRelative(0, 0) }
 		}
 		}
 	}

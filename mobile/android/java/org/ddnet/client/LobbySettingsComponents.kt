@@ -46,6 +46,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -87,41 +93,75 @@ internal fun SettingsScreen(
 	fun change(option: GamePreference, value: Int) {
 		onSettingsChange(settings.copy(gameOptions = settings.gameOptions + (option to value)))
 	}
-	if(aboutOpen) {
-		if(active) AboutScreen(onBack = { aboutOpen = false })
-		return
-	}
-	if(resourcesOpen) {
-		if(active) ResourceScreen(onBack = { resourcesOpen = false })
-		return
-	}
-	if(storageOpen) {
-		if(active) StorageScreen(onBack = { storageOpen = false }, onClearPings = onClearPings)
-		return
-	}
 	BackHandler(enabled = active && category != null) { category = null }
+	// M3 Expressive 共享轴过渡：进二级/三级页向左滑入，返回向右滑出。
+	val destination = when {
+		aboutOpen -> "about"
+		resourcesOpen -> "resources"
+		storageOpen -> "storage"
+		category != null -> "category"
+		else -> "root"
+	}
+	fun depthOf(key: String) = when(key) {
+		"root" -> 0
+		"category" -> 1
+		else -> 2
+	}
+	val scheme = MaterialTheme.motionScheme
+	AnimatedContent(
+		targetState = destination,
+		transitionSpec = {
+			val forward = depthOf(targetState) >= depthOf(initialState)
+						(slideInHorizontally(scheme.defaultSpatialSpec()) { offset -> if(forward) offset / 3 else -offset / 3 } +
+				fadeIn(scheme.fastEffectsSpec())) togetherWith
+				(slideOutHorizontally(scheme.defaultSpatialSpec()) { offset -> if(forward) -offset / 3 else offset / 3 } +
+				fadeOut(scheme.fastEffectsSpec()))
+		},
+		label = "settingsDestination",
+	) { key ->
+	when(key) {
+		"about" -> AboutScreen(onBack = { aboutOpen = false })
+		"resources" -> ResourceScreen(onBack = { resourcesOpen = false })
+		"storage" -> StorageScreen(onBack = { storageOpen = false }, onClearPings = onClearPings)
+		else -> SettingsListBody(settings, category, onSettingsChange, { option, value -> change(option, value) }, { category = it }, { category = null }, { resourcesOpen = true }, { storageOpen = true }, { aboutOpen = true })
+	}
+	}
+}
+
+@Composable
+private fun SettingsListBody(
+	settings: LobbySettings,
+	category: String?,
+	onSettingsChange: (LobbySettings) -> Unit,
+	change: (GamePreference, Int) -> Unit,
+	onSelectCategory: (String) -> Unit,
+	onBackToRoot: () -> Unit,
+	onOpenResources: () -> Unit,
+	onOpenStorage: () -> Unit,
+	onOpenAbout: () -> Unit,
+) {
+	val context = LocalContext.current
 	if(category == null) {
 		Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
 			ScreenHeader("设置")
 			LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-				verticalArrangement = Arrangement.spacedBy(12.dp)) {
-				item { SettingsGroup(listOf("玩家", "外观", "语言", "他人皮肤")) { category = it } }
-				item { SettingsGroup(listOf("观战", "观战帧率", "声音", "回放")) { category = it } }
-				item { SettingsGroup(listOf("资源与工坊", "存储与缓存", "关于 DDNet Mobile")) {
+				verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.weight(1f)) {
+				item { SettingsGroup(listOf("玩家", "外观", "语言", "他人皮肤")) { onSelectCategory(it) } }
+				item { SettingsGroup(listOf("观战", "观战帧率", "声音", "回放")) { onSelectCategory(it) } }
+				item { SettingsGroup(listOf("资源与工坊", "存储与缓存", "关于")) {
 					when(it) {
-						"资源与工坊" -> resourcesOpen = true
-						"存储与缓存" -> storageOpen = true
-						else -> aboutOpen = true
+						"资源与工坊" -> onOpenResources()
+						"存储与缓存" -> onOpenStorage()
+						else -> onOpenAbout()
 					}
 				} }
 			}
 		}
 		return
 	}
-	if(!active) return
 	Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
 		Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-			IconButton(onClick = { category = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+			IconButton(onClick = onBackToRoot) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
 			Text(category.orEmpty(), style = MaterialTheme.typography.titleLarge)
 		}
 		LazyColumn(
@@ -150,6 +190,7 @@ internal fun SettingsScreen(
 					}
 					SettingChoices(GamePreference.OtherTeams.label, listOf("隐藏", "显示", "半透明"),
 						settings.gameOptions.gameValue(GamePreference.OtherTeams)) { change(GamePreference.OtherTeams, it) }
+					DragSmoothSetting(settings.gameOptions.gameValue(GamePreference.FreeViewSmooth)) { change(GamePreference.FreeViewSmooth, it) }
 				}
 			}
 			if(category == "玩家") item {
@@ -312,6 +353,16 @@ internal fun SettingsScreen(
 					}
 				}
 			}
+			if(category == "声音") item {
+				SectionCard("音效包") {
+					Text(
+						"导入本地 WavPack 音效 ZIP 替换游戏内音效；只影响声音，不属于贴图工坊。",
+						style = MaterialTheme.typography.bodySmall,
+						color = MaterialTheme.colorScheme.onSurfaceVariant,
+					)
+					SoundPackSection()
+				}
+			}
 			if(category == "回放") item {
 				SectionCard("回放") {
 					SettingSwitch(GamePreference.AutoDemo.label, "", settings.gameOptions.gameValue(GamePreference.AutoDemo) != 0) {
@@ -356,6 +407,29 @@ internal fun RenderFpsSetting(value: Int, onChange: (Int) -> Unit) {
 }
 
 @Composable
+internal fun DragSmoothSetting(value: Int, onChange: (Int) -> Unit) {
+	var smooth by remember(value) { mutableStateOf(value.toFloat()) }
+	Column(Modifier.fillMaxWidth()) {
+		Text(
+			text = "自由视角拖拽平滑 · ${smooth.toInt()}%",
+			style = MaterialTheme.typography.bodySmall,
+			color = MaterialTheme.colorScheme.onSurfaceVariant,
+		)
+		Text(
+			text = "0% 立即跟手；数值越大拖动越顺滑，松手后带惯性滑行。",
+			style = MaterialTheme.typography.bodySmall,
+			color = MaterialTheme.colorScheme.onSurfaceVariant,
+		)
+		Slider(
+			value = smooth,
+			onValueChange = { smooth = it },
+			onValueChangeFinished = { onChange(smooth.toInt()) },
+			valueRange = 0f..100f,
+		)
+	}
+}
+
+@Composable
 internal fun PanelOpacitySetting(value: Int, onChange: (Int) -> Unit) {
 	var opacity by remember(value) { mutableStateOf(value.toFloat()) }
 	Column(Modifier.fillMaxWidth()) {
@@ -384,7 +458,7 @@ internal fun SettingsGroup(entries: List<String>, onSelect: (String) -> Unit) {
 					leadingContent = {
 						Icon(when(title) {
 							"玩家", "他人皮肤" -> Icons.Filled.Person
-							"关于 DDNet Mobile" -> Icons.Filled.Info
+							"关于" -> Icons.Filled.Info
 							else -> Icons.Filled.Settings
 						}, null)
 					},

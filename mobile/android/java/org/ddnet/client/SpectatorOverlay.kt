@@ -6,6 +6,14 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -146,16 +154,28 @@ private fun SpectatorMenuOverlay(
 		else page = SpectatorPage.Menu
 	}
 	BackHandler(enabled = page != SpectatorPage.Admin && page != SpectatorPage.Resources) { back() }
-	if(page == SpectatorPage.Resources) {
-		Surface(Modifier.fillMaxSize()) {
+	// M3 Expressive：菜单页切换淡入 + 轻微水平滑动，弹窗本身入场缩放淡入。
+	var shown by remember { mutableStateOf(false) }
+	LaunchedEffect(Unit) { shown = true }
+	val scheme = MaterialTheme.motionScheme
+	AnimatedContent(
+		targetState = page,
+		transitionSpec = {
+			val forward = targetState.ordinal > initialState.ordinal
+						(slideInHorizontally(scheme.defaultSpatialSpec()) { offset -> if(forward) offset / 4 else -offset / 4 } +
+				fadeIn(scheme.fastEffectsSpec())) togetherWith
+				(slideOutHorizontally(scheme.defaultSpatialSpec()) { offset -> if(forward) -offset / 4 else offset / 4 } +
+				fadeOut(scheme.fastEffectsSpec()))
+		},
+		label = "spectatorPage",
+	) { currentPage ->
+	when(currentPage) {
+		SpectatorPage.Resources -> Surface(Modifier.fillMaxSize()) {
 			Box(Modifier.fillMaxSize().safeDrawingPadding()) {
 				ResourceScreen(onBack = { page = SpectatorPage.Settings }, liveSession = true)
 			}
 		}
-		return
-	}
-	if(page == SpectatorPage.Admin) {
-		Surface(Modifier.fillMaxSize()) {
+		SpectatorPage.Admin -> Surface(Modifier.fillMaxSize()) {
 			Box(Modifier.fillMaxSize().safeDrawingPadding()) {
 				when {
 					adminToken.isNullOrEmpty() -> AdminWorkspace(onExit = ::back, initialAddress = serverAddress, liveGame = true)
@@ -163,42 +183,60 @@ private fun SpectatorMenuOverlay(
 				}
 			}
 		}
-		return
+		else -> SpectatorDialogPage(currentPage, demo, serverAddress, shown, ::back, { page = it }, onDismiss, onDisconnect)
 	}
+	}
+}
+
+@Composable
+private fun SpectatorDialogPage(
+	currentPage: SpectatorPage,
+	demo: Boolean,
+	serverAddress: String,
+	shown: Boolean,
+	back: () -> Unit,
+	openPage: (SpectatorPage) -> Unit,
+	onDismiss: () -> Unit,
+	onDisconnect: () -> Unit,
+) {
 	Box(Modifier.fillMaxSize()) {
 		Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.48f)).clickable(
 			interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "继续观战",
 			onClick = onDismiss,
 		))
 		Box(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp), contentAlignment = Alignment.Center) {
+			AnimatedVisibility(
+				visible = shown,
+				enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleIn(MaterialTheme.motionScheme.defaultSpatialSpec(), initialScale = 0.92f),
+			) {
 			Surface(
 				modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(0.85f),
 				shape = MaterialTheme.shapes.extraLarge,
 				color = MaterialTheme.colorScheme.surfaceContainer,
 			) {
 				Column(Modifier.padding(16.dp)) {
-					val title = when(page) {
+					val title = when(currentPage) {
 						SpectatorPage.Settings -> "观战设置"
 						SpectatorPage.Server -> "服务器信息"
 						else -> if(demo) "回放菜单" else "观战菜单"
 					}
-					SpectatorPageHeader(title, if(page == SpectatorPage.Menu) null else ::back)
+					SpectatorPageHeader(title, if(currentPage == SpectatorPage.Menu) null else back)
 					Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
 						verticalArrangement = Arrangement.spacedBy(4.dp)) {
-						when(page) {
+						when(currentPage) {
 							SpectatorPage.Settings -> {
-								SpectatorMenuItem("资源与工坊") { page = SpectatorPage.Resources }
+								SpectatorMenuItem("资源与工坊") { openPage(SpectatorPage.Resources) }
 								SpectatorSettings()
 							}
 							SpectatorPage.Server -> SpectatorServerInfo()
 							else -> {
-								if(!demo) SpectatorMenuItem("服务器信息") { page = SpectatorPage.Server }
-								SpectatorMenuItem("观战设置") { page = SpectatorPage.Settings }
-								if(!demo && serverAddress.isNotEmpty()) SpectatorMenuItem("远程控制台") { page = SpectatorPage.Admin }
+								if(!demo) SpectatorMenuItem("服务器信息") { openPage(SpectatorPage.Server) }
+								SpectatorMenuItem("观战设置") { openPage(SpectatorPage.Settings) }
+								if(!demo && serverAddress.isNotEmpty()) SpectatorMenuItem("远程控制台") { openPage(SpectatorPage.Admin) }
 							}
 						}
 					}
-					if(page == SpectatorPage.Menu) {
+					if(currentPage == SpectatorPage.Menu) {
 						HorizontalDivider()
 						Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
 							TextButton(onClick = onDisconnect) { Text("退出回大厅", color = MaterialTheme.colorScheme.error) }
@@ -208,6 +246,7 @@ private fun SpectatorMenuOverlay(
 				}
 			}
 		}
+	}
 	}
 }
 
@@ -228,30 +267,38 @@ private fun SpectatorMenuItem(title: String, onClick: () -> Unit) {
 
 @Composable
 private fun SpectatorServerInfo() {
+	// 服务器信息快照在进服后基本不变：进页面时取一次即可。
+	// 旧实现每 500ms 轮询赋值，滚动中途反复重组整列，是滑动卡顿的主因。
 	var info by remember { mutableStateOf("") }
 	LaunchedEffect(Unit) {
-		while(true) {
-			info = ClientActivity.nativeSpectatorMenuServerInfo().toString(Charsets.UTF_8).trim()
-			delay(500)
-		}
+		info = ClientActivity.nativeSpectatorMenuServerInfo().toString(Charsets.UTF_8).trim()
 	}
 	if(info.isBlank()) {
 		Text("尚未收到服务器信息")
 		return
 	}
-	val fields = info.substringBefore("\n\nMOTD:\n").lines()
-	Text(fields.first(), style = MaterialTheme.typography.titleMedium)
-	fields.drop(1).forEach { line ->
+	val parsed = remember(info) {
+		val fields = info.substringBefore("\n\nMOTD:\n").lines()
+		data class Field(val label: String, val value: String)
+		Triple(
+			fields.firstOrNull().orEmpty(),
+			fields.drop(1).map { line ->
+				Field(line.substringBefore(": "), line.substringAfter(": ", "").substringAfter("://"))
+			},
+			info.substringAfter("\n\nMOTD:\n", "").trim(),
+		)
+	}
+	Text(parsed.first, style = MaterialTheme.typography.titleMedium)
+	parsed.second.forEach { field ->
 		Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-			Text(line.substringBefore(": "), Modifier.weight(0.35f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-			Text(line.substringAfter(": ", "").substringAfter("://"), Modifier.weight(0.65f))
+			Text(field.label, Modifier.weight(0.35f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+			Text(field.value, Modifier.weight(0.65f))
 		}
 	}
-	val motd = info.substringAfter("\n\nMOTD:\n", "")
-	if(motd.isNotBlank()) {
+	if(parsed.third.isNotBlank()) {
 		HorizontalDivider(Modifier.padding(vertical = 8.dp))
 		Text("服务器公告", style = MaterialTheme.typography.titleSmall)
-		Text(motd, style = MaterialTheme.typography.bodyMedium)
+		Text(parsed.third, style = MaterialTheme.typography.bodyMedium)
 	}
 }
 
@@ -269,11 +316,13 @@ private fun SpectatorSettings() {
 	var quick by remember { mutableStateOf(ClientActivity.nativeQuickSettings()) }
 	var renderFps by remember { mutableStateOf(ClientActivity.nativeRenderFps()) }
 	var panelOpacity by remember { mutableStateOf(ClientActivity.nativePanelOpacity()) }
+	var dragSmooth by remember { mutableStateOf(ClientActivity.nativeDragSmooth()) }
 	LaunchedEffect(Unit) {
 		while(true) {
 			quick = ClientActivity.nativeQuickSettings()
 			renderFps = ClientActivity.nativeRenderFps()
 			panelOpacity = ClientActivity.nativePanelOpacity()
+			dragSmooth = ClientActivity.nativeDragSmooth()
 			delay(100)
 		}
 	}
@@ -299,6 +348,20 @@ private fun SpectatorSettings() {
 		valueRange = 30f..100f,
 		steps = 13,
 	)
+	Text(
+		text = "自由视角拖拽平滑 · $dragSmooth%",
+		style = MaterialTheme.typography.bodySmall,
+		color = MaterialTheme.colorScheme.onSurfaceVariant,
+	)
+	Slider(
+		value = dragSmooth.toFloat(),
+		onValueChange = {
+			dragSmooth = it.toInt()
+			ClientActivity.nativeSetDragSmooth(dragSmooth)
+		},
+		valueRange = 0f..100f,
+	)
+	SoundPackSection(liveSession = true)
 }
 
 @Composable

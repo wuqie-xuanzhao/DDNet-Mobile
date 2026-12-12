@@ -42,6 +42,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
@@ -333,6 +334,18 @@ internal fun ScreenHeader(title: String, subtitle: String? = null, action: (@Com
 			}
 		}
 		action?.invoke()
+	}
+}
+
+// 二级页统一顶栏：左上角返回箭头 + 页面标题（M3 TopAppBar 简化形）。
+@Composable
+internal fun BackTitleHeader(title: String, onBack: () -> Unit) {
+	Row(
+		modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).heightIn(min = 56.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") }
+		Text(title, style = MaterialTheme.typography.titleLarge)
 	}
 }
 

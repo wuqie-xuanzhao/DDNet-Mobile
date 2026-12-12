@@ -45,9 +45,7 @@ internal fun StorageScreen(onBack: () -> Unit, onClearPings: () -> Unit) {
 	}
 	BackHandler(onBack = onBack, enabled = clearing == null)
 	Column(Modifier.fillMaxSize()) {
-		ScreenHeader("存储与缓存") {
-			TextButton(onClick = onBack, enabled = clearing == null) { Text("返回") }
-		}
+		BackTitleHeader("存储与缓存") { if(clearing == null) onBack() }
 		if(clearing != null) LinearProgressIndicator(Modifier.fillMaxWidth())
 		for((name, bytes) in usage) {
 			ListItem(

@@ -812,6 +812,18 @@ extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nat
 	QmMobileSetPanelOpacity(Percent);
 }
 
+extern "C" JNIEXPORT jint JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeDragSmooth)(
+	JNIEnv *pEnv, jclass Class)
+{
+	return QmMobileDragSmooth();
+}
+
+extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSetDragSmooth)(
+	JNIEnv *pEnv, jclass Class, jint Percent)
+{
+	QmMobileSetDragSmooth(Percent);
+}
+
 extern "C" JNIEXPORT jbyteArray JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorMenuServerAddress)(
 	JNIEnv *pEnv, jclass Class)
 {

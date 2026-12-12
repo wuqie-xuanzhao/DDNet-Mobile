@@ -2,11 +2,13 @@
 #include <mobile/spectator/friends_profile.h>
 #include <mobile/spectator/friends_service.h>
 #include <mobile/spectator/lobby_view.h>
+#include <mobile/spectator/mobile_touch_rules.h>
 #include <mobile/spectator/rcon_status.h>
 #include <mobile/spectator/server_list.h>
 #include <mobile/spectator/snapshot_json.h>
 #include <mobile/spectator/spectator_util.h>
 
+#include <limits>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
@@ -740,4 +742,85 @@ TEST(MobileSpectator, FriendProfileParseNotFoundAndInvalidBody)
 	EXPECT_EQ(qm_spectator_api::ParseFriendProfileBody(R"([1,2,3])", "Alice", &Profile), QM_SPECTATOR_STATUS_INTERNAL_ERROR);
 	EXPECT_EQ(qm_spectator_api::ParseFriendProfileBody("not json", "Alice", &Profile), QM_SPECTATOR_STATUS_INTERNAL_ERROR);
 	EXPECT_EQ(qm_spectator_api::ParseFriendProfileBody("{}", "Alice", nullptr), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+}
+
+TEST(MobileSpectator, DragSmootherZeroIsInstantFollow)
+{
+	// 平滑度 0 必须与旧 1:1 一致：喂多少应用多少，且立即停稳。
+	qm_mobile_touch::CDragSmoother Smoother;
+	float Dx = 0.0f;
+	float Dy = 0.0f;
+	Smoother.AddDelta(0.25f, -0.1f);
+	Smoother.Update(1.0f / 60.0f, 0, true, Dx, Dy);
+	EXPECT_FLOAT_EQ(Dx, 0.25f);
+	EXPECT_FLOAT_EQ(Dy, -0.1f);
+	EXPECT_TRUE(Smoother.Settled());
+	Smoother.Update(1.0f / 60.0f, 0, false, Dx, Dy);
+	EXPECT_FLOAT_EQ(Dx, 0.0f);
+	EXPECT_FLOAT_EQ(Dy, 0.0f);
+}
+
+TEST(MobileSpectator, DragSmootherConvergesToFedDelta)
+{
+	// 平滑开启时不丢位移：持续喂入后逐帧追赶，总应用量回到总喂入量。
+	qm_mobile_touch::CDragSmoother Smoother;
+	float Dx = 0.0f;
+	float Dy = 0.0f;
+	float TotalX = 0.0f;
+	float TotalY = 0.0f;
+	for(int i = 0; i < 30; ++i)
+	{
+		Smoother.AddDelta(0.02f, 0.01f);
+		Smoother.Update(1.0f / 120.0f, 60, true, Dx, Dy);
+		TotalX += Dx;
+		TotalY += Dy;
+	}
+	for(int i = 0; i < 600 && !Smoother.Settled(); ++i)
+	{
+		Smoother.Update(1.0f / 120.0f, 60, false, Dx, Dy);
+		TotalX += Dx;
+		TotalY += Dy;
+	}
+	EXPECT_TRUE(Smoother.Settled());
+	// 松手沿速度滑行：总量必然越过喂入量 0.6，但不得超过喂入 + 滑行上限 0.8。
+	EXPECT_GE(TotalX, 0.6f);
+	EXPECT_LE(TotalX, 1.45f);
+	EXPECT_GE(TotalY, 0.3f);
+}
+
+TEST(MobileSpectator, DragSmootherFlingsPastReleasePoint)
+{
+	// 快速拖拽后松手：画面应带着速度越过释放位置再停，惯性方向与拖拽一致。
+	qm_mobile_touch::CDragSmoother Smoother;
+	float Dx = 0.0f;
+	float Dy = 0.0f;
+	float TotalX = 0.0f;
+	for(int i = 0; i < 24; ++i)
+	{
+		Smoother.AddDelta(0.03f, 0.0f);
+		Smoother.Update(1.0f / 120.0f, 80, true, Dx, Dy);
+		TotalX += Dx;
+	}
+	const float AtRelease = TotalX;
+	for(int i = 0; i < 900 && !Smoother.Settled(); ++i)
+	{
+		Smoother.Update(1.0f / 120.0f, 80, false, Dx, Dy);
+		TotalX += Dx;
+	}
+	EXPECT_TRUE(Smoother.Settled());
+	EXPECT_GT(TotalX, AtRelease + 0.02f) << "松手后应继续滑行";
+	EXPECT_GT(TotalX, 0.72f) << "惯性不应吞掉喂入位移";
+}
+
+TEST(MobileSpectator, DragSmootherRejectsNonFiniteInput)
+{
+	qm_mobile_touch::CDragSmoother Smoother;
+	float Dx = 1.0f;
+	float Dy = 1.0f;
+	Smoother.AddDelta(std::numeric_limits<float>::quiet_NaN(), 0.0f);
+	Smoother.AddDelta(0.0f, std::numeric_limits<float>::infinity());
+	Smoother.Update(std::numeric_limits<float>::quiet_NaN(), 60, true, Dx, Dy);
+	EXPECT_FLOAT_EQ(Dx, 0.0f);
+	EXPECT_FLOAT_EQ(Dy, 0.0f);
+	EXPECT_TRUE(Smoother.Settled());
 }

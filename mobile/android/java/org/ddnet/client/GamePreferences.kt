@@ -76,6 +76,7 @@ enum class GamePreference(val wireId: Int, val label: String, val default: Int, 
 	UiVolume(14, "界面音量", 100, 0..100),
 	ShowMotd(15, "显示服务器 MOTD", 1, 0..1),
 	RenderFps(16, "渲染帧率上限", 0, 0..1000),
+	FreeViewSmooth(17, "自由视角拖拽平滑", 60, 0..100),
 }
 
 internal fun Map<GamePreference, Int>.gameValue(option: GamePreference): Int =

@@ -66,6 +66,8 @@ namespace
 	std::optional<int> s_PendingRenderFps;
 	int s_PanelOpacity = 70;
 	std::optional<int> s_PendingPanelOpacity;
+	int s_DragSmooth = 60;
+	std::optional<int> s_PendingDragSmooth;
 	bool s_Zen = false;
 	int s_VolumeBeforeMute = 30;
 	std::atomic<bool> s_PlayerTeamsRequested{false};
@@ -176,6 +178,7 @@ void QmMobileMenuClearActions()
 	s_MobileMenuActions.clear();
 #if defined(CONF_PLATFORM_ANDROID)
 	s_PendingRenderFps.reset();
+	s_PendingDragSmooth.reset();
 	s_PendingQuickMask = 0;
 	s_PendingQuickValues = 0;
 	s_ResourceAction = 0;
@@ -314,12 +317,14 @@ void CQmMobileSpectator::ProcessMenuActions()
 	int Values;
 	std::optional<int> Fps;
 	std::optional<int> PanelOpacity;
+	std::optional<int> DragSmooth;
 	{
 		const std::lock_guard Lock(s_MobileMenuMutex);
 		Mask = std::exchange(s_PendingQuickMask, 0);
 		Values = std::exchange(s_PendingQuickValues, 0);
 		Fps = std::exchange(s_PendingRenderFps, std::nullopt);
 		PanelOpacity = std::exchange(s_PendingPanelOpacity, std::nullopt);
+		DragSmooth = std::exchange(s_PendingDragSmooth, std::nullopt);
 	}
 	if(Client()->State() == IClient::STATE_ONLINE || Client()->State() == IClient::STATE_DEMOPLAYBACK)
 	{
@@ -346,12 +351,15 @@ void CQmMobileSpectator::ProcessMenuActions()
 		if(Fps)
 			g_Config.m_GfxRefreshRate = *Fps;
 	}
-	// 面板不透明度只影响绘制，离线时也要应用，避免开局前设置被丢弃。
+	// 面板不透明度与拖拽平滑只影响绘制/触控，离线时也要应用，避免开局前设置被丢弃。
 	if(PanelOpacity)
 		g_Config.m_QmPanelOpacity = *PanelOpacity;
+	if(DragSmooth)
+		g_Config.m_QmMobileDragSmooth = *DragSmooth;
 	const std::lock_guard Lock(s_MobileMenuMutex);
 	s_RenderFps = g_Config.m_GfxRefreshRate;
 	s_PanelOpacity = g_Config.m_QmPanelOpacity;
+	s_DragSmooth = g_Config.m_QmMobileDragSmooth;
 	s_QuickSettings = (g_Config.m_ClShowfps ? QM_MOBILE_QUICK_FPS : 0) |
 			  (g_Config.m_SndVolume == 0 ? QM_MOBILE_QUICK_MUTE : 0) |
 			  (g_Config.m_ClShowChat ? QM_MOBILE_QUICK_CHAT : 0) |
@@ -404,6 +412,18 @@ void QmMobileSetPanelOpacity(int Percent)
 {
 	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
 	s_PendingPanelOpacity = std::clamp(Percent, 30, 100);
+}
+
+int QmMobileDragSmooth()
+{
+	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
+	return s_DragSmooth;
+}
+
+void QmMobileSetDragSmooth(int Percent)
+{
+	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
+	s_PendingDragSmooth = std::clamp(Percent, 0, 100);
 }
 
 #endif
@@ -1088,7 +1108,10 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 		if((Actions & (1U << i)) != 0)
 			PerformAction(i);
 	if(!Demo && m_Touch.MapTapped() && FreeViewActive() && ControlsAvailable())
+	{
+		m_Touch.ResetPanSmoother();
 		GameClient()->m_Spectator.SpectateClosest();
+	}
 	if(m_Touch.ZoomFactor() != 1.0f)
 	{
 		// 连续倍率转为现有缩放命令的档位，复用自动旁观、多人取景和缩放限制。
@@ -1098,10 +1121,11 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 	}
 	// 取景方式：轮盘用左下摇杆推进，拖动用空白区域单指拖画面；两种都直接改 m_aMousePos。
 	const vec2 Direction = DragCameraActive ? vec2(0.0f, 0.0f) : m_Touch.JoystickDirection();
-	// 1:1 跟手：位移按当前缩放下的可见世界尺寸换算（CalcScreenParams 与摄像机渲染同一来源）。
+	// 位移按当前缩放下的可见世界尺寸换算（CalcScreenParams 与摄像机渲染同一来源）。
+	// 拖拽先经平滑器（弹簧追赶 + 松手惯性），平滑度 0 时退化为旧的 1:1 立即跟手。
 	vec2 WorldExtent(0.0f, 0.0f);
 	Graphics()->CalcScreenParams(Graphics()->ScreenAspect(), GameClient()->m_Camera.m_Zoom, &WorldExtent.x, &WorldExtent.y);
-	const vec2 DragDelta = DragCameraActive ? DragPan(m_Touch.PanDelta(), WorldExtent) : vec2(0.0f, 0.0f);
+	const vec2 DragDelta = DragCameraActive ? DragPan(m_Touch.SmoothedPanDelta(Client()->RenderFrameTime(), g_Config.m_QmMobileDragSmooth), WorldExtent) : vec2(0.0f, 0.0f);
 	const bool CameraMoving = Direction != vec2(0.0f, 0.0f) || DragDelta != vec2(0.0f, 0.0f);
 	if(CameraMoving && ControlsAvailable() &&
 		(Client()->State() == IClient::STATE_DEMOPLAYBACK || GameClient()->m_Snap.m_SpecInfo.m_Active))

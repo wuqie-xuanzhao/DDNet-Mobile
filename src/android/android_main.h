@@ -28,6 +28,7 @@ enum class EAndroidGameOption
 	UiVolume = 14,
 	ShowMotd = 15,
 	RenderFps = 16,
+	FreeViewSmooth = 17,
 };
 
 struct CAndroidSession

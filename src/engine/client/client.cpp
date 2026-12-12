@@ -5414,6 +5414,9 @@ int main(int argc, const char **argv)
 		case EAndroidGameOption::RenderFps:
 			g_Config.m_GfxRefreshRate = std::clamp(Value, 0, 1000);
 			break;
+		case EAndroidGameOption::FreeViewSmooth:
+			g_Config.m_QmMobileDragSmooth = std::clamp(Value, 0, 100);
+			break;
 		default:
 			break;
 		}
