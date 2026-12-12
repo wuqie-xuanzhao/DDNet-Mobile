@@ -773,8 +773,7 @@ private struct FriendList: View {
         friendAddresses = addresses
     }
 
-    var body: some View {
-        let addresses = Array(Set(friendAddresses.values.flatMap { $0 })).sorted()
+    private var friendList: some View {
         List {
             if directoryLoaded && !friends.isEmpty {
                 Picker("好友状态", selection: $presence) {
@@ -785,10 +784,23 @@ private struct FriendList: View {
                 .pickerStyle(.segmented)
             }
             ForEach(friendGroups, id: \.key) { group in
-                friendSection(group.key == "pinned" ? "置顶" : group.key == "online" ? "在线" : group.key == "offline" ? "离线" : "状态未知",
-                              friendsInGroup: group.friends ?? [])
+                friendSection(groupTitle(for: group.key), friendsInGroup: group.friends ?? [])
             }
         }
+    }
+
+    private func groupTitle(for key: String) -> String {
+        switch key {
+        case "pinned": return "置顶"
+        case "online": return "在线"
+        case "offline": return "离线"
+        default: return "状态未知"
+        }
+    }
+
+    var body: some View {
+        let addresses = Array(Set(friendAddresses.values.flatMap { $0 })).sorted()
+        friendList
         .task(id: friends.filter { !onlineNames.contains($0.lowercased()) }) {
             await loadLastSeen(for: friends.filter { !onlineNames.contains($0.lowercased()) })
             refreshView()
@@ -824,35 +836,7 @@ private struct FriendList: View {
             .labelStyle(.iconOnly)
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
-            do {
-                let url = try result.get()
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                guard url.pathExtension.lowercased() == "cfg" else { throw CocoaError(.fileReadUnsupportedScheme) }
-                let file = try FileHandle(forReadingFrom: url)
-                defer { try? file.close() }
-                let limit = 4 * 1024 * 1024
-                let data = try file.read(upToCount: limit + 1) ?? Data()
-                guard data.count <= limit, let text = String(data: data, encoding: .utf8) else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-                let pattern = #/^[ \t]*add_friend[ \t]+("(?:\\.|[^"\\])*"|[^\s"#;]+)(?=[ \t#]|$)/#
-                var seen = Set(friends.map { $0.lowercased() })
-                let added = text.split(whereSeparator: \.isNewline).compactMap { line -> String? in
-                    guard let match = line.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}"))
-                        .firstMatch(of: pattern) else { return nil }
-                    let token = match.1
-                    let player = token.hasPrefix("\"")
-                        ? token.dropFirst().dropLast().replacingOccurrences(of: #"\\(["\\])"#, with: "$1", options: .regularExpression)
-                        : String(token)
-                    guard !player.isEmpty, seen.insert(player.lowercased()).inserted else { return nil }
-                    return player
-                }
-                saved = (friends + added).joined(separator: "\n")
-                importMessage = "已导入 \(added.count) 位好友"
-            } catch {
-                importMessage = "无法读取好友配置。请选择 4 MiB 以内的 UTF-8 CFG 文件。"
-            }
+            importFriends(from: result)
         }
         .alert("导入好友", isPresented: Binding(
             get: { importMessage != nil },
@@ -896,6 +880,39 @@ private struct FriendList: View {
             Button("好", role: .cancel) {}
         } message: {
             Text(addError ?? "")
+        }
+    }
+
+    // 从导入的 CFG 里解析 add_friend 行，合并进已保存的好友列表。
+    private func importFriends(from result: Result<URL, Error>) {
+        do {
+            let url = try result.get()
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            guard url.pathExtension.lowercased() == "cfg" else { throw CocoaError(.fileReadUnsupportedScheme) }
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            let limit = 4 * 1024 * 1024
+            let data = try file.read(upToCount: limit + 1) ?? Data()
+            guard data.count <= limit, let text = String(data: data, encoding: .utf8) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            let pattern = #/^[ \t]*add_friend[ \t]+("(?:\\.|[^"\\])*"|[^\s"#;]+)(?=[ \t#]|$)/#
+            var seen = Set(friends.map { $0.lowercased() })
+            let added = text.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+                guard let match = line.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}"))
+                    .firstMatch(of: pattern) else { return nil }
+                let token = match.1
+                let player = token.hasPrefix("\"")
+                    ? token.dropFirst().dropLast().replacingOccurrences(of: #"\\(["\\])"#, with: "$1", options: .regularExpression)
+                    : String(token)
+                guard !player.isEmpty, seen.insert(player.lowercased()).inserted else { return nil }
+                return player
+            }
+            saved = (friends + added).joined(separator: "\n")
+            importMessage = "已导入 \(added.count) 位好友"
+        } catch {
+            importMessage = "无法读取好友配置。请选择 4 MiB 以内的 UTF-8 CFG 文件。"
         }
     }
 
