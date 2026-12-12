@@ -11,7 +11,7 @@
 
 - 引擎层：`src/engine/client/client.cpp` 读取平台会话参数并连接/回放；移动端禁止唤起 `CMenus` 与 `CEditor`，断线或退出直接回大厅。
 - 移动观战层：`src/mobile/spectator/`。`CQmMobileSpectator` 负责触控、返回栈、计分板、投票条；`mobile_menu.h` 定义原生菜单动作队列；`rcon_session.*` 是 RCON 客户端；HUD `MENU` 只投递原生动作。
-- 桥接层：`src/mobile/spectator/spectator_api.h` 提供 C ABI v2。服务器列表、社区汇总、玩家明细和好友在线匹配统一由 C++ 拉取、解析并生成快照 JSON；Android、HarmonyOS、iOS 只做传输解码、筛选与展示。官方好友精确查询、异步 Ping、RCON 也走同一句柄。
+- 桥接层：`src/mobile/spectator/spectator_api.h` 提供 C ABI v2。服务器列表、社区汇总、玩家明细和好友在线匹配统一由 C++ 拉取、解析并生成快照 JSON，筛选、排序与分组等功能逻辑在 C++ 层（`lobby_view`）；Android、HarmonyOS、iOS 只做传输解码与展示，不写筛选、排序、好友匹配、配置解析或 RCON 业务。官方好友精确查询、异步 Ping、设置、观战会话、RCON 与 `revision` 消费同样收敛至同一 ABI（决策见 `docs/ABI-演进规则与iOS冻结前字段清单.md` 第 3 节）。
 - Android 壳：`LobbyActivity`（竖屏 Compose，主进程）+ `ClientActivity`（横屏 SDL，`:client_process`）。原生菜单挂载到游戏窗口，`LiveAdminProvider` 让从管理台打开的横屏会话复用大厅中的 RCON 鉴权连接。
 - HarmonyOS 壳：`EntryAbility` 大厅 + `GameAbility`（`:game`，`landscape`）。`src/harmonyos/session.*` 的 NAPI 覆盖 `prepareSession`、Ping、RCON、Demo、菜单动作、游戏状态、服务器快照与好友快照；ArkTS 不再直连 `master1`。
 - iOS 壳：单进程 SwiftUI 覆盖 SDL，`src/ios/ios_main.h` 回调；`EngineBridge.h` 暴露服务器 / 好友快照与 RCON。1.1 再纳入发布与验收。

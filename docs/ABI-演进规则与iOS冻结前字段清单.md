@@ -31,6 +31,24 @@
 
 判据：iOS 壳当前用本地存储或桥接绕过、或完全没有的功能，才算「冻结前必须进 ABI」；已有桥接通路的不列。
 
+### 决策（2026-12-12）：功能层全收敛 ABI，原生壳只做前端 UI
+
+> 拍板结论：好友查询、Ping、设置、观战会话、RCON、服务器/好友快照与 `revision` 消费等全部业务统一经 C ABI，三端壳只保留渲染、导航、输入转发与平台生命周期。壳内现有的筛选排序、好友匹配分组、资料获取、设置真值与会话拼参逐步退场。此结论覆盖下表原「二选一 / 承认例外」的待拍板项。
+
+| # | 冻结口径（已定） |
+|---|---|
+| 1 | iOS、HarmonyOS 补桥转发 `qm_spectator_friends_lookup_player`；加好友走官方精确查询。好友离线资料（DDStats）获取同样收敛进 C++，壳内直连逐步退场。 |
+| 2 | 三端统一走 ABI 异步 Ping 句柄 `ping_start/poll/cancel/destroy`；iOS 自有 `DDNetLobbyPing` 与壳内同步 Ping 循环退场。 |
+| 3 | 三端补齐 `qm_spectator_get_version` 导出，壳层在创建句柄后校验 `abi_version`，不符拒绝并提示更新；Android 补 Kotlin 调用。 |
+| 4 | 三端统一走设置快照/命令，帧率、自动观战、隐藏 HUD、垂直同步以 ABI 为唯一真值；iOS `UserDefaults` 只存 UI 偏好（主题、导航状态）。玩家名/战队、皮肤来源、音量、语言等现 Session 参数，冻结前盘点是否扩设置尾部字段（尾部追加兼容，不 bump）。 |
+| 5 | 三端统一走观战会话快照/命令 `spectate_session_start/stop/snapshot`；11 参平台回调拼参退场，跟随目标走 ABI 参数。 |
+| 6 | 三端补齐服务器 JSON 的 `flags/location` 解码（`ping_ms` 已齐）；是否用于排序筛选按产品定，但键必须齐。属传输键对齐，不新增 ABI 字段。 |
+| 7 | iOS RCON 桥补 `flags` 与 `revision` 出参，桥层不得丢弃 ABI 字段。属桥层变更，不 bump C ABI。 |
+| 8 | 三端接入 `revision` 短路：相等则跳过整表解析与列表重组，仍按 `loading` 退出轮询；冻结前在头文件统一写明「相等」语义。 |
+
+保留在壳层（不进 ABI）：渲染、导航、输入转发、窗口/安全区、权限、系统集成（文件选择、安装器调用、通知）与无业务语义的最小缓存。
+iOS 1.1 冻结标准：#1–#5 接口三端全通且 #8 已接入；#6、#7 为键对齐与桥层补齐，在 1.1 立项内完成。工作量主要在 iOS 桥与 HarmonyOS NAPI 补齐。
+
 | # | 缺口 | 证据 | 冻结前动作 |
 |---|---|---|---|
 | 1 | 官方精确好友查询 `qm_spectator_friends_lookup_player`（`spectator_api.h:261`）未暴露给 iOS | iOS 无对应桥接；加好友只存玩家名字符串（`LobbyApp.swift:671-680`），离线资料直连 DDStats（`LobbyApp.swift:685-724`）。Android 有 `lookupPlayer`（`SpectatorNative.kt:52-58`→`android_main.cpp:651-656`）；HarmonyOS 同样未接（`LobbyData.ets` 只有 DDStats `loadFriendProfile:309-331`） | 在 `EngineBridge.h` 增 `DDNetLobbyLookupPlayer` 薄包装转发该函数；iOS 产品确认是否要官方精确 ID 查询。HarmonyOS 同步补（同为 1.0 缺口，非 iOS 独有） |
