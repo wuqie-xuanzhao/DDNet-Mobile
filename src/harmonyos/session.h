@@ -1,6 +1,8 @@
 #ifndef HARMONYOS_SESSION_H
 #define HARMONYOS_SESSION_H
 
+#include <mobile/spectator/spectator_api.h>
+
 #include <string>
 
 struct CHarmonySession
@@ -8,15 +10,8 @@ struct CHarmonySession
 	std::string m_Server;
 	std::string m_FollowName;
 	std::string m_Demo;
-	std::string m_PlayerName;
-	std::string m_PlayerClan;
-	std::string m_SkinUrl;
-	std::string m_LanguageFile;
-	int m_FrameRate;
-	int m_SkinSource;
-	bool m_AutoSpectate;
-	bool m_HideHud;
-	bool m_Vsync;
+	// 会话层只带路径；设置统一在快照里（PrepareSession 按默认值打底后覆盖）。
+	QmSpectatorSettingsSnapshot m_Settings{};
 };
 
 const CHarmonySession &HarmonySession();

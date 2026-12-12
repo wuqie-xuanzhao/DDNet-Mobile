@@ -4,9 +4,9 @@ import UniformTypeIdentifiers
 
 // Settings, ping and session organisation all go through the C ABI bridges
 // in EngineBridge.h; Swift only renders and forwards user intent.
-// Command/state literals below mirror spectator_api.h (QM_SPECTATOR_ABI_VERSION
-// = 2, SETTINGS commands 1...4, PING states 0...4).
-private let lobbyAbiExpectedVersion: Int32 = 2
+// Literals below mirror spectator_api.h (QM_SPECTATOR_ABI_VERSION = 3,
+// PING states 0...4).
+private let lobbyAbiExpectedVersion: Int32 = 3
 
 private func readLobbySettings() -> (frameRate: Int, autoSpectate: Bool, hideHud: Bool, vsync: Bool)? {
     var frameRate: Int32 = 0
@@ -18,8 +18,8 @@ private func readLobbySettings() -> (frameRate: Int, autoSpectate: Bool, hideHud
     return (Int(frameRate), autoSpectate != 0, hideHud != 0, vsync != 0)
 }
 
-private func applyLobbySetting(_ command: Int32, _ value: Int32) {
-    _ = DDNetLobbySettingsCommand(command, value)
+private func applyLobbySettings(frameRate: Int, autoSpectate: Bool, hideHud: Bool, vsync: Bool) {
+    _ = DDNetLobbySettingsApply(Int32(frameRate), autoSpectate ? 1 : 0, hideHud ? 1 : 0, vsync ? 1 : 0)
 }
 
 private func lobbyPingOne(_ address: String) async -> Int {
@@ -1186,9 +1186,8 @@ private struct LobbySettings: View {
     @AppStorage("occupiedOnly") private var occupiedOnly = true
     @AppStorage("sortByPing") private var sortByPing = false
     @AppStorage("pingCacheRevision") private var pingCacheRevision = 0
-    // ABI settings are the single source of truth (commands 1...4 mirror
-    // QM_SPECTATOR_SETTINGS_COMMAND_SET_*); @State only mirrors the snapshot
-    // for rendering and forwards edits back through the bridge.
+    // ABI settings are the single source of truth; @State only mirrors the
+    // snapshot for rendering and forwards edits back through the bridge.
     @State private var frameRate = 0
     @State private var autoSpectate = true
     @State private var hideHud = false
@@ -1236,15 +1235,15 @@ private struct LobbySettings: View {
             }
             Section("观战") {
                 Toggle("进服自动切自由视角", isOn: $autoSpectate)
-                    .onChange(of: autoSpectate) { _, value in applyLobbySetting(2, value ? 1 : 0) }
+                    .onChange(of: autoSpectate) { _, _ in applyLobbySettings(frameRate: frameRate, autoSpectate: autoSpectate, hideHud: hideHud, vsync: vsync) }
                 Toggle("隐藏观战触控 HUD", isOn: $hideHud)
-                    .onChange(of: hideHud) { _, value in applyLobbySetting(3, value ? 1 : 0) }
+                    .onChange(of: hideHud) { _, _ in applyLobbySettings(frameRate: frameRate, autoSpectate: autoSpectate, hideHud: hideHud, vsync: vsync) }
                 Toggle("垂直同步", isOn: $vsync)
-                    .onChange(of: vsync) { _, value in applyLobbySetting(4, value ? 1 : 0) }
+                    .onChange(of: vsync) { _, _ in applyLobbySettings(frameRate: frameRate, autoSpectate: autoSpectate, hideHud: hideHud, vsync: vsync) }
                 let rates = supportedFrameRates()
                 Picker("观战与回放帧率", selection: Binding(
                     get: { rates.contains(frameRate) ? frameRate : rates.first ?? 60 },
-                    set: { frameRate = $0; applyLobbySetting(1, Int32($0)) }
+                    set: { frameRate = $0; applyLobbySettings(frameRate: frameRate, autoSpectate: autoSpectate, hideHud: hideHud, vsync: vsync) }
                 )) {
                     ForEach(rates, id: \.self) { rate in Text("\(rate) Hz").tag(rate) }
                 }

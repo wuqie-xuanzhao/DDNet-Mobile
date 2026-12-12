@@ -10,6 +10,23 @@ internal data class SpectatorSettingsSnapshot(
 	val hideHud: Boolean,
 	val vsync: Boolean,
 	val revision: Long,
+	val skinSource: Int = 0,
+	val showFps: Int = 0,
+	val nameplates: Int = 1,
+	val nameplatesClan: Int = 0,
+	val showGuide: Int = 1,
+	val showOthers: Int = 0,
+	val showOthersAlpha: Int = 40,
+	val showChat: Int = 1,
+	val showKillfeed: Int = 1,
+	val highDetail: Int = 1,
+	val showMotd: Int = 1,
+	val autoDemoRecord: Int = 1,
+	val autoDemoMax: Int = 10,
+	val sndVolume: Int = 30,
+	val sndVolumeAmbient: Int = 30,
+	val sndVolumeEffect: Int = 30,
+	val sndVolumeUi: Int = 30,
 )
 
 internal data class SpectatorPingSnapshot(
@@ -51,11 +68,7 @@ internal object SpectatorNative {
 	const val FRIEND_PROFILE_FLAG_HAS_COLOR_FEET = 2
 
 	// Must match QM_SPECTATOR_ABI_VERSION in spectator_api.h.
-	private const val EXPECTED_ABI_VERSION = 2
-	private const val SETTINGS_COMMAND_SET_FRAME_RATE = 1
-	private const val SETTINGS_COMMAND_SET_AUTO_SPECTATE = 2
-	private const val SETTINGS_COMMAND_SET_HIDE_HUD = 3
-	private const val SETTINGS_COMMAND_SET_VSYNC = 4
+	private const val EXPECTED_ABI_VERSION = 3
 
 	init {
 		System.loadLibrary("DDNet")
@@ -112,10 +125,25 @@ internal object SpectatorNative {
 		nativeSpectatorLobbyView(handle)?.toString(Charsets.UTF_8)
 
 	@Synchronized
-	fun initializeSettings(frameRate: Int, autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
+	fun initializeSettings(
+		frameRate: Int,
+		autoSpectate: Boolean,
+		hideHud: Boolean,
+		vsync: Boolean,
+		playerName: String = "",
+		playerClan: String = "",
+		skinSource: Int = 0,
+		skinUrl: String = "https://skins.ddnet.org/skin/",
+		languageFile: String = "",
+		backend: String = "",
+		gameOptions: IntArray? = null,
+	): SpectatorSettingsSnapshot {
 		if(!settingsInitialized) {
 			check(
-				nativeSpectatorSettingsInit(handle, frameRate.coerceIn(0, 1000), autoSpectate, hideHud, vsync) == STATUS_OK,
+				nativeSpectatorSettingsInit(
+					handle, frameRate.coerceIn(0, 1000), autoSpectate, hideHud, vsync,
+					playerName, playerClan, skinSource, skinUrl, languageFile, backend, gameOptions,
+				) == STATUS_OK,
 			) { "初始化 spectator 设置失败" }
 			settingsInitialized = true
 		}
@@ -124,17 +152,8 @@ internal object SpectatorNative {
 
 	@Synchronized
 	fun commitSettings(frameRate: Int, autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
-		check(nativeSpectatorSettingsCommand(handle, SETTINGS_COMMAND_SET_FRAME_RATE, frameRate.coerceIn(0, 1000)) == STATUS_OK) {
-			"设置帧率失败"
-		}
-		check(nativeSpectatorSettingsCommand(handle, SETTINGS_COMMAND_SET_AUTO_SPECTATE, if(autoSpectate) 1 else 0) == STATUS_OK) {
-			"设置自动观战失败"
-		}
-		check(nativeSpectatorSettingsCommand(handle, SETTINGS_COMMAND_SET_HIDE_HUD, if(hideHud) 1 else 0) == STATUS_OK) {
-			"设置 HUD 失败"
-		}
-		check(nativeSpectatorSettingsCommand(handle, SETTINGS_COMMAND_SET_VSYNC, if(vsync) 1 else 0) == STATUS_OK) {
-			"设置垂直同步失败"
+		check(nativeSpectatorSettingsApply(handle, frameRate.coerceIn(0, 1000), autoSpectate, hideHud, vsync) == STATUS_OK) {
+			"设置 spectator 参数失败"
 		}
 		settingsInitialized = true
 		return settingsSnapshot()
@@ -144,12 +163,30 @@ internal object SpectatorNative {
 	fun settingsSnapshot(): SpectatorSettingsSnapshot {
 		val values = checkNotNull(nativeSpectatorSettingsSnapshot(handle)) { "读取 spectator 设置失败" }
 		check(values.size >= 5) { "spectator 设置快照不完整" }
+		fun tail(index: Int, default: Int): Int = if(values.size > index) values[index].toInt() else default
 		return SpectatorSettingsSnapshot(
 			frameRate = values[0].toInt(),
 			autoSpectate = values[1] != 0L,
 			hideHud = values[2] != 0L,
 			vsync = values[3] != 0L,
 			revision = values[4],
+			skinSource = tail(5, 0),
+			showFps = tail(6, 0),
+			nameplates = tail(7, 1),
+			nameplatesClan = tail(8, 0),
+			showGuide = tail(9, 1),
+			showOthers = tail(10, 0),
+			showOthersAlpha = tail(11, 40),
+			showChat = tail(12, 1),
+			showKillfeed = tail(13, 1),
+			highDetail = tail(14, 1),
+			showMotd = tail(15, 1),
+			autoDemoRecord = tail(16, 1),
+			autoDemoMax = tail(17, 10),
+			sndVolume = tail(18, 30),
+			sndVolumeAmbient = tail(19, 30),
+			sndVolumeEffect = tail(20, 30),
+			sndVolumeUi = tail(21, 30),
 		)
 	}
 
@@ -264,8 +301,21 @@ internal object SpectatorNative {
 		autoSpectate: Boolean,
 		hideHud: Boolean,
 		vsync: Boolean,
+		playerName: String,
+		playerClan: String,
+		skinSource: Int,
+		skinUrl: String,
+		languageFile: String,
+		backend: String,
+		gameOptions: IntArray?,
 	): Int
-	private external fun nativeSpectatorSettingsCommand(handle: Long, command: Int, value: Int): Int
+	private external fun nativeSpectatorSettingsApply(
+		handle: Long,
+		frameRate: Int,
+		autoSpectate: Boolean,
+		hideHud: Boolean,
+		vsync: Boolean,
+	): Int
 	private external fun nativeSpectatorSettingsSnapshot(handle: Long): LongArray?
 	private external fun nativeSpectatorPingStart(handle: Long, address: ByteArray, timeoutMs: Int): Long
 	private external fun nativeSpectatorPingPoll(request: Long): IntArray?

@@ -7,6 +7,7 @@
 #include <engine/shared/protocol.h>
 #include <mobile/spectator/mobile_menu.h>
 #include <mobile/spectator/spectator_api.h>
+#include <mobile/spectator/spectator_util.h>
 
 // Keep our own main, SDL_main.h would rename it to SDL_main otherwise.
 #define SDL_MAIN_HANDLED
@@ -31,14 +32,20 @@ static UIWindow *gs_pLobbyWindow;
 
 static QmSpectator *gs_pLobbySpectator = nullptr;
 
-static QmSpectatorStatus ApplyLobbySettingsCommand(QmSpectator *pHandle, uint32_t Command, int64_t Value)
+static QmSpectatorStatus ApplyLobbySettings(QmSpectator *pHandle, int32_t FrameRate, bool AutoSpectate, bool HideHud, bool Vsync)
 {
-	QmSpectatorCommand NativeCommand{};
-	NativeCommand.struct_size = sizeof(NativeCommand);
-	NativeCommand.group = QM_SPECTATOR_COMMAND_GROUP_SETTINGS;
-	NativeCommand.command = Command;
-	NativeCommand.int_value = Value;
-	return qm_spectator_settings_command(pHandle, &NativeCommand);
+	QmSpectatorSettingsSnapshot Snapshot{};
+	Snapshot.struct_size = sizeof(Snapshot);
+	const QmSpectatorStatus Status = qm_spectator_settings_snapshot(pHandle, &Snapshot);
+	if(Status != QM_SPECTATOR_STATUS_OK)
+	{
+		return Status;
+	}
+	Snapshot.frame_rate = FrameRate;
+	Snapshot.auto_spectate = AutoSpectate ? 1u : 0u;
+	Snapshot.hide_hud = HideHud ? 1u : 0u;
+	Snapshot.vsync = Vsync ? 1u : 0u;
+	return qm_spectator_settings_apply(pHandle, &Snapshot);
 }
 
 static int LegacyFrameRate()
@@ -57,10 +64,7 @@ static void SeedLobbySettings(QmSpectator *pHandle)
 	NSUserDefaults *pDefaults = [NSUserDefaults standardUserDefaults];
 	NSNumber *pAuto = [pDefaults objectForKey:@"autoSpectate"];
 	const bool AutoSpectate = pAuto != nil ? [pAuto boolValue] : true;
-	ApplyLobbySettingsCommand(pHandle, QM_SPECTATOR_SETTINGS_COMMAND_SET_FRAME_RATE, LegacyFrameRate());
-	ApplyLobbySettingsCommand(pHandle, QM_SPECTATOR_SETTINGS_COMMAND_SET_AUTO_SPECTATE, AutoSpectate ? 1 : 0);
-	ApplyLobbySettingsCommand(pHandle, QM_SPECTATOR_SETTINGS_COMMAND_SET_HIDE_HUD, [pDefaults boolForKey:@"hideHud"] ? 1 : 0);
-	ApplyLobbySettingsCommand(pHandle, QM_SPECTATOR_SETTINGS_COMMAND_SET_VSYNC, [pDefaults boolForKey:@"vsync"] ? 1 : 0);
+	ApplyLobbySettings(pHandle, LegacyFrameRate(), AutoSpectate, [pDefaults boolForKey:@"hideHud"], [pDefaults boolForKey:@"vsync"]);
 }
 
 static QmSpectator *LobbySpectator()
@@ -122,12 +126,12 @@ extern "C" int DDNetLobbyFetchFriendProfile(const char *pName, char *pLastSeen, 
 	return QM_SPECTATOR_STATUS_OK;
 }
 
-extern "C" int DDNetLobbySettingsCommand(int Command, int Value)
+extern "C" int DDNetLobbySettingsApply(int FrameRate, int AutoSpectate, int HideHud, int Vsync)
 {
 	QmSpectator *pHandle = LobbySpectator();
 	if(pHandle == nullptr)
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	return ApplyLobbySettingsCommand(pHandle, static_cast<uint32_t>(Command), Value);
+	return ApplyLobbySettings(pHandle, FrameRate, AutoSpectate != 0, HideHud != 0, Vsync != 0);
 }
 
 extern "C" int DDNetLobbySettingsSnapshot(int *pFrameRate, int *pAutoSpectate, int *pHideHud, int *pVsync, uint64_t *pRevision)
@@ -210,11 +214,7 @@ extern "C" int DDNetLobbyServerRefresh(void)
 	{
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
-	QmSpectatorCommand Command{};
-	Command.struct_size = sizeof(Command);
-	Command.group = QM_SPECTATOR_COMMAND_GROUP_SERVER_BROWSER;
-	Command.command = QM_SPECTATOR_SERVER_BROWSER_COMMAND_REFRESH;
-	return qm_spectator_server_browser_command(pHandle, &Command);
+	return qm_spectator_server_browser_refresh(pHandle);
 }
 
 extern "C" int DDNetLobbyServerSnapshot(char *pOut, int Capacity, int *pLength)
@@ -247,13 +247,11 @@ extern "C" int DDNetLobbyServerRevision(uint64_t *pRevision, int *pLoading)
 	QmSpectator *pHandle = LobbySpectator();
 	if(pHandle == nullptr || pRevision == nullptr || pLoading == nullptr)
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	QmSpectatorServerBrowserSnapshot Snapshot{};
-	Snapshot.struct_size = sizeof(Snapshot);
-	const QmSpectatorStatus Status = qm_spectator_server_browser_snapshot(pHandle, &Snapshot);
+	uint32_t Loading = 0;
+	const QmSpectatorStatus Status = qm_spectator_server_browser_revision(pHandle, pRevision, &Loading);
 	if(Status != QM_SPECTATOR_STATUS_OK)
 		return Status;
-	*pRevision = Snapshot.revision;
-	*pLoading = static_cast<int>(Snapshot.loading);
+	*pLoading = static_cast<int>(Loading);
 	return QM_SPECTATOR_STATUS_OK;
 }
 
@@ -289,8 +287,17 @@ static bool QueueIosSession(const char *pServer, const char *pFollowName, const 
 	if(qm_spectator_settings_snapshot(pHandle, &Settings) != QM_SPECTATOR_STATUS_OK)
 		return false;
 	const std::string FollowName = *pServer != '\0' ? Session.follow_name : pFollowName;
-	gs_PendingSession = {pServer, FollowName.c_str(), pDemo, pPlayerName, pPlayerClan, pSkinUrl,
-		std::clamp(Settings.frame_rate, 30, 240), SkinSource, Settings.auto_spectate != 0, Settings.hide_hud != 0, Settings.vsync != 0};
+	gs_PendingSession = CIosSession{};
+	gs_PendingSession.m_Server = pServer;
+	gs_PendingSession.m_FollowName = FollowName;
+	gs_PendingSession.m_Demo = pDemo;
+	// 设置真值来自 ABI 快照；玩家名/战队/皮肤来源仍是平台会话参数，覆盖进快照。
+	gs_PendingSession.m_Settings = Settings;
+	gs_PendingSession.m_Settings.frame_rate = std::clamp(Settings.frame_rate, 30, 240);
+	qm_spectator_api::CopyString(gs_PendingSession.m_Settings.player_name, std::string(pPlayerName));
+	qm_spectator_api::CopyString(gs_PendingSession.m_Settings.player_clan, std::string(pPlayerClan));
+	qm_spectator_api::CopyString(gs_PendingSession.m_Settings.skin_url, std::string(pSkinUrl));
+	gs_PendingSession.m_Settings.skin_source = SkinSource;
 	return true;
 }
 

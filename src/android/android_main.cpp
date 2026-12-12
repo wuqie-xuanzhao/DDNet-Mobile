@@ -381,16 +381,64 @@ extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nat
 #define DDNET_SPECTATOR_JNI_IMPL(Package, Method) Java_##Package##_SpectatorNative_##Method
 #define DDNET_SPECTATOR_JNI(Package, Method) DDNET_SPECTATOR_JNI_IMPL(Package, Method)
 
+// GameOptions wire（[1, id, value, ...]，id 见 EAndroidGameOption）→ 设置快照字段。
+// 客户端进程的意图解码与大厅进程的播种入口共用同一份映射；不在表里的项忽略
+// （vector 仍保留原始项，给 FreeViewSmooth 等平台专属项用）。
+static void ApplyGameOptionsToSettings(QmSpectatorSettingsSnapshot &Settings, const jint *pWords, jsize NumWords)
+{
+	for(jsize i = 1; i + 1 < NumWords; i += 2)
+	{
+		const EAndroidGameOption Option = static_cast<EAndroidGameOption>(pWords[i]);
+		const int Value = pWords[i + 1];
+		switch(Option)
+		{
+		case EAndroidGameOption::Fps: Settings.show_fps = Value != 0 ? 1 : 0; break;
+		case EAndroidGameOption::Nameplates: Settings.nameplates = Value != 0 ? 1 : 0; break;
+		case EAndroidGameOption::Clan: Settings.nameplates_clan = Value != 0 ? 1 : 0; break;
+		case EAndroidGameOption::HookGuide: Settings.show_guide = Value != 0 ? 1 : 0; break;
+		case EAndroidGameOption::OtherTeams:
+			Settings.show_others = Value == 0 ? 2 : 1;
+			Settings.show_others_alpha = Value == 0 ? 0 : Value == 1 ? 100 :
+										   40;
+			break;
+		case EAndroidGameOption::Chat: Settings.show_chat = Value != 0 ? 1 : 0; break;
+		case EAndroidGameOption::KillFeed: Settings.show_killfeed = Value != 0 ? 1 : 0; break;
+		case EAndroidGameOption::HighDetail: Settings.high_detail = Value != 0 ? 1 : 0; break;
+		case EAndroidGameOption::AutoDemo: Settings.auto_demo_record = Value != 0 ? 1 : 0; break;
+		case EAndroidGameOption::AutoDemoLimit: Settings.auto_demo_max = std::clamp(Value, 1, 1000); break;
+		case EAndroidGameOption::MainVolume: Settings.snd_volume = std::clamp(Value, 0, 100); break;
+		case EAndroidGameOption::AmbientVolume: Settings.snd_volume_ambient = std::clamp(Value, 0, 100); break;
+		case EAndroidGameOption::EffectsVolume: Settings.snd_volume_effect = std::clamp(Value, 0, 100); break;
+		case EAndroidGameOption::UiVolume: Settings.snd_volume_ui = std::clamp(Value, 0, 100); break;
+		case EAndroidGameOption::ShowMotd: Settings.show_motd = Value != 0 ? 1 : 0; break;
+		case EAndroidGameOption::RenderFps: Settings.frame_rate = std::clamp(Value, 0, 1000); break;
+		default: break;
+		}
+	}
+}
+
 extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeConfigureSession)(
 	JNIEnv *pEnv, jclass Class, jbyteArray Server, jbyteArray Name, jbyteArray Clan, jbyteArray Demo,
 	jboolean AutoSpectate, jboolean HideHud,
 	jbyteArray PlayerName, jbyteArray PlayerClan, jint SkinSource, jbyteArray SkinUrl, jboolean Vsync,
 	jbyteArray LanguageFile, jbyteArray Backend, jintArray GameOptions)
 {
-	gs_AndroidSession = {CopyUtf8(pEnv, Server), CopyUtf8(pEnv, Name), CopyUtf8(pEnv, Clan),
-		CopyUtf8(pEnv, Demo), CopyUtf8(pEnv, PlayerName), CopyUtf8(pEnv, PlayerClan),
-		CopyUtf8(pEnv, SkinUrl), CopyUtf8(pEnv, LanguageFile, 255), 0, SkinSource, AutoSpectate == JNI_TRUE, HideHud == JNI_TRUE,
-		Vsync == JNI_TRUE, CopyUtf8(pEnv, Backend, 16), {}};
+	gs_AndroidSession = CAndroidSession{};
+	gs_AndroidSession.m_Server = CopyUtf8(pEnv, Server);
+	gs_AndroidSession.m_FollowName = CopyUtf8(pEnv, Name);
+	gs_AndroidSession.m_FollowClan = CopyUtf8(pEnv, Clan);
+	gs_AndroidSession.m_Demo = CopyUtf8(pEnv, Demo);
+	QmSpectatorSettingsSnapshot &Settings = gs_AndroidSession.m_Settings;
+	Settings = qm_spectator_api::DefaultSettingsSnapshot();
+	qm_spectator_api::CopyString(Settings.player_name, CopyUtf8(pEnv, PlayerName));
+	qm_spectator_api::CopyString(Settings.player_clan, CopyUtf8(pEnv, PlayerClan));
+	qm_spectator_api::CopyString(Settings.skin_url, CopyUtf8(pEnv, SkinUrl));
+	qm_spectator_api::CopyString(Settings.language_file, CopyUtf8(pEnv, LanguageFile, 127));
+	qm_spectator_api::CopyString(Settings.backend, CopyUtf8(pEnv, Backend, 16));
+	Settings.skin_source = SkinSource;
+	Settings.auto_spectate = AutoSpectate == JNI_TRUE ? 1 : 0;
+	Settings.hide_hud = HideHud == JNI_TRUE ? 1 : 0;
+	Settings.vsync = Vsync == JNI_TRUE ? 1 : 0;
 	if(!GameOptions)
 		return;
 	constexpr jsize MAX_WORDS = 129;
@@ -403,6 +451,7 @@ extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nat
 		return;
 	for(jsize i = 1; i < NumWords; i += 2)
 		gs_AndroidSession.m_vGameOptions.emplace_back(static_cast<EAndroidGameOption>(aWords[i]), aWords[i + 1]);
+	ApplyGameOptionsToSettings(Settings, aWords, NumWords);
 }
 
 static QmSpectator *SpectatorFromJlong(jlong Handle)
@@ -415,14 +464,20 @@ static QmSpectatorPingRequest *SpectatorPingFromJlong(jlong Handle)
 	return reinterpret_cast<QmSpectatorPingRequest *>(static_cast<intptr_t>(Handle));
 }
 
-static QmSpectatorStatus ApplySettingsCommand(QmSpectator *pHandle, uint32_t Command, int64_t Value)
+static QmSpectatorStatus ApplySettings(QmSpectator *pHandle, int32_t FrameRate, bool AutoSpectate, bool HideHud, bool Vsync)
 {
-	QmSpectatorCommand NativeCommand{};
-	NativeCommand.struct_size = sizeof(NativeCommand);
-	NativeCommand.group = QM_SPECTATOR_COMMAND_GROUP_SETTINGS;
-	NativeCommand.command = Command;
-	NativeCommand.int_value = Value;
-	return qm_spectator_settings_command(pHandle, &NativeCommand);
+	QmSpectatorSettingsSnapshot Snapshot{};
+	Snapshot.struct_size = sizeof(Snapshot);
+	const QmSpectatorStatus Status = qm_spectator_settings_snapshot(pHandle, &Snapshot);
+	if(Status != QM_SPECTATOR_STATUS_OK)
+	{
+		return Status;
+	}
+	Snapshot.frame_rate = FrameRate;
+	Snapshot.auto_spectate = AutoSpectate ? 1u : 0u;
+	Snapshot.hide_hud = HideHud ? 1u : 0u;
+	Snapshot.vsync = Vsync ? 1u : 0u;
+	return qm_spectator_settings_apply(pHandle, &Snapshot);
 }
 
 extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeValidateSound)(JNIEnv *pEnv, jobject Object, jbyteArray Data)
@@ -498,6 +553,64 @@ extern "C" JNIEXPORT void JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, 
 
 extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorSettingsInit)(
 	JNIEnv *pEnv, jobject Object, jlong Handle, jint FrameRate, jboolean AutoSpectate, jboolean HideHud,
+	jboolean Vsync, jstring PlayerName, jstring PlayerClan, jint SkinSource, jstring SkinUrl,
+	jstring LanguageFile, jstring Backend, jintArray GameOptions)
+{
+	QmSpectator *pHandle = SpectatorFromJlong(Handle);
+	if(pHandle == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	QmSpectatorSettingsSnapshot Snapshot{};
+	Snapshot.struct_size = sizeof(Snapshot);
+	const QmSpectatorStatus Status = qm_spectator_settings_snapshot(pHandle, &Snapshot);
+	if(Status != QM_SPECTATOR_STATUS_OK)
+	{
+		return Status;
+	}
+	Snapshot.frame_rate = FrameRate;
+	Snapshot.auto_spectate = AutoSpectate == JNI_TRUE ? 1u : 0u;
+	Snapshot.hide_hud = HideHud == JNI_TRUE ? 1u : 0u;
+	Snapshot.vsync = Vsync == JNI_TRUE ? 1u : 0u;
+	const auto CopyJString = [](JNIEnv *pEnvInner, jstring Value, char *pOut, size_t Capacity) {
+		if(Value == nullptr || pEnvInner == nullptr)
+		{
+			return;
+		}
+		const jsize Length = pEnvInner->GetStringUTFLength(Value);
+		if(Length <= 0)
+		{
+			return;
+		}
+		const jsize Copied = std::min(Length, static_cast<jsize>(Capacity - 1));
+		pEnvInner->GetStringUTFRegion(Value, 0, Copied, pOut);
+		pOut[Copied] = '\0';
+	};
+	CopyJString(pEnv, PlayerName, Snapshot.player_name, sizeof(Snapshot.player_name));
+	CopyJString(pEnv, PlayerClan, Snapshot.player_clan, sizeof(Snapshot.player_clan));
+	CopyJString(pEnv, SkinUrl, Snapshot.skin_url, sizeof(Snapshot.skin_url));
+	CopyJString(pEnv, LanguageFile, Snapshot.language_file, sizeof(Snapshot.language_file));
+	CopyJString(pEnv, Backend, Snapshot.backend, sizeof(Snapshot.backend));
+	Snapshot.skin_source = SkinSource;
+	if(GameOptions != nullptr)
+	{
+		constexpr jsize MaxWords = 129;
+		const jsize NumWords = pEnv->GetArrayLength(GameOptions);
+		if(NumWords >= 1 && NumWords <= MaxWords && NumWords % 2 != 0)
+		{
+			jint aWords[MaxWords];
+			pEnv->GetIntArrayRegion(GameOptions, 0, NumWords, aWords);
+			if(!pEnv->ExceptionCheck() && aWords[0] == 1)
+			{
+				ApplyGameOptionsToSettings(Snapshot, aWords, NumWords);
+			}
+		}
+	}
+	return qm_spectator_settings_apply(pHandle, &Snapshot);
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorSettingsApply)(
+	JNIEnv *pEnv, jobject Object, jlong Handle, jint FrameRate, jboolean AutoSpectate, jboolean HideHud,
 	jboolean Vsync)
 {
 	QmSpectator *pHandle = SpectatorFromJlong(Handle);
@@ -505,26 +618,7 @@ extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, 
 	{
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
-	QmSpectatorStatus Status = ApplySettingsCommand(pHandle, QM_SPECTATOR_SETTINGS_COMMAND_SET_FRAME_RATE, FrameRate);
-	if(Status == QM_SPECTATOR_STATUS_OK)
-	{
-		Status = ApplySettingsCommand(pHandle, QM_SPECTATOR_SETTINGS_COMMAND_SET_AUTO_SPECTATE, AutoSpectate == JNI_TRUE ? 1 : 0);
-	}
-	if(Status == QM_SPECTATOR_STATUS_OK)
-	{
-		Status = ApplySettingsCommand(pHandle, QM_SPECTATOR_SETTINGS_COMMAND_SET_HIDE_HUD, HideHud == JNI_TRUE ? 1 : 0);
-	}
-	if(Status == QM_SPECTATOR_STATUS_OK)
-	{
-		Status = ApplySettingsCommand(pHandle, QM_SPECTATOR_SETTINGS_COMMAND_SET_VSYNC, Vsync == JNI_TRUE ? 1 : 0);
-	}
-	return Status;
-}
-
-extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorSettingsCommand)(
-	JNIEnv *pEnv, jobject Object, jlong Handle, jint Command, jint Value)
-{
-	return ApplySettingsCommand(SpectatorFromJlong(Handle), static_cast<uint32_t>(Command), Value);
+	return ApplySettings(pHandle, FrameRate, AutoSpectate == JNI_TRUE, HideHud == JNI_TRUE, Vsync == JNI_TRUE);
 }
 
 extern "C" JNIEXPORT jlongArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorSettingsSnapshot)(
@@ -538,17 +632,36 @@ extern "C" JNIEXPORT jlongArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME
 		return nullptr;
 	}
 	// LongArray: revision is uint64 and does not fit in a jint.
-	const jlong Values[5] = {
+	// Indices 0..4 keep the historical order (frameRate, autoSpectate,
+	// hideHud, vsync, revision); 5.. carry the tail settings fields.
+	const jlong Values[] = {
 		Snapshot.frame_rate,
 		static_cast<jlong>(Snapshot.auto_spectate),
 		static_cast<jlong>(Snapshot.hide_hud),
 		static_cast<jlong>(Snapshot.vsync),
 		static_cast<jlong>(Snapshot.revision),
+		Snapshot.skin_source,
+		Snapshot.show_fps,
+		Snapshot.nameplates,
+		Snapshot.nameplates_clan,
+		Snapshot.show_guide,
+		Snapshot.show_others,
+		Snapshot.show_others_alpha,
+		Snapshot.show_chat,
+		Snapshot.show_killfeed,
+		Snapshot.high_detail,
+		Snapshot.show_motd,
+		Snapshot.auto_demo_record,
+		Snapshot.auto_demo_max,
+		Snapshot.snd_volume,
+		Snapshot.snd_volume_ambient,
+		Snapshot.snd_volume_effect,
+		Snapshot.snd_volume_ui,
 	};
-	jlongArray Result = pEnv->NewLongArray(5);
+	jlongArray Result = pEnv->NewLongArray(static_cast<jsize>(sizeof(Values) / sizeof(Values[0])));
 	if(Result != nullptr)
 	{
-		pEnv->SetLongArrayRegion(Result, 0, 5, Values);
+		pEnv->SetLongArrayRegion(Result, 0, static_cast<jsize>(sizeof(Values) / sizeof(Values[0])), Values);
 	}
 	return Result;
 }
@@ -606,11 +719,7 @@ static jbyteArray BytesFromString(JNIEnv *pEnv, const std::string &Value)
 
 extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeServerBrowserRefresh)(JNIEnv *pEnv, jobject Object, jlong Handle)
 {
-	QmSpectatorCommand Command{};
-	Command.struct_size = sizeof(Command);
-	Command.group = QM_SPECTATOR_COMMAND_GROUP_SERVER_BROWSER;
-	Command.command = QM_SPECTATOR_SERVER_BROWSER_COMMAND_REFRESH;
-	return qm_spectator_server_browser_command(SpectatorFromJlong(Handle), &Command);
+	return qm_spectator_server_browser_refresh(SpectatorFromJlong(Handle));
 }
 
 using FJsonSnapshot = QmSpectatorStatus (*)(const QmSpectator *, char *, uint32_t, uint32_t *);

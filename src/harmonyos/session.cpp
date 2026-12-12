@@ -8,6 +8,7 @@
 #include <mobile/spectator/mobile_menu.h>
 #include <mobile/spectator/mobile_status.h>
 #include <mobile/spectator/spectator_api.h>
+#include <mobile/spectator/spectator_util.h>
 #include <napi/native_api.h>
 #include <unistd.h>
 
@@ -431,8 +432,21 @@ static napi_value PrepareSession(napi_env Env, napi_callback_info Info)
 		napi_throw_error(Env, nullptr, "Could not prepare the DDNet session");
 		return nullptr;
 	}
-	gs_Session = {std::move(Server), std::move(FollowName), std::move(Demo), std::move(PlayerName),
-		std::move(PlayerClan), std::move(SkinUrl), std::move(LanguageFile), FrameRate, SkinSource, AutoSpectate, HideHud, Vsync};
+	gs_Session = CHarmonySession{};
+	gs_Session.m_Server = std::move(Server);
+	gs_Session.m_FollowName = std::move(FollowName);
+	gs_Session.m_Demo = std::move(Demo);
+	QmSpectatorSettingsSnapshot &Settings = gs_Session.m_Settings;
+	Settings = qm_spectator_api::DefaultSettingsSnapshot();
+	qm_spectator_api::CopyString(Settings.player_name, PlayerName);
+	qm_spectator_api::CopyString(Settings.player_clan, PlayerClan);
+	qm_spectator_api::CopyString(Settings.skin_url, SkinUrl);
+	qm_spectator_api::CopyString(Settings.language_file, LanguageFile);
+	Settings.frame_rate = FrameRate;
+	Settings.skin_source = SkinSource;
+	Settings.auto_spectate = AutoSpectate ? 1 : 0;
+	Settings.hide_hud = HideHud ? 1 : 0;
+	Settings.vsync = Vsync ? 1 : 0;
 	gs_SessionEndRequested = false;
 	gs_SessionEndPending.store(false, std::memory_order_release);
 	{
@@ -968,11 +982,7 @@ static napi_value ServerBrowserRefresh(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "serverBrowserRefresh takes no arguments");
 		return nullptr;
 	}
-	QmSpectatorCommand Command{};
-	Command.struct_size = sizeof(Command);
-	Command.group = QM_SPECTATOR_COMMAND_GROUP_SERVER_BROWSER;
-	Command.command = QM_SPECTATOR_SERVER_BROWSER_COMMAND_REFRESH;
-	return MakeInt32(Env, qm_spectator_server_browser_command(RconSpectator(), &Command));
+	return MakeInt32(Env, qm_spectator_server_browser_refresh(RconSpectator()));
 }
 
 static napi_value ServerBrowserSnapshot(napi_env Env, napi_callback_info Info)

@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define QM_SPECTATOR_ABI_VERSION 2u
+#define QM_SPECTATOR_ABI_VERSION 3u
 
 typedef struct QmSpectator QmSpectator;
 typedef struct QmSpectatorPingRequest QmSpectatorPingRequest;
@@ -23,29 +23,6 @@ typedef int32_t QmSpectatorStatus;
 #define QM_SPECTATOR_STATUS_CANCELLED ((QmSpectatorStatus)6)
 #define QM_SPECTATOR_STATUS_NETWORK_ERROR ((QmSpectatorStatus)7)
 #define QM_SPECTATOR_STATUS_INTERNAL_ERROR ((QmSpectatorStatus)8)
-
-#define QM_SPECTATOR_COMMAND_GROUP_SERVER_BROWSER 1u
-#define QM_SPECTATOR_COMMAND_GROUP_FRIENDS 2u
-#define QM_SPECTATOR_COMMAND_GROUP_SPECTATE_SESSION 3u
-#define QM_SPECTATOR_COMMAND_GROUP_SETTINGS 4u
-#define QM_SPECTATOR_COMMAND_GROUP_RCON_SESSION 5u
-
-#define QM_SPECTATOR_SERVER_BROWSER_COMMAND_REFRESH 1u
-#define QM_SPECTATOR_FRIENDS_COMMAND_REFRESH 1u
-#define QM_SPECTATOR_FRIENDS_COMMAND_ADD 2u
-#define QM_SPECTATOR_FRIENDS_COMMAND_REMOVE 3u
-#define QM_SPECTATOR_FRIENDS_COMMAND_SET_PINNED 4u
-#define QM_SPECTATOR_SPECTATE_SESSION_COMMAND_START 1u
-#define QM_SPECTATOR_SPECTATE_SESSION_COMMAND_STOP 2u
-#define QM_SPECTATOR_SETTINGS_COMMAND_SET_FRAME_RATE 1u
-#define QM_SPECTATOR_SETTINGS_COMMAND_SET_AUTO_SPECTATE 2u
-#define QM_SPECTATOR_SETTINGS_COMMAND_SET_HIDE_HUD 3u
-#define QM_SPECTATOR_SETTINGS_COMMAND_SET_VSYNC 4u
-#define QM_SPECTATOR_RCON_SESSION_COMMAND_CONNECT 1u
-#define QM_SPECTATOR_RCON_SESSION_COMMAND_DISCONNECT 2u
-#define QM_SPECTATOR_RCON_SESSION_COMMAND_EXECUTE 3u
-#define QM_SPECTATOR_RCON_SESSION_COMMAND_AUTH 4u
-#define QM_SPECTATOR_RCON_SESSION_COMMAND_STATUS 5u
 
 #define QM_SPECTATOR_RCON_STATE_IDLE 0u
 #define QM_SPECTATOR_RCON_STATE_CONNECTING 1u
@@ -86,16 +63,6 @@ typedef struct QmSpectatorVersion
 	uint32_t abi_version;
 } QmSpectatorVersion;
 
-typedef struct QmSpectatorCommand
-{
-	uint32_t struct_size;
-	uint32_t group;
-	uint32_t command;
-	uint32_t flags;
-	int64_t int_value;
-	const char *utf8_value;
-} QmSpectatorCommand;
-
 typedef struct QmSpectatorPingSnapshot
 {
 	uint32_t struct_size;
@@ -116,6 +83,32 @@ typedef struct QmSpectatorSettingsSnapshot
 	uint32_t auto_spectate;
 	uint32_t hide_hud;
 	uint32_t vsync;
+	/* Tail fields (ABI v3, additive): the full settings inventory the
+	 * engine needs at session start. Defaults match the engine config
+	 * defaults, so a shell that never seeds a field changes nothing.
+	 * Ranges are validated by qm_spectator_settings_apply. */
+	int32_t skin_source; /* 0 official, 1 community, 2 off, 3 custom URL, 4 ddstats */
+	int32_t show_fps;
+	int32_t nameplates;
+	int32_t nameplates_clan;
+	int32_t show_guide; /* other players' hook collision line */
+	int32_t show_others; /* engine cl_show_others: 0 = off, 1 = on, 2 = own team only */
+	int32_t show_others_alpha; /* 0..100, cl_show_others_alpha */
+	int32_t show_chat;
+	int32_t show_killfeed;
+	int32_t high_detail;
+	int32_t show_motd;
+	int32_t auto_demo_record;
+	int32_t auto_demo_max;
+	int32_t snd_volume;
+	int32_t snd_volume_ambient;
+	int32_t snd_volume_effect;
+	int32_t snd_volume_ui;
+	char player_name[64];
+	char player_clan[64];
+	char skin_url[256];
+	char language_file[128];
+	char backend[32]; /* empty = leave the engine backend untouched */
 } QmSpectatorSettingsSnapshot;
 
 typedef struct QmSpectatorServerClient
@@ -161,27 +154,6 @@ typedef struct QmSpectatorCommunityInfo
 	uint32_t num_players;
 } QmSpectatorCommunityInfo;
 
-typedef struct QmSpectatorServerBrowserSnapshot
-{
-	uint32_t struct_size;
-	uint32_t abi_version;
-	/* Equal to the previous snapshot's revision means no observable change
-	 * (data or state) since then; the shell may skip parsing/rebuilding but
-	 * must still read `loading` to exit polling. Current producer note: the
-	 * exposed revision is the state counter (loading/completion transitions,
-	 * CQmServerBrowserService::m_StateRevision), while an internal data
-	 * counter (m_DataRevision) tracks payload replacements separately. */
-	uint64_t revision;
-	/* Points into the handle's immutable snapshot storage. The pointer is
-	 * valid until the next call to qm_spectator_server_browser_snapshot. */
-	const QmSpectatorServerInfo *servers;
-	uint32_t server_count;
-	uint32_t loading;
-	const QmSpectatorCommunityInfo *communities;
-	uint32_t community_count;
-	uint32_t reserved;
-} QmSpectatorServerBrowserSnapshot;
-
 typedef struct QmSpectatorFriendInfo
 {
 	char name[128];
@@ -201,8 +173,8 @@ typedef struct QmSpectatorFriendsSnapshot
 	 * (data or state) since then; the shell may skip parsing/rebuilding but
 	 * must still read `loading` to exit polling. */
 	uint64_t revision;
-	/* Points into the handle's immutable snapshot storage. The pointer is
-	 * valid until the next call to qm_spectator_friends_snapshot. */
+	/* Internal snapshot storage owned by CQmFriendsService; valid until
+	 * the next Snapshot() call on the same service. */
 	const QmSpectatorFriendInfo *friends;
 	uint32_t friend_count;
 	uint32_t loading;
@@ -265,11 +237,14 @@ QmSpectatorStatus qm_spectator_create(QmSpectator **pp_out);
 void qm_spectator_destroy(QmSpectator *p_self);
 
 /* ServerBrowser */
-QmSpectatorStatus qm_spectator_server_browser_snapshot(const QmSpectator *p_self, QmSpectatorServerBrowserSnapshot *p_out);
+QmSpectatorStatus qm_spectator_server_browser_refresh(QmSpectator *p_self);
+/* Cheap revision/loading probe: reads the same state revision the JSON
+ * snapshot carries, without building the JSON. Equal revision plus
+ * loading==0 means the shell may skip fetching and rebuilding. */
+QmSpectatorStatus qm_spectator_server_browser_revision(const QmSpectator *p_self, uint64_t *p_revision, uint32_t *p_loading);
 /* Serializes the same snapshot as compact UTF-8 JSON for native shells.
  * Pass capacity 0 and a null buffer to query the required length. */
 QmSpectatorStatus qm_spectator_server_browser_snapshot_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
-QmSpectatorStatus qm_spectator_server_browser_command(QmSpectator *p_self, const QmSpectatorCommand *p_command);
 QmSpectatorStatus qm_spectator_server_browser_ping_start(QmSpectator *p_self, const char *p_address, uint32_t timeout_ms, QmSpectatorPingRequest **pp_out);
 QmSpectatorStatus qm_spectator_server_browser_ping_poll(const QmSpectatorPingRequest *p_request, QmSpectatorPingSnapshot *p_out);
 QmSpectatorStatus qm_spectator_server_browser_ping_cancel(QmSpectatorPingRequest *p_request);
@@ -294,17 +269,9 @@ typedef struct QmSpectatorFriendProfile
 } QmSpectatorFriendProfile;
 
 QmSpectatorStatus qm_spectator_friends_fetch_profile(const char *p_name, QmSpectatorFriendProfile *p_out);
-QmSpectatorStatus qm_spectator_friends_snapshot(const QmSpectator *p_self, QmSpectatorFriendsSnapshot *p_out);
-QmSpectatorStatus qm_spectator_friends_snapshot_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
 /* Replaces the whole friend list with a JSON array of
  * {"name":"...","clan":"...","pinned":true} entries. */
 QmSpectatorStatus qm_spectator_friends_replace(QmSpectator *p_self, const char *p_json);
-/* Command payloads:
- * ADD: utf8_value = name, flags bit QM_SPECTATOR_FRIEND_FLAG_PINNED.
- * REMOVE: utf8_value = name.
- * SET_PINNED: utf8_value = name, int_value != 0 or the pinned flag sets it.
- * Use the explicit functions below for clan-qualified entries. */
-QmSpectatorStatus qm_spectator_friends_command(QmSpectator *p_self, const QmSpectatorCommand *p_command);
 /* Unified lobby view: shells send the current query (search/community/sort/pings/friend filter)
  * as JSON; the returned snapshot applies filtering, sorting, friend grouping and measured
  * ping values in C++. Shells only render it. Keys: server_search, server_community,
@@ -314,27 +281,21 @@ QmSpectatorStatus qm_spectator_friends_command(QmSpectator *p_self, const QmSpec
  * Missing keys keep their previous values (partial update). */
 QmSpectatorStatus qm_spectator_lobby_query_set_json(QmSpectator *p_self, const char *p_json);
 QmSpectatorStatus qm_spectator_lobby_view_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
-QmSpectatorStatus qm_spectator_friends_add(QmSpectator *p_self, const char *p_name, const char *p_clan, uint32_t pinned);
-QmSpectatorStatus qm_spectator_friends_remove(QmSpectator *p_self, const char *p_name, const char *p_clan);
-QmSpectatorStatus qm_spectator_friends_set_pinned(QmSpectator *p_self, const char *p_name, const char *p_clan, uint32_t pinned);
-
 /* SpectateSession */
 /* Spectate session: shells must go through these functions as the single source of truth and must not keep their own authoritative copy in the shell (see ABI evolution decision doc, section 3). */
 QmSpectatorStatus qm_spectator_spectate_session_snapshot(const QmSpectator *p_self, QmSpectatorSpectateSessionSnapshot *p_out);
-/* START accepts the server address in utf8_value. Use the explicit start
- * function when a follow target is needed. STOP is idempotent. */
-QmSpectatorStatus qm_spectator_spectate_session_command(QmSpectator *p_self, const QmSpectatorCommand *p_command);
 QmSpectatorStatus qm_spectator_spectate_session_start(QmSpectator *p_self, const char *p_server_address, const char *p_follow_name, const char *p_follow_clan);
-QmSpectatorStatus qm_spectator_spectate_session_stop(QmSpectator *p_self);
-
 /* Settings */
 /* Settings: shells must go through these functions as the single source of truth and must not keep their own authoritative copy in the shell (see ABI evolution decision doc, section 3). */
 QmSpectatorStatus qm_spectator_settings_snapshot(const QmSpectator *p_self, QmSpectatorSettingsSnapshot *p_out);
-QmSpectatorStatus qm_spectator_settings_command(QmSpectator *p_self, const QmSpectatorCommand *p_command);
+/* Replaces the whole settings snapshot at once; struct_size must cover
+ * the current snapshot size (tail fields included). Out-of-range values
+ * reject the whole call without changes. Bumps revision once per call.
+ * The revision field of the input is ignored. */
+QmSpectatorStatus qm_spectator_settings_apply(QmSpectator *p_self, const QmSpectatorSettingsSnapshot *p_settings);
 
 /* RconSession */
 QmSpectatorStatus qm_spectator_rcon_session_snapshot(const QmSpectator *p_self, QmSpectatorRconSessionSnapshot *p_out);
-QmSpectatorStatus qm_spectator_rcon_session_command(QmSpectator *p_self, const QmSpectatorCommand *p_command);
 QmSpectatorStatus qm_spectator_rcon_session_connect(QmSpectator *p_self, const char *p_address, uint32_t timeout_ms);
 QmSpectatorStatus qm_spectator_rcon_session_auth(QmSpectator *p_self, const char *p_username, const char *p_password);
 QmSpectatorStatus qm_spectator_rcon_session_execute(QmSpectator *p_self, const char *p_command);

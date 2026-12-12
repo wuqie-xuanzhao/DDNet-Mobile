@@ -51,7 +51,7 @@ int DDNetLobbyAbiVersion(void);
 
 /* ABI settings (frame rate / auto-spectate / hide HUD / vsync) are the single
  * source of truth; the shell only forwards commands and reads snapshots. */
-int DDNetLobbySettingsCommand(int Command, int Value);
+int DDNetLobbySettingsApply(int FrameRate, int AutoSpectate, int HideHud, int Vsync);
 int DDNetLobbySettingsSnapshot(int *pFrameRate, int *pAutoSpectate, int *pHideHud, int *pVsync,
 	uint64_t *pRevision);
 

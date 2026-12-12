@@ -65,17 +65,23 @@ class LobbySettingsStore(context: Context) {
 				prefs.getInt("game_${option.name}", option.default).coerceIn(option.range)
 			},
 		)
-		// ABI settings are the runtime truth for autoSpectate / hideHud /
-		// vsync / frameRate. SharedPreferences only seeds them once per
-		// process (the native handle is in-memory) and mirrors the
-		// ABI-synced values back on save(); it never overrides the ABI.
-		// The frame-rate setting page reads/writes gameOptions[RenderFps],
-		// so keep that entry synced from the ABI snapshot here.
+		// ABI settings snapshot 是设置真值：SharedPreferences 只在进程首次经
+		// initializeSettings 播种一次（玩家名/战队/皮肤/语言/后端/GameOptions
+		// 全量），之后 save() 只把 ABI 同步过的值镜像回盘，不反向覆盖真值。
+		// language 存的是选择值（"system"/文件路径），播种时原样进快照，
+		// 进服时由 resolveGameLanguage 在壳层解析为实际语言文件。
 		val spectator = SpectatorNative.initializeSettings(
-			persisted.gameOptions.gameValue(GamePreference.RenderFps),
-			persisted.autoSpectate,
-			persisted.hideHud,
-			persisted.vsync,
+			frameRate = persisted.gameOptions.gameValue(GamePreference.RenderFps),
+			autoSpectate = persisted.autoSpectate,
+			hideHud = persisted.hideHud,
+			vsync = persisted.vsync,
+			playerName = persisted.playerName,
+			playerClan = persisted.playerClan,
+			skinSource = persisted.skinSource.ordinal,
+			skinUrl = persisted.skinUrl,
+			languageFile = persisted.language,
+			backend = persisted.backend,
+			gameOptions = persisted.gameOptions.encodeGameOptions(),
 		)
 		return persisted.copy(
 			autoSpectate = spectator.autoSpectate,

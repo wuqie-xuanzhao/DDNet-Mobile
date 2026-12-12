@@ -6,18 +6,20 @@
 #include <mobile/spectator/rcon_status.h>
 #include <mobile/spectator/server_list.h>
 #include <mobile/spectator/snapshot_json.h>
+#include <mobile/spectator/spectator_api.h>
 #include <mobile/spectator/spectator_util.h>
 
-#include <limits>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
-static_assert(QM_SPECTATOR_ABI_VERSION == 2, "The mobile spectator C ABI version must be bumped deliberately");
+static_assert(QM_SPECTATOR_ABI_VERSION == 3, "The mobile spectator C ABI version must be bumped deliberately");
 
 namespace
 {
@@ -742,6 +744,89 @@ TEST(MobileSpectator, FriendProfileParseNotFoundAndInvalidBody)
 	EXPECT_EQ(qm_spectator_api::ParseFriendProfileBody(R"([1,2,3])", "Alice", &Profile), QM_SPECTATOR_STATUS_INTERNAL_ERROR);
 	EXPECT_EQ(qm_spectator_api::ParseFriendProfileBody("not json", "Alice", &Profile), QM_SPECTATOR_STATUS_INTERNAL_ERROR);
 	EXPECT_EQ(qm_spectator_api::ParseFriendProfileBody("{}", "Alice", nullptr), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+}
+
+TEST(MobileSpectator, AbiVersionAndSettingsApplyRoundTrip)
+{
+	QmSpectatorVersion Version{};
+	Version.struct_size = sizeof(Version);
+	ASSERT_EQ(qm_spectator_get_version(&Version), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Version.abi_version, 3u);
+	EXPECT_EQ(qm_spectator_get_version(nullptr), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+
+	QmSpectator *pHandle = nullptr;
+	ASSERT_EQ(qm_spectator_create(&pHandle), QM_SPECTATOR_STATUS_OK);
+	ASSERT_NE(pHandle, nullptr);
+
+	QmSpectatorSettingsSnapshot Snapshot{};
+	Snapshot.struct_size = sizeof(Snapshot);
+	ASSERT_EQ(qm_spectator_settings_snapshot(pHandle, &Snapshot), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Snapshot.frame_rate, 0);
+	EXPECT_EQ(Snapshot.auto_spectate, 1u);
+	// 尾字段默认值与引擎配置默认值同口径：未播种的字段不改变行为。
+	EXPECT_EQ(Snapshot.skin_source, 0);
+	EXPECT_EQ(Snapshot.nameplates, 1);
+	EXPECT_EQ(Snapshot.show_others, 0);
+	EXPECT_EQ(Snapshot.show_others_alpha, 40);
+	EXPECT_EQ(Snapshot.auto_demo_max, 10);
+	EXPECT_EQ(Snapshot.snd_volume, 30);
+	EXPECT_STREQ(Snapshot.skin_url, "https://skins.ddnet.org/skin/");
+	const uint64_t InitialRevision = Snapshot.revision;
+
+	// 一次写入整份设置，只推一次 revision。
+	Snapshot.frame_rate = 120;
+	Snapshot.auto_spectate = 0;
+	Snapshot.hide_hud = 1;
+	Snapshot.vsync = 1;
+	Snapshot.skin_source = 3;
+	Snapshot.snd_volume = 55;
+	std::snprintf(Snapshot.player_name, sizeof(Snapshot.player_name), "%s", "Alice");
+	ASSERT_EQ(qm_spectator_settings_apply(pHandle, &Snapshot), QM_SPECTATOR_STATUS_OK);
+	ASSERT_EQ(qm_spectator_settings_snapshot(pHandle, &Snapshot), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Snapshot.frame_rate, 120);
+	EXPECT_EQ(Snapshot.auto_spectate, 0u);
+	EXPECT_EQ(Snapshot.hide_hud, 1u);
+	EXPECT_EQ(Snapshot.vsync, 1u);
+	EXPECT_EQ(Snapshot.skin_source, 3);
+	EXPECT_EQ(Snapshot.snd_volume, 55);
+	EXPECT_STREQ(Snapshot.player_name, "Alice");
+	EXPECT_EQ(Snapshot.revision, InitialRevision + 1);
+
+	// 越界值被拒，且不留下半更新状态。
+	Snapshot.frame_rate = 1001;
+	EXPECT_EQ(qm_spectator_settings_apply(pHandle, &Snapshot), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	Snapshot.frame_rate = 120;
+	Snapshot.skin_source = 9;
+	EXPECT_EQ(qm_spectator_settings_apply(pHandle, &Snapshot), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	ASSERT_EQ(qm_spectator_settings_snapshot(pHandle, &Snapshot), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Snapshot.frame_rate, 120);
+	EXPECT_EQ(Snapshot.skin_source, 3);
+	EXPECT_EQ(Snapshot.revision, InitialRevision + 1);
+	EXPECT_EQ(qm_spectator_settings_apply(pHandle, nullptr), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_settings_apply(nullptr, &Snapshot), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+
+	qm_spectator_destroy(pHandle);
+}
+
+TEST(MobileSpectator, AbiServerBrowserRefreshAndRevisionProbe)
+{
+	QmSpectator *pHandle = nullptr;
+	ASSERT_EQ(qm_spectator_create(&pHandle), QM_SPECTATOR_STATUS_OK);
+	ASSERT_NE(pHandle, nullptr);
+
+	uint64_t Revision = 0;
+	uint32_t Loading = 1;
+	ASSERT_EQ(qm_spectator_server_browser_revision(pHandle, &Revision, &Loading), QM_SPECTATOR_STATUS_OK);
+	EXPECT_GE(Revision, 1u);
+	EXPECT_EQ(Loading, 0u);
+	EXPECT_EQ(qm_spectator_server_browser_revision(pHandle, nullptr, &Loading), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_server_browser_revision(nullptr, &Revision, &Loading), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+
+	// Refresh 的成功路径会真的起后台线程拉服务器列表，测试构建里 curl 是桩，
+	// 不能在单测里触发；这里只验空指针拒绝，成功路径由三端构建覆盖。
+	EXPECT_EQ(qm_spectator_server_browser_refresh(nullptr), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+
+	qm_spectator_destroy(pHandle);
 }
 
 TEST(MobileSpectator, DragSmootherZeroIsInstantFollow)

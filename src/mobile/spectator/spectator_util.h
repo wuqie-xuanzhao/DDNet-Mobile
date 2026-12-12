@@ -1,6 +1,8 @@
 #ifndef MOBILE_SPECTATOR_SPECTATOR_UTIL_H
 #define MOBILE_SPECTATOR_SPECTATOR_UTIL_H
 
+#include "spectator_api.h"
+
 #include <base/net.h>
 
 #include <algorithm>
@@ -41,6 +43,36 @@ namespace qm_spectator_api
 	{
 		const size_t PrefixLength = std::strlen(pPrefix);
 		return Value.size() >= PrefixLength && Value.compare(0, PrefixLength, pPrefix) == 0;
+	}
+
+	// 引擎会话设置默认值：与引擎配置默认值保持一致（见 config_variables.h），
+	// 客户端进程的 adapter 用它打底，只覆盖壳层传来的字段。
+	// spectator_api.cpp 中 QmSpectator 句柄的字段默认值与此镜像同一组数。
+	inline QmSpectatorSettingsSnapshot DefaultSettingsSnapshot()
+	{
+		QmSpectatorSettingsSnapshot Settings{};
+		Settings.struct_size = sizeof(Settings);
+		Settings.abi_version = QM_SPECTATOR_ABI_VERSION;
+		Settings.revision = 1;
+		Settings.frame_rate = 0;
+		Settings.auto_spectate = 1;
+		Settings.skin_source = 0;
+		Settings.nameplates = 1;
+		Settings.show_guide = 1;
+		Settings.show_others = 0;
+		Settings.show_others_alpha = 40;
+		Settings.show_chat = 1;
+		Settings.show_killfeed = 1;
+		Settings.high_detail = 1;
+		Settings.show_motd = 1;
+		Settings.auto_demo_record = 1;
+		Settings.auto_demo_max = 10;
+		Settings.snd_volume = 30;
+		Settings.snd_volume_ambient = 30;
+		Settings.snd_volume_effect = 30;
+		Settings.snd_volume_ui = 30;
+		CopyString(Settings.skin_url, std::string("https://skins.ddnet.org/skin/"));
+		return Settings;
 	}
 
 	inline bool NormalizeServerAddress(const char *pValue, std::string *pOut)

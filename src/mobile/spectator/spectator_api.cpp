@@ -32,6 +32,31 @@ struct QmSpectator
 	bool AutoSpectate = true;
 	bool HideHud = false;
 	bool Vsync = false;
+	/* Tail settings; defaults mirror the engine config defaults
+	 * (config_variables.h: volumes 30/30/30/30, auto demo on/max 10,
+	 * motd on) so an unseeded field is a no-op for the engine. */
+	int32_t SkinSource = 0;
+	bool ShowFps = false;
+	bool Nameplates = true;
+	bool NameplatesClan = false;
+	bool ShowGuide = true;
+	int32_t ShowOthers = 0;
+	int32_t ShowOthersAlpha = 40;
+	bool ShowChat = true;
+	bool ShowKillfeed = true;
+	bool HighDetail = true;
+	bool ShowMotd = true;
+	bool AutoDemoRecord = true;
+	int32_t AutoDemoMax = 10;
+	int32_t SndVolume = 30;
+	int32_t SndVolumeAmbient = 30;
+	int32_t SndVolumeEffect = 30;
+	int32_t SndVolumeUi = 30;
+	std::string PlayerName;
+	std::string PlayerClan;
+	std::string SkinUrl = "https://skins.ddnet.org/skin/";
+	std::string LanguageFile;
+	std::string Backend;
 	uint64_t Revision = 1;
 	CQmRconSession Rcon;
 	CQmServerBrowserService ServerBrowser;
@@ -45,8 +70,6 @@ struct QmSpectator
 	std::string SpectateServerAddress;
 	std::string SpectateFollowName;
 	std::string SpectateFollowClan;
-
-	mutable std::shared_ptr<const CQmServerBrowserService::SData> PublishedServerData;
 };
 
 struct QmSpectatorPingRequest
@@ -71,11 +94,6 @@ static bool BeginSnapshot(T *p_snapshot)
 	p_snapshot->struct_size = sizeof(T);
 	p_snapshot->abi_version = QM_SPECTATOR_ABI_VERSION;
 	return true;
-}
-
-static bool CommandIsValid(const QmSpectatorCommand *p_command)
-{
-	return p_command != nullptr && p_command->struct_size >= sizeof(QmSpectatorCommand);
 }
 
 static bool StringFits(const char *p_value, size_t MaxLength)
@@ -392,30 +410,28 @@ extern "C" void qm_spectator_destroy(QmSpectator *p_self)
 	delete p_self;
 }
 
-extern "C" QmSpectatorStatus qm_spectator_server_browser_snapshot(const QmSpectator *p_self, QmSpectatorServerBrowserSnapshot *p_out)
+extern "C" QmSpectatorStatus qm_spectator_server_browser_refresh(QmSpectator *p_self)
 {
-	if(p_self == nullptr || p_out == nullptr || !BeginSnapshot(p_out))
+	if(p_self == nullptr)
 	{
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
+	p_self->ServerBrowser.Refresh();
+	return QM_SPECTATOR_STATUS_OK;
+}
 
+extern "C" QmSpectatorStatus qm_spectator_server_browser_revision(const QmSpectator *p_self, uint64_t *p_revision, uint32_t *p_loading)
+{
+	if(p_self == nullptr || p_revision == nullptr || p_loading == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
 	std::shared_ptr<const CQmServerBrowserService::SData> p_data;
 	bool Loading = false;
 	uint64_t Revision = 0;
 	p_self->ServerBrowser.SnapshotState(&p_data, &Loading, &Revision);
-
-	{
-		const std::lock_guard<std::mutex> Lock(p_self->Mutex);
-		p_self->PublishedServerData = p_data;
-	}
-
-	p_out->revision = Revision;
-	p_out->server_count = p_data != nullptr ? static_cast<uint32_t>(p_data->m_PublicServers.size()) : 0;
-	p_out->loading = Loading ? 1u : 0u;
-	p_out->servers = p_data != nullptr && !p_data->m_PublicServers.empty() ? p_data->m_PublicServers.data() : nullptr;
-	p_out->communities = p_data != nullptr && !p_data->m_PublicCommunities.empty() ? p_data->m_PublicCommunities.data() : nullptr;
-	p_out->community_count = p_data != nullptr ? static_cast<uint32_t>(p_data->m_PublicCommunities.size()) : 0;
-	p_out->reserved = 0;
+	*p_revision = Revision;
+	*p_loading = Loading ? 1u : 0u;
 	return QM_SPECTATOR_STATUS_OK;
 }
 
@@ -431,27 +447,6 @@ extern "C" QmSpectatorStatus qm_spectator_server_browser_snapshot_json(const QmS
 	p_self->ServerBrowser.SnapshotState(&p_data, &Loading, &Revision);
 	const std::string Json = qm_spectator_api::BuildServerSnapshotJson(p_data.get(), Loading, Revision);
 	return CopyJsonToBuffer(Json, p_out, capacity, p_length);
-}
-
-extern "C" QmSpectatorStatus qm_spectator_server_browser_command(QmSpectator *p_self, const QmSpectatorCommand *p_command)
-{
-	if(p_self == nullptr || !CommandIsValid(p_command))
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-	if(p_command->group != QM_SPECTATOR_COMMAND_GROUP_SERVER_BROWSER)
-	{
-		return QM_SPECTATOR_STATUS_UNSUPPORTED;
-	}
-
-	switch(p_command->command)
-	{
-	case QM_SPECTATOR_SERVER_BROWSER_COMMAND_REFRESH:
-		p_self->ServerBrowser.Refresh();
-		return QM_SPECTATOR_STATUS_OK;
-	default:
-		return QM_SPECTATOR_STATUS_UNSUPPORTED;
-	}
 }
 
 extern "C" QmSpectatorStatus qm_spectator_server_browser_ping_start(QmSpectator *p_self, const char *p_address, uint32_t timeout_ms, QmSpectatorPingRequest **pp_out)
@@ -520,40 +515,6 @@ extern "C" void qm_spectator_server_browser_ping_destroy(QmSpectatorPingRequest 
 	delete p_request;
 }
 
-extern "C" QmSpectatorStatus qm_spectator_friends_snapshot(const QmSpectator *p_self, QmSpectatorFriendsSnapshot *p_out)
-{
-	if(p_self == nullptr || p_out == nullptr || !BeginSnapshot(p_out))
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-
-	std::shared_ptr<const CQmServerBrowserService::SData> p_data;
-	bool Loading = false;
-	p_self->ServerBrowser.SnapshotState(&p_data, &Loading, nullptr);
-	return p_self->Friends.Snapshot(p_data, Loading, p_out);
-}
-
-extern "C" QmSpectatorStatus qm_spectator_friends_snapshot_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length)
-{
-	if(p_self == nullptr || p_length == nullptr)
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-	std::shared_ptr<const CQmServerBrowserService::SData> p_data;
-	bool Loading = false;
-	p_self->ServerBrowser.SnapshotState(&p_data, &Loading, nullptr);
-
-	QmSpectatorFriendsSnapshot Snapshot{};
-	Snapshot.struct_size = sizeof(Snapshot);
-	const QmSpectatorStatus Status = p_self->Friends.Snapshot(p_data, Loading, &Snapshot);
-	if(Status != QM_SPECTATOR_STATUS_OK)
-	{
-		return Status;
-	}
-	const std::string Json = qm_spectator_api::BuildFriendsSnapshotJson(Snapshot.friends, Snapshot.friend_count, Loading, Snapshot.revision);
-	return CopyJsonToBuffer(Json, p_out, capacity, p_length);
-}
-
 extern "C" QmSpectatorStatus qm_spectator_friends_replace(QmSpectator *p_self, const char *p_json)
 {
 	if(p_self == nullptr || p_json == nullptr)
@@ -573,52 +534,6 @@ extern "C" QmSpectatorStatus qm_spectator_friends_replace(QmSpectator *p_self, c
 		Friends.push_back({Entry.m_Name, Entry.m_Clan, Entry.m_Pinned, 0, Entry.m_Note, Entry.m_Category});
 	}
 	return p_self->Friends.Replace(Friends);
-}
-
-extern "C" QmSpectatorStatus qm_spectator_friends_command(QmSpectator *p_self, const QmSpectatorCommand *p_command)
-{
-	if(p_self == nullptr || !CommandIsValid(p_command))
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-	if(p_command->group != QM_SPECTATOR_COMMAND_GROUP_FRIENDS)
-	{
-		return QM_SPECTATOR_STATUS_UNSUPPORTED;
-	}
-
-	switch(p_command->command)
-	{
-	case QM_SPECTATOR_FRIENDS_COMMAND_REFRESH:
-		p_self->Friends.Refresh();
-		p_self->ServerBrowser.Refresh();
-		return QM_SPECTATOR_STATUS_OK;
-	case QM_SPECTATOR_FRIENDS_COMMAND_ADD:
-	{
-		if(!StringFits(p_command->utf8_value, 128))
-		{
-			return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-		}
-		const bool Pinned = (p_command->flags & QM_SPECTATOR_FRIEND_FLAG_PINNED) != 0 || p_command->int_value != 0;
-		return p_self->Friends.Add(p_command->utf8_value, "", Pinned);
-	}
-	case QM_SPECTATOR_FRIENDS_COMMAND_REMOVE:
-		if(!StringFits(p_command->utf8_value, 128))
-		{
-			return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-		}
-		return p_self->Friends.Remove(p_command->utf8_value, "");
-	case QM_SPECTATOR_FRIENDS_COMMAND_SET_PINNED:
-	{
-		if(!StringFits(p_command->utf8_value, 128))
-		{
-			return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-		}
-		const bool Pinned = (p_command->flags & QM_SPECTATOR_FRIEND_FLAG_PINNED) != 0 || p_command->int_value != 0;
-		return p_self->Friends.SetPinned(p_command->utf8_value, "", Pinned);
-	}
-	default:
-		return QM_SPECTATOR_STATUS_UNSUPPORTED;
-	}
 }
 
 extern "C" QmSpectatorStatus qm_spectator_lobby_query_set_json(QmSpectator *p_self, const char *p_json)
@@ -651,33 +566,6 @@ extern "C" QmSpectatorStatus qm_spectator_lobby_view_json(const QmSpectator *p_s
 	const std::string Json = qm_spectator_api::BuildLobbyViewJson(p_data.get(), Friends, Loading, Revision, Query);
 	return CopyJsonToBuffer(Json, p_out, capacity, p_length);
 }
-extern "C" QmSpectatorStatus qm_spectator_friends_add(QmSpectator *p_self, const char *p_name, const char *p_clan, uint32_t pinned)
-{
-	if(p_self == nullptr || !OptionalStringFits(p_name, 128) || !OptionalStringFits(p_clan, 64))
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-	return p_self->Friends.Add(p_name != nullptr ? p_name : "", p_clan != nullptr ? p_clan : "", pinned != 0);
-}
-
-extern "C" QmSpectatorStatus qm_spectator_friends_remove(QmSpectator *p_self, const char *p_name, const char *p_clan)
-{
-	if(p_self == nullptr || !OptionalStringFits(p_name, 128) || !OptionalStringFits(p_clan, 64))
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-	return p_self->Friends.Remove(p_name != nullptr ? p_name : "", p_clan != nullptr ? p_clan : "");
-}
-
-extern "C" QmSpectatorStatus qm_spectator_friends_set_pinned(QmSpectator *p_self, const char *p_name, const char *p_clan, uint32_t pinned)
-{
-	if(p_self == nullptr || !OptionalStringFits(p_name, 128) || !OptionalStringFits(p_clan, 64))
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-	return p_self->Friends.SetPinned(p_name != nullptr ? p_name : "", p_clan != nullptr ? p_clan : "", pinned != 0);
-}
-
 extern "C" QmSpectatorStatus qm_spectator_spectate_session_snapshot(const QmSpectator *p_self, QmSpectatorSpectateSessionSnapshot *p_out)
 {
 	if(p_self == nullptr || p_out == nullptr || !BeginSnapshot(p_out))
@@ -693,28 +581,6 @@ extern "C" QmSpectatorStatus qm_spectator_spectate_session_snapshot(const QmSpec
 	CopyString(p_out->follow_name, p_self->SpectateFollowName);
 	CopyString(p_out->follow_clan, p_self->SpectateFollowClan);
 	return QM_SPECTATOR_STATUS_OK;
-}
-
-extern "C" QmSpectatorStatus qm_spectator_spectate_session_command(QmSpectator *p_self, const QmSpectatorCommand *p_command)
-{
-	if(p_self == nullptr || !CommandIsValid(p_command))
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-	if(p_command->group != QM_SPECTATOR_COMMAND_GROUP_SPECTATE_SESSION)
-	{
-		return QM_SPECTATOR_STATUS_UNSUPPORTED;
-	}
-
-	switch(p_command->command)
-	{
-	case QM_SPECTATOR_SPECTATE_SESSION_COMMAND_START:
-		return qm_spectator_spectate_session_start(p_self, p_command->utf8_value, nullptr, nullptr);
-	case QM_SPECTATOR_SPECTATE_SESSION_COMMAND_STOP:
-		return qm_spectator_spectate_session_stop(p_self);
-	default:
-		return QM_SPECTATOR_STATUS_UNSUPPORTED;
-	}
 }
 
 extern "C" QmSpectatorStatus qm_spectator_spectate_session_start(QmSpectator *p_self, const char *p_server_address, const char *p_follow_name, const char *p_follow_clan)
@@ -751,31 +617,6 @@ extern "C" QmSpectatorStatus qm_spectator_spectate_session_start(QmSpectator *p_
 	return QM_SPECTATOR_STATUS_OK;
 }
 
-extern "C" QmSpectatorStatus qm_spectator_spectate_session_stop(QmSpectator *p_self)
-{
-	if(p_self == nullptr)
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-
-	const std::lock_guard<std::mutex> Lock(p_self->Mutex);
-	const bool Changed = p_self->SpectateState != QM_SPECTATOR_SPECTATE_SESSION_STATE_IDLE ||
-			     p_self->SpectateFlags != 0 ||
-			     !p_self->SpectateServerAddress.empty() ||
-			     !p_self->SpectateFollowName.empty() ||
-			     !p_self->SpectateFollowClan.empty();
-	p_self->SpectateState = QM_SPECTATOR_SPECTATE_SESSION_STATE_IDLE;
-	p_self->SpectateFlags = 0;
-	p_self->SpectateServerAddress.clear();
-	p_self->SpectateFollowName.clear();
-	p_self->SpectateFollowClan.clear();
-	if(Changed)
-	{
-		p_self->SpectateRevision++;
-	}
-	return QM_SPECTATOR_STATUS_OK;
-}
-
 extern "C" QmSpectatorStatus qm_spectator_settings_snapshot(const QmSpectator *p_self, QmSpectatorSettingsSnapshot *p_out)
 {
 	if(p_self == nullptr || p_out == nullptr || !BeginSnapshot(p_out))
@@ -789,42 +630,93 @@ extern "C" QmSpectatorStatus qm_spectator_settings_snapshot(const QmSpectator *p
 	p_out->auto_spectate = p_self->AutoSpectate ? 1 : 0;
 	p_out->hide_hud = p_self->HideHud ? 1 : 0;
 	p_out->vsync = p_self->Vsync ? 1 : 0;
+	p_out->skin_source = p_self->SkinSource;
+	p_out->show_fps = p_self->ShowFps ? 1 : 0;
+	p_out->nameplates = p_self->Nameplates ? 1 : 0;
+	p_out->nameplates_clan = p_self->NameplatesClan ? 1 : 0;
+	p_out->show_guide = p_self->ShowGuide ? 1 : 0;
+	p_out->show_others = p_self->ShowOthers;
+	p_out->show_others_alpha = p_self->ShowOthersAlpha;
+	p_out->show_chat = p_self->ShowChat ? 1 : 0;
+	p_out->show_killfeed = p_self->ShowKillfeed ? 1 : 0;
+	p_out->high_detail = p_self->HighDetail ? 1 : 0;
+	p_out->show_motd = p_self->ShowMotd ? 1 : 0;
+	p_out->auto_demo_record = p_self->AutoDemoRecord ? 1 : 0;
+	p_out->auto_demo_max = p_self->AutoDemoMax;
+	p_out->snd_volume = p_self->SndVolume;
+	p_out->snd_volume_ambient = p_self->SndVolumeAmbient;
+	p_out->snd_volume_effect = p_self->SndVolumeEffect;
+	p_out->snd_volume_ui = p_self->SndVolumeUi;
+	CopyString(p_out->player_name, p_self->PlayerName);
+	CopyString(p_out->player_clan, p_self->PlayerClan);
+	CopyString(p_out->skin_url, p_self->SkinUrl);
+	CopyString(p_out->language_file, p_self->LanguageFile);
+	CopyString(p_out->backend, p_self->Backend);
 	return QM_SPECTATOR_STATUS_OK;
 }
 
-extern "C" QmSpectatorStatus qm_spectator_settings_command(QmSpectator *p_self, const QmSpectatorCommand *p_command)
+extern "C" QmSpectatorStatus qm_spectator_settings_apply(QmSpectator *p_self, const QmSpectatorSettingsSnapshot *p_settings)
 {
-	if(p_self == nullptr || !CommandIsValid(p_command))
+	if(p_self == nullptr || p_settings == nullptr || p_settings->struct_size < sizeof(QmSpectatorSettingsSnapshot))
 	{
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
-	if(p_command->group != QM_SPECTATOR_COMMAND_GROUP_SETTINGS)
+	const auto InRange = [](int32_t Value, int32_t Min, int32_t Max) { return Value >= Min && Value <= Max; };
+	const bool FieldsValid = InRange(p_settings->frame_rate, 0, 1000) &&
+				 InRange(p_settings->skin_source, 0, 4) &&
+				 InRange(p_settings->show_others, 0, 2) &&
+				 InRange(p_settings->show_others_alpha, 0, 100) &&
+				 InRange(p_settings->auto_demo_max, 1, 1000) &&
+				 InRange(p_settings->snd_volume, 0, 100) &&
+				 InRange(p_settings->snd_volume_ambient, 0, 100) &&
+				 InRange(p_settings->snd_volume_effect, 0, 100) &&
+				 InRange(p_settings->snd_volume_ui, 0, 100);
+	if(!FieldsValid)
 	{
-		return QM_SPECTATOR_STATUS_UNSUPPORTED;
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
-
+	const bool StringsValid =
+		qm_spectator_api::BoundedLength(p_settings->player_name, sizeof(p_settings->player_name)) < sizeof(p_settings->player_name) &&
+		qm_spectator_api::BoundedLength(p_settings->player_clan, sizeof(p_settings->player_clan)) < sizeof(p_settings->player_clan) &&
+		qm_spectator_api::BoundedLength(p_settings->skin_url, sizeof(p_settings->skin_url)) < sizeof(p_settings->skin_url) &&
+		qm_spectator_api::BoundedLength(p_settings->language_file, sizeof(p_settings->language_file)) < sizeof(p_settings->language_file) &&
+		qm_spectator_api::BoundedLength(p_settings->backend, sizeof(p_settings->backend)) < sizeof(p_settings->backend);
+	if(!StringsValid)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	const std::string PlayerName(p_settings->player_name);
+	const std::string PlayerClan(p_settings->player_clan);
+	const std::string SkinUrl(p_settings->skin_url);
+	const std::string LanguageFile(p_settings->language_file);
+	const std::string Backend(p_settings->backend);
 	const std::lock_guard<std::mutex> Lock(p_self->Mutex);
-	switch(p_command->command)
-	{
-	case QM_SPECTATOR_SETTINGS_COMMAND_SET_FRAME_RATE:
-		if(p_command->int_value < 0 || p_command->int_value > 1000)
-		{
-			return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-		}
-		p_self->FrameRate = static_cast<int32_t>(p_command->int_value);
-		break;
-	case QM_SPECTATOR_SETTINGS_COMMAND_SET_AUTO_SPECTATE:
-		p_self->AutoSpectate = p_command->int_value != 0;
-		break;
-	case QM_SPECTATOR_SETTINGS_COMMAND_SET_HIDE_HUD:
-		p_self->HideHud = p_command->int_value != 0;
-		break;
-	case QM_SPECTATOR_SETTINGS_COMMAND_SET_VSYNC:
-		p_self->Vsync = p_command->int_value != 0;
-		break;
-	default:
-		return QM_SPECTATOR_STATUS_UNSUPPORTED;
-	}
+	p_self->FrameRate = p_settings->frame_rate;
+	p_self->AutoSpectate = p_settings->auto_spectate != 0;
+	p_self->HideHud = p_settings->hide_hud != 0;
+	p_self->Vsync = p_settings->vsync != 0;
+	p_self->SkinSource = p_settings->skin_source;
+	p_self->ShowFps = p_settings->show_fps != 0;
+	p_self->Nameplates = p_settings->nameplates != 0;
+	p_self->NameplatesClan = p_settings->nameplates_clan != 0;
+	p_self->ShowGuide = p_settings->show_guide != 0;
+	p_self->ShowOthers = p_settings->show_others;
+	p_self->ShowOthersAlpha = p_settings->show_others_alpha;
+	p_self->ShowChat = p_settings->show_chat != 0;
+	p_self->ShowKillfeed = p_settings->show_killfeed != 0;
+	p_self->HighDetail = p_settings->high_detail != 0;
+	p_self->ShowMotd = p_settings->show_motd != 0;
+	p_self->AutoDemoRecord = p_settings->auto_demo_record != 0;
+	p_self->AutoDemoMax = p_settings->auto_demo_max;
+	p_self->SndVolume = p_settings->snd_volume;
+	p_self->SndVolumeAmbient = p_settings->snd_volume_ambient;
+	p_self->SndVolumeEffect = p_settings->snd_volume_effect;
+	p_self->SndVolumeUi = p_settings->snd_volume_ui;
+	p_self->PlayerName = PlayerName;
+	p_self->PlayerClan = PlayerClan;
+	p_self->SkinUrl = SkinUrl;
+	p_self->LanguageFile = LanguageFile;
+	p_self->Backend = Backend;
 	p_self->Revision++;
 	return QM_SPECTATOR_STATUS_OK;
 }
@@ -843,39 +735,6 @@ extern "C" QmSpectatorStatus qm_spectator_rcon_session_snapshot(const QmSpectato
 	CopyString(p_out->server_address, Snapshot.m_ServerAddress);
 	CopyString(p_out->last_error, Snapshot.m_LastError);
 	return QM_SPECTATOR_STATUS_OK;
-}
-
-extern "C" QmSpectatorStatus qm_spectator_rcon_session_command(QmSpectator *p_self, const QmSpectatorCommand *p_command)
-{
-	if(p_self == nullptr || !CommandIsValid(p_command))
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-	if(p_command->group != QM_SPECTATOR_COMMAND_GROUP_RCON_SESSION)
-	{
-		return QM_SPECTATOR_STATUS_UNSUPPORTED;
-	}
-
-	uint32_t TimeoutMs = 0;
-	if(p_command->int_value > 0)
-	{
-		TimeoutMs = p_command->int_value > 60000 ? 60001u : static_cast<uint32_t>(p_command->int_value);
-	}
-	switch(p_command->command)
-	{
-	case QM_SPECTATOR_RCON_SESSION_COMMAND_CONNECT:
-		return qm_spectator_rcon_session_connect(p_self, p_command->utf8_value, TimeoutMs);
-	case QM_SPECTATOR_RCON_SESSION_COMMAND_DISCONNECT:
-		return qm_spectator_rcon_session_disconnect(p_self);
-	case QM_SPECTATOR_RCON_SESSION_COMMAND_EXECUTE:
-		return qm_spectator_rcon_session_execute(p_self, p_command->utf8_value);
-	case QM_SPECTATOR_RCON_SESSION_COMMAND_AUTH:
-		return qm_spectator_rcon_session_auth(p_self, "", p_command->utf8_value);
-	case QM_SPECTATOR_RCON_SESSION_COMMAND_STATUS:
-		return qm_spectator_rcon_session_status(p_self);
-	default:
-		return QM_SPECTATOR_STATUS_UNSUPPORTED;
-	}
 }
 
 extern "C" QmSpectatorStatus qm_spectator_rcon_session_connect(QmSpectator *p_self, const char *p_address, uint32_t timeout_ms)

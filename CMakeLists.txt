@@ -3577,6 +3577,7 @@ if((GTEST_FOUND OR DOWNLOAD_GTEST) AND SERVER)
     mapitems_test.cpp
     math_test.cpp
     mem_test.cpp
+    mobile_spectator_curl_stub.cpp
     mobile_spectator_test.cpp
     mutes_test.cpp
     name_ban_test.cpp
@@ -3620,12 +3621,17 @@ if((GTEST_FOUND OR DOWNLOAD_GTEST) AND SERVER)
     src/engine/client/sqlite.cpp
     src/game/client/components/censor.cpp
     src/game/client/components/censor.h
+    src/mobile/spectator/friends_lookup.cpp
+    src/mobile/spectator/friends_profile.cpp
     src/mobile/spectator/friends_profile_parse.cpp
     src/mobile/spectator/friends_service.cpp
     src/mobile/spectator/lobby_view.cpp
+    src/mobile/spectator/rcon_session.cpp
     src/mobile/spectator/rcon_status.cpp
+    src/mobile/spectator/server_browser_service.cpp
     src/mobile/spectator/server_list_parser.cpp
     src/mobile/spectator/snapshot_json.cpp
+    src/mobile/spectator/spectator_api.cpp
     # tidy-alphabetical-end
   )
 
@@ -3642,7 +3648,7 @@ if((GTEST_FOUND OR DOWNLOAD_GTEST) AND SERVER)
     # tidy-alphabetical-end
     ${DEPS}
   )
-  target_link_libraries(${TARGET_TESTRUNNER} ${PNG_LIBRARIES} ${GTEST_LIBRARIES} ${LIBS_SERVER})
+  target_link_libraries(${TARGET_TESTRUNNER} ${PNG_LIBRARIES} ${GTEST_LIBRARIES} ${LIBS_SERVER} ${CURL_LIBRARIES})
   target_include_directories(${TARGET_TESTRUNNER} SYSTEM PRIVATE ${GTEST_INCLUDE_DIRS})
 
   list(APPEND TARGETS_OWN ${TARGET_TESTRUNNER})

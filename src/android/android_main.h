@@ -6,6 +6,8 @@
 #error "This header should only be included when compiling for Android"
 #endif
 
+#include <mobile/spectator/spectator_api.h>
+
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,17 +39,9 @@ struct CAndroidSession
 	std::string m_FollowName;
 	std::string m_FollowClan;
 	std::string m_Demo;
-	std::string m_PlayerName;
-	std::string m_PlayerClan;
-	std::string m_SkinUrl;
-	std::string m_LanguageFile;
-	// 0 = 跟随系统刷新率；不再由会话参数强制屏幕 Hz。
-	int m_FrameRate = 0;
-	int m_SkinSource = 0;
-	bool m_AutoSpectate = true;
-	bool m_HideHud = false;
-	bool m_Vsync = false;
-	std::string m_Backend;
+	// 会话层只带路径；设置真值统一在 m_Settings 快照里（nativeConfigureSession
+	// 按默认值打底后用意图参数覆盖）。
+	QmSpectatorSettingsSnapshot m_Settings{};
 	std::vector<std::pair<EAndroidGameOption, int>> m_vGameOptions;
 };
 

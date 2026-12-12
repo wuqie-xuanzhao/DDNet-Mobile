@@ -80,6 +80,10 @@
 #include <ios/ios_main.h>
 #endif
 
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
+#include <mobile/spectator/spectator_api.h>
+#endif
+
 #if defined(CONF_PLATFORM_EMSCRIPTEN)
 #include <emscripten/emscripten.h>
 #endif
@@ -154,6 +158,68 @@ static void ApplyMobileSkinSettings(int SkinSource, const std::string &SkinUrl)
 	{
 		str_copy(g_Config.m_ClSkinDownloadUrl, "https://skins.ddnet.org/skin/");
 	}
+}
+
+// 三端共用：把一份设置快照落到引擎配置上。帧率处理方式三端历史行为不同，
+// 用 Mode 参数保留原样：Android 只写渲染上限（0=不限帧，不碰屏幕刷新率）；
+// 鸿蒙写三件套；iOS 写 Cl/Gfx 两件（无条件）。
+enum class EMobileFrameRateMode
+{
+	Android,
+	HarmonyOs,
+	Ios,
+};
+
+static void ApplyMobileSettings(const QmSpectatorSettingsSnapshot &Settings, EMobileFrameRateMode FrameRateMode)
+{
+	str_copy(g_Config.m_ClLanguagefile, Settings.language_file, sizeof(g_Config.m_ClLanguagefile));
+	if(Settings.backend[0] != '\0')
+	{
+		const std::string Backend = Settings.backend;
+		if(Backend == "GLES" || Backend == "Vulkan")
+		{
+			str_copy(g_Config.m_GfxBackend, Settings.backend, sizeof(g_Config.m_GfxBackend));
+		}
+	}
+	g_Config.m_GfxVsync = Settings.vsync != 0;
+	g_Config.m_ClSpectateHideTouchControls = Settings.hide_hud != 0;
+	const int FrameRate = std::clamp(Settings.frame_rate, 0, 1000);
+	switch(FrameRateMode)
+	{
+	case EMobileFrameRateMode::Android:
+		g_Config.m_ClRefreshRate = 0;
+		g_Config.m_GfxRefreshRate = FrameRate;
+		break;
+	case EMobileFrameRateMode::HarmonyOs:
+		if(FrameRate > 0)
+		{
+			g_Config.m_ClRefreshRate = g_Config.m_GfxRefreshRate = FrameRate;
+			g_Config.m_GfxScreenRefreshRate = FrameRate;
+		}
+		break;
+	case EMobileFrameRateMode::Ios:
+		g_Config.m_ClRefreshRate = g_Config.m_GfxRefreshRate = FrameRate;
+		break;
+	}
+	g_Config.m_ClShowfps = Settings.show_fps != 0;
+	g_Config.m_ClNamePlates = Settings.nameplates != 0;
+	g_Config.m_ClNamePlatesClan = Settings.nameplates_clan != 0;
+	g_Config.m_ClShowHookCollOther = Settings.show_guide != 0;
+	g_Config.m_ClShowOthers = Settings.show_others;
+	g_Config.m_ClShowOthersAlpha = Settings.show_others_alpha;
+	g_Config.m_ClShowChat = Settings.show_chat != 0;
+	g_Config.m_ClShowKillMessages = Settings.show_killfeed != 0;
+	g_Config.m_GfxHighDetail = Settings.high_detail != 0;
+	g_Config.m_ClMotdTime = Settings.show_motd != 0 ? 10 : 0;
+	g_Config.m_ClAutoDemoRecord = Settings.auto_demo_record != 0;
+	g_Config.m_ClAutoDemoMax = std::clamp(Settings.auto_demo_max, 1, 1000);
+	g_Config.m_SndVolume = std::clamp(Settings.snd_volume, 0, 100);
+	g_Config.m_SndMapVolume = std::clamp(Settings.snd_volume_ambient, 0, 100);
+	g_Config.m_SndGameVolume = std::clamp(Settings.snd_volume_effect, 0, 100);
+	g_Config.m_SndChatVolume = std::clamp(Settings.snd_volume_ui, 0, 100);
+	str_copy(g_Config.m_PlayerName, Settings.player_name);
+	str_copy(g_Config.m_PlayerClan, Settings.player_clan);
+	ApplyMobileSkinSettings(Settings.skin_source, Settings.skin_url);
 }
 #endif
 
@@ -3432,14 +3498,9 @@ void CClient::Run()
 				continue;
 			}
 			m_ReconnectTime = 0;
-			g_Config.m_GfxVsync = Session.m_Vsync;
-			g_Config.m_ClSpectateOnJoin = Session.m_AutoSpectate || !Session.m_FollowName.empty();
-			g_Config.m_ClSpectateHideTouchControls = Session.m_HideHud;
-			g_Config.m_ClRefreshRate = g_Config.m_GfxRefreshRate = Session.m_FrameRate;
+			ApplyMobileSettings(Session.m_Settings, EMobileFrameRateMode::Ios);
+			g_Config.m_ClSpectateOnJoin = Session.m_Settings.auto_spectate != 0 || !Session.m_FollowName.empty();
 			str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
-			str_copy(g_Config.m_PlayerName, Session.m_PlayerName.c_str());
-			str_copy(g_Config.m_PlayerClan, Session.m_PlayerClan.c_str());
-			ApplyMobileSkinSettings(Session.m_SkinSource, Session.m_SkinUrl);
 			if(!Session.m_Demo.empty())
 				HandleDemoPath(Session.m_Demo.c_str());
 			else
@@ -5342,14 +5403,8 @@ int main(int argc, const char **argv)
 	const CAndroidSession &Session = AndroidSession();
 	g_Config.m_GfxFullscreen = 1;
 	g_Config.m_ClShowWelcome = 0;
-	str_copy(g_Config.m_ClLanguagefile, Session.m_LanguageFile.c_str(), sizeof(g_Config.m_ClLanguagefile));
-	g_Config.m_ClRefreshRate = 0;
-	g_Config.m_GfxRefreshRate = 0;
-	if(Session.m_FrameRate > 0)
-		g_Config.m_GfxScreenRefreshRate = Session.m_FrameRate;
-	g_Config.m_GfxVsync = Session.m_Vsync;
+	ApplyMobileSettings(Session.m_Settings, EMobileFrameRateMode::Android);
 	g_Config.m_ClSpectateOnJoin = 1;
-	g_Config.m_ClSpectateHideTouchControls = Session.m_HideHud;
 	g_Config.m_SndNonactiveMute = 1;
 	g_Config.m_QmMobileCameraMode = 1;
 	str_copy(g_Config.m_ClAssetGame, pStorage->FileExists("assets/game/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
@@ -5358,73 +5413,12 @@ int main(int argc, const char **argv)
 	str_copy(g_Config.m_ClAssetEmoticons, pStorage->FileExists("assets/emoticons/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
 	str_copy(g_Config.m_ClAssetExtras, pStorage->FileExists("assets/extras/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
 	str_copy(g_Config.m_ClAssetsEntities, pStorage->FileExists("assets/entities/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
-	if(Session.m_Backend == "GLES" || Session.m_Backend == "Vulkan")
-		str_copy(g_Config.m_GfxBackend, Session.m_Backend.c_str());
 	for(const auto &[Option, Value] : Session.m_vGameOptions)
 	{
-		switch(Option)
-		{
-		case EAndroidGameOption::Fps:
-			g_Config.m_ClShowfps = Value != 0;
-			break;
-		case EAndroidGameOption::Nameplates:
-			g_Config.m_ClNamePlates = Value != 0;
-			break;
-		case EAndroidGameOption::Clan:
-			g_Config.m_ClNamePlatesClan = Value != 0;
-			break;
-		case EAndroidGameOption::HookGuide:
-			g_Config.m_ClShowHookCollOther = Value != 0;
-			break;
-		case EAndroidGameOption::OtherTeams:
-			g_Config.m_ClShowOthers = Value == 0 ? 2 : 1;
-			g_Config.m_ClShowOthersAlpha = Value == 0 ? 0 : Value == 1 ? 100 :
-										     40;
-			break;
-		case EAndroidGameOption::Chat:
-			g_Config.m_ClShowChat = Value != 0;
-			break;
-		case EAndroidGameOption::KillFeed:
-			g_Config.m_ClShowKillMessages = Value != 0;
-			break;
-		case EAndroidGameOption::HighDetail:
-			g_Config.m_GfxHighDetail = Value != 0;
-			break;
-		case EAndroidGameOption::AutoDemo:
-			g_Config.m_ClAutoDemoRecord = Value != 0;
-			break;
-		case EAndroidGameOption::AutoDemoLimit:
-			g_Config.m_ClAutoDemoMax = std::clamp(Value, 1, 1000);
-			break;
-		case EAndroidGameOption::MainVolume:
-			g_Config.m_SndVolume = std::clamp(Value, 0, 100);
-			break;
-		case EAndroidGameOption::AmbientVolume:
-			g_Config.m_SndMapVolume = std::clamp(Value, 0, 100);
-			break;
-		case EAndroidGameOption::EffectsVolume:
-			g_Config.m_SndGameVolume = std::clamp(Value, 0, 100);
-			break;
-		case EAndroidGameOption::UiVolume:
-			g_Config.m_SndChatVolume = std::clamp(Value, 0, 100);
-			break;
-		case EAndroidGameOption::ShowMotd:
-			g_Config.m_ClMotdTime = Value != 0 ? 10 : 0;
-			break;
-		case EAndroidGameOption::RenderFps:
-			g_Config.m_GfxRefreshRate = std::clamp(Value, 0, 1000);
-			break;
-		case EAndroidGameOption::FreeViewSmooth:
+		if(Option == EAndroidGameOption::FreeViewSmooth)
 			g_Config.m_QmMobileDragSmooth = std::clamp(Value, 0, 100);
-			break;
-		default:
-			break;
-		}
 	}
 	str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
-	str_copy(g_Config.m_PlayerName, Session.m_PlayerName.c_str());
-	str_copy(g_Config.m_PlayerClan, Session.m_PlayerClan.c_str());
-	ApplyMobileSkinSettings(Session.m_SkinSource, Session.m_SkinUrl);
 	if(!Session.m_Demo.empty())
 		pClient->HandleDemoPath(Session.m_Demo.c_str());
 	else if(!Session.m_Server.empty())
@@ -5433,19 +5427,9 @@ int main(int argc, const char **argv)
 	const CHarmonySession &Session = HarmonySession();
 	g_Config.m_GfxFullscreen = 1;
 	g_Config.m_ClShowWelcome = 0;
-	str_copy(g_Config.m_ClLanguagefile, Session.m_LanguageFile.c_str(), sizeof(g_Config.m_ClLanguagefile));
-	if(Session.m_FrameRate > 0)
-	{
-		g_Config.m_ClRefreshRate = g_Config.m_GfxRefreshRate = Session.m_FrameRate;
-		g_Config.m_GfxScreenRefreshRate = Session.m_FrameRate;
-	}
-	g_Config.m_GfxVsync = Session.m_Vsync;
-	g_Config.m_ClSpectateOnJoin = Session.m_AutoSpectate || !Session.m_FollowName.empty();
-	g_Config.m_ClSpectateHideTouchControls = Session.m_HideHud;
+	ApplyMobileSettings(Session.m_Settings, EMobileFrameRateMode::HarmonyOs);
+	g_Config.m_ClSpectateOnJoin = Session.m_Settings.auto_spectate != 0 || !Session.m_FollowName.empty();
 	str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
-	str_copy(g_Config.m_PlayerName, Session.m_PlayerName.c_str());
-	str_copy(g_Config.m_PlayerClan, Session.m_PlayerClan.c_str());
-	ApplyMobileSkinSettings(Session.m_SkinSource, Session.m_SkinUrl);
 	if(!Session.m_Demo.empty())
 		pClient->HandleDemoPath(Session.m_Demo.c_str());
 	else if(!Session.m_Server.empty())

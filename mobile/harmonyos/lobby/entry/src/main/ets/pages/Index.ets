@@ -119,7 +119,7 @@ struct Index {
       this.notify('无法读取本地数据');
     }
     this.applyAppearance();
-    if ((session.getAbiVersion() as number) !== 2) {
+    if ((session.getAbiVersion() as number) !== 3) {
       this.notify('大厅与引擎版本不匹配，请更新应用');
       this.failed = true;
       hilog.error(0, 'DDNet', 'Spectator ABI version mismatch: %{public}d', session.getAbiVersion() as number);

@@ -3,6 +3,8 @@
 
 #include <base/detect.h>
 
+#include <mobile/spectator/spectator_api.h>
+
 #include <string>
 #if !defined(CONF_PLATFORM_IOS)
 #error "This header should only be included when compiling for iOS"
@@ -50,14 +52,9 @@ struct CIosSession
 	std::string m_Server;
 	std::string m_FollowName;
 	std::string m_Demo;
-	std::string m_PlayerName;
-	std::string m_PlayerClan;
-	std::string m_SkinUrl;
-	int m_FrameRate;
-	int m_SkinSource;
-	bool m_AutoSpectate;
-	bool m_HideHud;
-	bool m_Vsync;
+	// 会话层只带路径；设置统一在快照里（QueueIosSession 从 ABI 设置快照
+	// 复制，再用平台参数覆盖玩家名/战队/皮肤三项）。
+	QmSpectatorSettingsSnapshot m_Settings{};
 };
 
 bool InitIosLobby(bool ShowLobby);
