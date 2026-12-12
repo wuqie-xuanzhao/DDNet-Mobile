@@ -68,28 +68,10 @@ export function resolveFrameRate(current: number, rates: number[], manual: boole
   return rates.includes(60) ? 60 : rates[0];
 }
 
-export function filterServers(servers: LobbyServer[], occupied: boolean, communityId: string | undefined,
-  query: string): LobbyServer[] {
-  const normalized = query.trim().toLowerCase();
-  return servers.filter((server: LobbyServer) => (!occupied || server.players > 0) &&
-    (communityId === undefined || server.community === communityId) &&
-    (server.name.toLowerCase().includes(normalized) || server.map.toLowerCase().includes(normalized) ||
-      server.mode.toLowerCase().includes(normalized)));
-}
-
-export function pingOrder(pings: Map<string, number>, address: string): number {
-  const ping = pings.get(address) ?? -1;
-  return ping < 0 ? Number.MAX_SAFE_INTEGER : ping;
-}
-
-export function formatPing(pings: Map<string, number>, address: string): string {
-  const ping = pings.get(address);
-  return ping === undefined ? '' : ping < 0 ? '—' : `${ping} ms`;
-}
-
-export function sortServersByPing(servers: LobbyServer[], pings: Map<string, number>): LobbyServer[] {
-  return servers.sort((a: LobbyServer, b: LobbyServer) =>
-    pingOrder(pings, a.pingAddress) - pingOrder(pings, b.pingAddress) || b.players - a.players);
+// Ping 仅做展示格式化：>=0 显示毫秒，-1（已测无响应）显示破折号，-2（未测量）不显示。
+// 筛选、排序与「无数据沉底」规则已统一在 C++ 大厅视图中，壳层不再计算。
+export function formatPingMs(pingMs: number): string {
+  return pingMs >= 0 ? `${pingMs} ms` : pingMs === -1 ? '—' : '';
 }
 
 export function summarizeFilters(occupied: boolean, communityName: string | undefined, sortByPing: boolean): string {
@@ -97,15 +79,9 @@ export function summarizeFilters(occupied: boolean, communityName: string | unde
     sortByPing ? '按 Ping 排序' : '按人数排序'].join(' · ');
 }
 
-export function historyDate(profiles: FriendProfile[], friend: string): string {
-  const key = friend.toLowerCase();
-  return profiles.find((profile: FriendProfile) => profile.name.toLowerCase() === key)?.lastSeen ?? '';
-}
-
 export function buildFriendRowKey(friend: string, profile: FriendProfile | undefined, servers: LobbyServer[],
-  pings: Map<string, number>, pinned: boolean): string {
-  const pingKey = servers.map((server: LobbyServer) =>
-    `${server.address}:${pings.get(server.pingAddress) ?? '?'}`).join(',');
+  pinned: boolean): string {
+  const pingKey = servers.map((server: LobbyServer) => `${server.address}:${server.pingMs}`).join(',');
   return [friend, `${profile?.fetchedAt ?? 0}`, profile?.skinName ?? '', profile?.clan ?? '',
     `${profile?.colorBody ?? ''}`, `${profile?.colorFeet ?? ''}`, pinned ? '1' : '0',
     `${servers.length}`, pingKey].join('|');

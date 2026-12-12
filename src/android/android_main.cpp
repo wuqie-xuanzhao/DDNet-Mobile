@@ -637,9 +637,15 @@ extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME
 	return SpectatorJson(pEnv, SpectatorFromJlong(Handle), qm_spectator_server_browser_snapshot_json);
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeFriendsSnapshot)(JNIEnv *pEnv, jobject Object, jlong Handle)
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorLobbyView)(JNIEnv *pEnv, jobject Object, jlong Handle)
 {
-	return SpectatorJson(pEnv, SpectatorFromJlong(Handle), qm_spectator_friends_snapshot_json);
+	return SpectatorJson(pEnv, SpectatorFromJlong(Handle), qm_spectator_lobby_view_json);
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorLobbyQuerySet)(JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Json)
+{
+	const std::string Value = CopyUtf8(pEnv, Json, 1024 * 1024);
+	return qm_spectator_lobby_query_set_json(SpectatorFromJlong(Handle), Value.c_str());
 }
 
 extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeFriendsReplace)(JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Json)

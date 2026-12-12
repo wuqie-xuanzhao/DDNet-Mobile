@@ -54,6 +54,7 @@ data class ServerInfo(
 	val clients: List<ServerClient>,
 	val connectAddress: String = address,
 	val mapDifficulty: MapDifficulty? = null,
+	val pingMs: Int = -2,
 )
 
 data class FriendPresence(
@@ -71,6 +72,33 @@ data class CommunityInfo(
 data class LobbySnapshot(
 	val communities: List<CommunityInfo>,
 	val servers: List<ServerInfo>,
+)
+
+data class LobbyFriendServerView(
+	val address: String,
+	val clientName: String,
+	val clientClan: String,
+	val pingMs: Int,
+)
+
+data class LobbyFriendView(
+	val name: String,
+	val clan: String,
+	val pinned: Boolean,
+	val online: Boolean,
+	val lastSeen: String,
+	val servers: List<LobbyFriendServerView>,
+)
+
+data class LobbyFriendGroupView(
+	val key: String,
+	val friends: List<LobbyFriendView>,
+)
+
+data class LobbyView(
+	val servers: List<ServerInfo>,
+	val friendGroups: List<LobbyFriendGroupView>,
+	val friendOnlineCount: Int,
 )
 
 sealed interface LobbyState {
@@ -166,14 +194,83 @@ object LobbyRepository {
 				clients = clients,
 				connectAddress = item.optString("connect_address").trim().ifEmpty { address },
 				mapDifficulty = if(communityId == "ddnet") difficulties?.find(mapName, name) else null,
+				pingMs = item.optInt("ping_ms", -2),
 			)
 		}
 
-		servers.sortWith(compareByDescending<ServerInfo> { it.players }.thenBy { it.name.lowercase(Locale.ROOT) })
 		return LobbySnapshot(communities, servers)
 	}
 
-	private fun readClients(clients: JSONArray?): List<ServerClient> {
+	internal fun decodeView(body: String, difficulties: MapDifficultyCatalog?): LobbyView {
+	val root = JSONObject(body)
+	val snapshot = decode(root, difficulties)
+	val groups = ArrayList<LobbyFriendGroupView>()
+	val groupArray = root.optJSONArray("friend_groups") ?: JSONArray()
+	for(g in 0 until groupArray.length()) {
+		val group = groupArray.optJSONObject(g) ?: continue
+		val key = group.optString("key")
+		if(key.isEmpty()) continue
+		val friends = ArrayList<LobbyFriendView>()
+		val friendArray = group.optJSONArray("friends") ?: JSONArray()
+		for(f in 0 until friendArray.length()) {
+			val item = friendArray.optJSONObject(f) ?: continue
+			val servers = ArrayList<LobbyFriendServerView>()
+			val serverArray = item.optJSONArray("servers") ?: JSONArray()
+			for(s in 0 until serverArray.length()) {
+				val entry = serverArray.optJSONObject(s) ?: continue
+				val address = entry.optString("address").trim()
+				if(address.isEmpty()) continue
+				servers += LobbyFriendServerView(
+					address = address,
+					clientName = entry.optString("client_name").trim(),
+					clientClan = entry.optString("client_clan").trim(),
+					pingMs = entry.optInt("ping_ms", -2),
+				)
+			}
+			friends += LobbyFriendView(
+				name = item.optString("name").trim(),
+				clan = item.optString("clan").trim(),
+				pinned = item.optInt("pinned", 0) != 0,
+				online = item.optInt("online", 0) != 0,
+				lastSeen = item.optString("last_seen").trim(),
+				servers = Collections.unmodifiableList(servers),
+			)
+		}
+		groups += LobbyFriendGroupView(key, Collections.unmodifiableList(friends))
+	}
+	return LobbyView(snapshot.servers, Collections.unmodifiableList(groups), root.optInt("friend_online_count", 0).coerceAtLeast(0))
+}
+
+internal fun buildLobbyQueryJson(
+	serverSearch: String,
+	serverCommunity: String,
+	onlyNonEmpty: Boolean,
+	serverSort: String,
+	serverReverse: Boolean,
+	pings: Map<String, Int?>,
+	friendSearch: String,
+	friendFilter: String,
+	presenceKnown: Boolean,
+	friendLastSeen: Map<String, String>,
+): String {
+	val pingObject = JSONObject()
+	for((address, ping) in pings) pingObject.put(address, ping ?: -1)
+	val lastSeenObject = JSONObject()
+	for((name, date) in friendLastSeen) lastSeenObject.put(name, date)
+	return JSONObject()
+		.put("server_search", serverSearch)
+		.put("server_community", serverCommunity)
+		.put("only_non_empty", onlyNonEmpty)
+		.put("server_sort", serverSort)
+		.put("server_reverse", serverReverse)
+		.put("pings", pingObject)
+		.put("friend_search", friendSearch)
+		.put("friend_filter", friendFilter)
+		.put("presence_known", presenceKnown)
+		.put("friend_last_seen", lastSeenObject)
+		.toString()
+}
+private fun readClients(clients: JSONArray?): List<ServerClient> {
 		if(clients == null) return emptyList()
 		val result = ArrayList<ServerClient>(clients.length())
 		for(i in 0 until clients.length()) {

@@ -6,16 +6,19 @@ import { i18n } from '@kit.LocalizationKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import session from 'libmain.so';
-import { FriendProfile, LobbyClient, LobbyCommunity, LobbyServer, loadFriendPresence, loadFriendProfile,
-  loadServers } from '../LobbyData';
-import { buildFriendRowKey, filterServers, formatPing, historyDate as friendLastSeen, migrateLegacyHistory,
-  parseStoredProfiles, resolveFrameRate, roundRefreshRate, sortServersByPing } from '../LobbyLogic';
-import { TeeAvatar } from '../components/TeeAvatar';
+import { buildLobbyQueryJson, FriendProfile, LobbyClient, LobbyCommunity, LobbyServer, LobbyView,
+  LobbyViewFriend,
+  LobbyViewGroup, loadFriendProfile, loadServers, parseLobbyView, replaceFriends } from '../LobbyData';
+import { migrateLegacyHistory,
+  parseStoredProfiles, resolveFrameRate, roundRefreshRate } from '../LobbyLogic';
+import { LobbyFriendRow, LobbyFriendSectionHeader } from '../components/LobbyFriendRow';
+import { friendClan, friendColorBody, friendColorFeet, friendRowKey, friendServers, friendSkin } from '../components/LobbyFriendData';
 import { RconAdmin } from '../components/RconAdmin';
 import { LobbySettingsPage } from '../components/LobbySettingsPage';
 import { LobbyCommunityPage } from '../components/LobbyCommunityPage';
 import { LobbyDemoPage } from '../components/LobbyDemoPage';
 import { LobbyServerPage } from '../components/LobbyServerPage';
+import { LobbyServerDetail } from '../components/LobbyServerDetail';
 
 const PROFILE_TTL_MS = 24 * 60 * 60 * 1000;
 const PROFILE_RETRY_MS = 30 * 60 * 1000;
@@ -45,6 +48,9 @@ struct Index {
   @State private friends: string[] = [];
   @State private pinnedFriends: string[] = [];
   @State private friendServerAddresses: Map<string, string[]> = new Map<string, string[]>();
+  @State private displayedServers: LobbyServer[] = [];
+  @State private friendGroups: LobbyViewGroup[] = [];
+  private viewGeneration: number = 0;
   @State private friendPresence: number = 0;
   @State private recordings: string[] = [];
   @State private automaticDemos: string[] = [];
@@ -436,8 +442,8 @@ struct Index {
       this.communities = directory.communities;
       this.communityIndex = this.communities.findIndex((item: LobbyCommunity) => item.id === selected) + 1;
       this.servers = directory.servers;
-      this.friendServerAddresses = await loadFriendPresence(this.friends, this.pinnedFriends);
       this.loaded = true;
+      this.refreshView();
       this.failed = false;
     } catch {
       this.failed = true;
@@ -448,18 +454,49 @@ struct Index {
     this.updateHistory();
   }
 
-  private filteredServers(): LobbyServer[] {
-    const selected = this.communities[this.communityIndex - 1]?.id;
-    return filterServers(this.servers, this.occupied, selected, this.query);
-  }
-
-  private visibleServers(): LobbyServer[] {
-    const servers = this.filteredServers();
-    return this.sortByPing ? sortServersByPing(servers, this.pings) : servers;
-  }
-
-  private pingLabel(address: string): string {
-    return formatPing(this.pings, address);
+  private refreshView(): void {
+    const generation = ++this.viewGeneration;
+    const selected = this.communities[this.communityIndex - 1]?.id ?? '';
+    const lastSeen = new Map<string, string>();
+    for (const profile of this.friendProfiles) {
+      if (profile.lastSeen.length > 0) {
+        lastSeen.set(profile.name.toLowerCase(), profile.lastSeen);
+      }
+    }
+    const friendFilter = this.friendPresence === 1 ? 'online' : this.friendPresence === 2 ? 'offline' : 'all';
+    replaceFriends(this.friends, this.pinnedFriends);
+    const status = session.setLobbyQuery(buildLobbyQueryJson({
+      serverSearch: this.query,
+      serverCommunity: selected,
+      onlyNonEmpty: this.occupied,
+      serverSort: this.sortByPing ? 'ping' : 'players',
+      pings: this.pings,
+      friendSearch: this.friendQuery,
+      friendFilter,
+      presenceKnown: this.loaded,
+      friendLastSeen: lastSeen
+    })) as number;
+    if (status !== 0 || generation !== this.viewGeneration) {
+      return;
+    }
+    try {
+      const view: LobbyView = parseLobbyView(session.lobbyView() as string);
+      this.displayedServers = view.servers;
+      this.friendGroups = view.friendGroups;
+      const addresses = new Map<string, string[]>();
+      for (const group of view.friendGroups) {
+        for (const friend of group.friends) {
+          const list: string[] = [];
+          for (const entry of friend.servers) {
+            list.push(entry.address);
+          }
+          addresses.set(friend.name.toLowerCase(), list);
+        }
+      }
+      this.friendServerAddresses = addresses;
+    } catch {
+      // 视图解析失败时保留上次结果，与服务器刷新失败策略一致。
+    }
   }
 
   private updatePings(): void {
@@ -478,7 +515,7 @@ struct Index {
         this.friendServerAddresses.forEach((addresses: string[]) => {
           addresses.forEach((address: string) => friendServers.add(address));
         });
-        const targets = this.tab === 0 ? this.filteredServers().slice(0, 80) :
+        const targets = this.tab === 0 ? this.displayedServers.slice(0, 80) :
           this.servers.filter((server: LobbyServer) => friendServers.has(server.pingAddress));
         const pending = Array.from(new Set<string>(targets.map((server: LobbyServer) => server.pingAddress)))
           .filter((address: string) => !this.pings.has(address));
@@ -492,6 +529,7 @@ struct Index {
           const updated = new Map<string, number>(this.pings);
           batch.forEach((address: string, index: number) => { updated.set(address, results[index]); });
           this.pings = updated;
+          this.refreshView();
         }
       }
     } finally {
@@ -534,15 +572,6 @@ struct Index {
     } catch {
       this.notify('无法切换主题');
     }
-  }
-
-  private profileFor(friend: string): FriendProfile | undefined {
-    const key = friend.toLowerCase();
-    return this.friendProfiles.find((profile: FriendProfile) => profile.name.toLowerCase() === key);
-  }
-
-  private historyDate(friend: string): string {
-    return friendLastSeen(this.friendProfiles, friend);
   }
 
   private loadStoredProfiles(raw: string): FriendProfile[] {
@@ -644,6 +673,7 @@ struct Index {
           this.friendProfiles = Array.from(profiles.values()).filter((profile: FriendProfile) =>
             this.friends.some((friend: string) => friend.toLowerCase() === profile.name.toLowerCase()));
           await this.persistProfiles();
+          this.refreshView();
         }
         this.profileWarning = failures > 0 ?
           '部分好友的 DDStats 资料获取失败，暂时使用缓存或默认皮肤。' : '';
@@ -664,7 +694,7 @@ struct Index {
     this.updatePings();
     this.updateHistory();
     this.pinnedFriends = this.pinnedFriends.filter((name: string) => friends.includes(name));
-    this.friendServerAddresses = await loadFriendPresence(friends, this.pinnedFriends);
+    this.refreshView();
     try {
       this.store?.putSync('friends', friends.join('\n'));
       this.store?.putSync('pinnedFriends', this.pinnedFriends.join('\n'));
@@ -678,7 +708,7 @@ struct Index {
     this.pinnedFriends = this.pinnedFriends.includes(friend)
       ? this.pinnedFriends.filter((name: string) => name !== friend)
       : [...this.pinnedFriends, friend];
-    this.friendServerAddresses = await loadFriendPresence(this.friends, this.pinnedFriends);
+    this.refreshView();
     try {
       this.store?.putSync('pinnedFriends', this.pinnedFriends.join('\n'));
       await this.store?.flush();
@@ -700,6 +730,7 @@ struct Index {
   private async setOccupied(value: boolean): Promise<void> {
     this.occupied = value;
     this.updatePings();
+    this.refreshView();
     try {
       this.store?.putSync('occupied', value);
       await this.store?.flush();
@@ -832,85 +863,14 @@ struct Index {
   private destination(name: string, parameter: Object) {
     NavDestination() {
       if (name === 'server') {
-        Scroll() {
-          Column({ space: 16 }) {
-            Column({ space: 12 }) {
-              Row({ space: 12 }) {
-                Column() {
-                  SymbolGlyph($r('sys.symbol.ohos_wifi'))
-                    .fontSize(26)
-                    .fontColor([$r('sys.color.ohos_id_color_emphasize')])
-                }
-                .width(52)
-                .height(52)
-                .justifyContent(FlexAlign.Center)
-                .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
-                .borderRadius(14)
-                Column({ space: 4 }) {
-                  Text((parameter as LobbyServer).name)
-                    .fontSize(22)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor($r('sys.color.ohos_id_color_text_primary'))
-                    .maxLines(2)
-                  Text(`${(parameter as LobbyServer).map} · ${(parameter as LobbyServer).mode}`)
-                    .fontSize(14)
-                    .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-              }
-              .width('100%')
-              Divider().color($r('sys.color.ohos_id_color_list_separator'))
-              Row() {
-                Text('在线玩家').fontSize(14).fontColor($r('sys.color.ohos_id_color_text_secondary'))
-                Blank()
-                Text((parameter as LobbyServer).capacity > 0 ?
-                  `${(parameter as LobbyServer).players} / ${(parameter as LobbyServer).capacity}` :
-                  `${(parameter as LobbyServer).players}`)
-                  .fontSize(16)
-                  .fontColor($r('sys.color.ohos_id_color_text_primary'))
-              }
-              .width('100%')
-              Row() {
-                Text('延迟').fontSize(14).fontColor($r('sys.color.ohos_id_color_text_secondary'))
-                Blank()
-                Text(this.pingLabel((parameter as LobbyServer).pingAddress).length > 0 ?
-                  this.pingLabel((parameter as LobbyServer).pingAddress) : '测量中')
-                  .fontSize(16)
-                  .fontColor($r('sys.color.ohos_id_color_text_primary'))
-              }
-              .width('100%')
-              Text((parameter as LobbyServer).pingAddress.replace(/^tw-0\.[67]\+udp:\/\//, ''))
-                .fontSize(13)
-                .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-                .copyOption(CopyOptions.LocalDevice)
-            }
-            .width('100%')
-            .padding(20)
-            .backgroundColor($r('sys.color.ohos_id_color_card_bg'))
-            .borderRadius(20)
-            Row({ space: 10 }) {
-              Button('RCON 管理')
-                .layoutWeight(1)
-                .height(48)
-                .buttonStyle(ButtonStyleMode.NORMAL)
-                .onClick(() => {
-                  this.paths.pushPath({ name: 'admin', param: (parameter as LobbyServer).pingAddress });
-                })
-              Button('进入服务器')
-                .layoutWeight(1)
-                .height(48)
-                .onClick(() => { void this.joinServer((parameter as LobbyServer).address); })
-            }
-            .width('100%')
-          }
-          .width('100%')
-          .padding(this.contentPadding())
-        }
-        .width('100%')
-        .height('100%')
+        LobbyServerDetail({
+          server: parameter as LobbyServer,
+          contentPadding: this.contentPadding(),
+          onAdmin: (address: string) => {
+            this.paths.pushPath({ name: 'admin', param: address });
+          },
+          onJoin: (address: string) => { void this.joinServer(address); }
+        })
       } else if (name === 'admin') {
         RconAdmin({ initialAddress: parameter as string })
       } else {
@@ -972,9 +932,8 @@ struct Index {
       occupied: $occupied,
       communityIndex: $communityIndex,
       sortByPing: $sortByPing,
-      servers: this.visibleServers(),
+      servers: this.displayedServers,
       communities: this.communities,
-      pings: this.pings,
       busy: this.busy,
       failed: this.failed,
       loaded: this.loaded,
@@ -986,6 +945,7 @@ struct Index {
       },
       onQueryChanged: () => {
         this.updatePings();
+        this.refreshView();
       },
       onOccupiedChanged: (value: boolean) => {
         void this.setOccupied(value);
@@ -993,10 +953,12 @@ struct Index {
       onCommunitySelected: (index: number) => {
         this.communityIndex = index;
         this.updatePings();
+        this.refreshView();
       },
       onSortChanged: (value: boolean) => {
         this.sortByPing = value;
         void this.storeSetting('sortByPing', value);
+        this.refreshView();
       },
       onAdmin: (address: string) => {
         this.paths.pushPath({ name: 'admin', param: address });
@@ -1005,13 +967,6 @@ struct Index {
         this.paths.pushPath({ name: 'server', param: server });
       }
     })
-  }
-
-  private visibleFriends(): string[] {
-    const query = this.friendQuery.trim().toLowerCase();
-    return this.friends.filter((friend: string) => friend.toLowerCase().includes(query) &&
-      (!this.loaded || this.friendPresence === 0 ||
-        (this.friendServers(friend).length > 0) === (this.friendPresence === 1)));
   }
 
   private async importFriends(): Promise<void> {
@@ -1073,180 +1028,6 @@ struct Index {
     }
   }
 
-  private friendServers(friend: string): LobbyServer[] {
-    const addresses = this.friendServerAddresses.get(friend.toLowerCase());
-    if (addresses === undefined || addresses.length === 0) {
-      return [];
-    }
-    const wanted = new Set<string>(addresses);
-    return this.servers.filter((server: LobbyServer) => wanted.has(server.pingAddress));
-  }
-
-  private friendSkin(friend: string): string {
-    const profile = this.profileFor(friend);
-    const key = friend.toLowerCase();
-    for (const server of this.servers) {
-      const client = server.clients.find((entry: LobbyClient) => entry.name.toLowerCase() === key);
-      if (client && client.skinName.trim().length > 0) {
-        return client.skinName;
-      }
-    }
-    const skin = profile?.skinName.trim() ?? '';
-    return skin.length > 0 ? skin : 'default';
-  }
-
-  private friendColorBody(friend: string): number {
-    const profile = this.profileFor(friend);
-    const key = friend.toLowerCase();
-    for (const server of this.servers) {
-      const client = server.clients.find((entry: LobbyClient) => entry.name.toLowerCase() === key);
-      if (client) {
-        return client.colorBody ?? profile?.colorBody ?? -1;
-      }
-    }
-    return profile?.colorBody ?? -1;
-  }
-
-  private friendColorFeet(friend: string): number {
-    const profile = this.profileFor(friend);
-    const key = friend.toLowerCase();
-    for (const server of this.servers) {
-      const client = server.clients.find((entry: LobbyClient) => entry.name.toLowerCase() === key);
-      if (client) {
-        return client.colorFeet ?? profile?.colorFeet ?? -1;
-      }
-    }
-    return profile?.colorFeet ?? -1;
-  }
-
-  private friendClan(friend: string): string {
-    const key = friend.toLowerCase();
-    for (const server of this.servers) {
-      const client = server.clients.find((entry: LobbyClient) => entry.name.toLowerCase() === key);
-      if (client && client.clan.trim().length > 0) {
-        return client.clan.trim();
-      }
-    }
-    return this.profileFor(friend)?.clan ?? '';
-  }
-
-  private friendRowKey(friend: string): string {
-    const profile = this.profileFor(friend);
-    const servers = this.friendServers(friend);
-    return buildFriendRowKey(friend, profile, servers, this.pings, this.pinnedFriends.includes(friend));
-  }
-
-  private friendsWithPresence(online: boolean): string[] {
-    const friends = this.visibleFriends().filter((friend: string) => !this.pinnedFriends.includes(friend) &&
-      (this.friendServers(friend).length > 0) === online);
-    return friends.sort((a: string, b: string) =>
-      (online ? 0 : this.historyDate(b).localeCompare(this.historyDate(a))) || a.localeCompare(b));
-  }
-
-  @Builder
-  private sectionHeader(title: string) {
-    Row() {
-      Text(title)
-        .fontSize(14)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-    }
-    .width('100%')
-    .padding({ left: 4, right: 4, top: 8, bottom: 4 })
-  }
-
-  @Builder
-  private friendRow(friend: string) {
-    ListItem() {
-      Row({ space: 12 }) {
-        Column() {
-          TeeAvatar({
-            skinName: this.friendSkin(friend),
-            colorBody: this.friendColorBody(friend),
-            colorFeet: this.friendColorFeet(friend),
-            sizeVp: 44
-          })
-        }
-        .width(44)
-        .height(44)
-        .justifyContent(FlexAlign.Center)
-        .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
-        .borderRadius(12)
-        Column({ space: 6 }) {
-          Row({ space: 6 }) {
-            Text(friend)
-              .fontSize(16)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('sys.color.ohos_id_color_text_primary'))
-              .maxLines(2)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            if (this.friendClan(friend).length > 0) {
-              Text(`[${this.friendClan(friend)}]`)
-                .fontSize(12)
-                .fontColor($r('sys.color.ohos_id_color_emphasize'))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            }
-          }
-          .width('100%')
-          if (this.friendServers(friend).length === 0 && this.historyDate(friend).length > 0) {
-            Text(`上次在线 ${this.historyDate(friend)}`)
-              .fontSize(12)
-              .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-          }
-          ForEach(this.friendServers(friend), (server: LobbyServer) => {
-            Button({ type: ButtonType.Capsule, buttonStyle: ButtonStyleMode.NORMAL }) {
-              Row({ space: 4 }) {
-                SymbolGlyph($r('sys.symbol.play_circle'))
-                  .fontSize(14)
-                  .fontColor([$r('sys.color.ohos_id_color_emphasize')])
-                Text(`跟随 · ${server.name} ${this.pingLabel(server.pingAddress)}`)
-                  .fontSize(12)
-                  .fontColor($r('sys.color.ohos_id_color_text_primary'))
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-            }
-            .height(32)
-            .onClick(() => { this.joinServer(server.address, friend); })
-          }, (server: LobbyServer) => server.address)
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-        Row({ space: 2 }) {
-          Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            SymbolGlyph(this.pinnedFriends.includes(friend) ?
-              $r('sys.symbol.pin_fill') : $r('sys.symbol.pin'))
-              .fontSize(18)
-              .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
-          }
-          .width(36)
-          .height(36)
-          .accessibilityText(this.pinnedFriends.includes(friend) ? '取消置顶' : '置顶')
-          .onClick(() => { void this.toggleFriendPin(friend); })
-          Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            SymbolGlyph($r('sys.symbol.trash'))
-              .fontSize(18)
-              .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
-          }
-          .width(36)
-          .height(36)
-          .accessibilityText('移除好友')
-          .onClick(() => {
-            void this.saveFriends(this.friends.filter((name: string) => name !== friend));
-          })
-        }
-      }
-      .width('100%')
-      .padding(12)
-      .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-      .borderRadius(16)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.99 })
-    }
-    .margin({ bottom: 8 })
-  }
-
   @Builder
   private friendPage() {
     Column({ space: 12 }) {
@@ -1255,7 +1036,7 @@ struct Index {
           .layoutWeight(1)
           .height(44)
           .backgroundColor($r('sys.color.ohos_id_color_card_bg'))
-          .onChange((value: string) => { this.friendQuery = value; })
+          .onChange((value: string) => { this.friendQuery = value; this.refreshView(); })
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.NORMAL }) {
           SymbolGlyph($r('sys.symbol.square_and_arrow_down'))
             .fontSize(20)
@@ -1287,7 +1068,7 @@ struct Index {
               ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.NORMAL })
               .height(36)
               .layoutWeight(1)
-              .onClick(() => { this.friendPresence = index; })
+              .onClick(() => { this.friendPresence = index; this.refreshView(); })
           }, (label: string) => label)
         }.width('100%')
       }
@@ -1306,33 +1087,33 @@ struct Index {
       }
       if (this.friends.length === 0) {
         this.empty('暂无好友')
-      } else if (this.visibleFriends().length === 0) {
+      } else if (this.friendGroups.every((group: LobbyViewGroup) => group.friends.length === 0)) {
         this.empty('没有匹配的好友')
       } else {
         List({ space: 8 }) {
-          if (this.visibleFriends().filter((friend: string) => this.pinnedFriends.includes(friend)).length > 0) {
-            ListItemGroup({ header: () => { this.sectionHeader('置顶'); } }) {
-              ForEach(this.visibleFriends().filter((friend: string) => this.pinnedFriends.includes(friend)),
-                (friend: string) => { this.friendRow(friend); },
-                (friend: string) => this.friendRowKey(friend))
+          ForEach(this.friendGroups, (group: LobbyViewGroup) => {
+            if (group.friends.length > 0) {
+              ListItemGroup({ header: () => { LobbyFriendSectionHeader({ title: group.key === 'pinned' ? '置顶' : group.key === 'online' ? '在线' : group.key === 'offline' ? '离线' : '状态未知' }); } }) {
+                ForEach(group.friends, (friend: LobbyViewFriend) => {
+                  LobbyFriendRow({
+                    friend: friend.name,
+                    skinName: friendSkin(this.friendProfiles, friendServers(friend, this.servers), friend.name),
+                    colorBody: friendColorBody(this.friendProfiles, friendServers(friend, this.servers), friend.name),
+                    colorFeet: friendColorFeet(this.friendProfiles, friendServers(friend, this.servers), friend.name),
+                    clan: friendClan(this.friendProfiles, friendServers(friend, this.servers), friend.name),
+                    lastSeen: friend.lastSeen,
+                    servers: friendServers(friend, this.servers),
+                    pinned: friend.pinned,
+                    onJoin: (address: string) => { this.joinServer(address, friend.name); },
+                    onTogglePin: () => { void this.toggleFriendPin(friend.name); },
+                    onRemove: () => { void this.saveFriends(this.friends.filter((name: string) => name !== friend.name)); }
+                  })
+                },
+                (friend: LobbyViewFriend) => friendRowKey(this.friendProfiles, friend, this.servers))
+              }
             }
-          }
-          if (this.friendsWithPresence(true).length > 0) {
-            ListItemGroup({ header: () => { this.sectionHeader('在线'); } }) {
-              ForEach(this.friendsWithPresence(true),
-                (friend: string) => { this.friendRow(friend); },
-                (friend: string) => this.friendRowKey(friend))
-            }
-          }
-          if (this.friendsWithPresence(false).length > 0) {
-            ListItemGroup({ header: () => { this.sectionHeader(this.loaded ? '离线' : '状态未知'); } }) {
-              ForEach(this.friendsWithPresence(false),
-                (friend: string) => { this.friendRow(friend); },
-                (friend: string) => this.friendRowKey(friend))
-            }
-          }
-        }
-        .width('100%')
+          }, (group: LobbyViewGroup) => group.key)
+        }        .width('100%')
         .layoutWeight(1)
         .scrollBar(BarState.Off)
       }

@@ -29,7 +29,8 @@ const char *DDNetIosMenuServerAddress(void);
 int DDNetLobbyServerRefresh(void);
 int DDNetLobbyServerSnapshot(char *pOut, int Capacity, int *pLength);
 int DDNetLobbyFriendsReplace(const char *pJson);
-int DDNetLobbyFriendsSnapshot(char *pOut, int Capacity, int *pLength);
+int DDNetLobbyQuerySet(const char *pJson);
+int DDNetLobbyView(char *pOut, int Capacity, int *pLength);
 
 #ifdef __cplusplus
 }

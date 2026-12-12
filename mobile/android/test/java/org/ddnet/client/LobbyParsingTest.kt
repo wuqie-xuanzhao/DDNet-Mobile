@@ -68,7 +68,7 @@ class LobbyParsingTest {
 	""".trimIndent()
 
 	@Test
-	fun decodesAbiSnapshotAndSortsByPlayers() {
+	fun decodesAbiSnapshotPreservingNativeOrder() {
 		val decoded = LobbyRepository.decode(snapshot, null)
 
 		assertEquals(2, decoded.servers.size)
@@ -99,18 +99,43 @@ class LobbyParsingTest {
 	}
 
 	@Test
-	fun decodesNativeFriendPresence() {
-		val decoded = LobbyRepository.decode(snapshot, null)
-		val presence = decodeFriendPresence(friends, decoded.servers)
-		val alice = FriendEntry(name = "alice", pinned = true)
-		val clan = FriendEntry(name = "", clan = "clan")
-		val carol = FriendEntry(name = "Carol")
+	fun decodesLobbyViewFriendGroups() {
+		val viewJson = """
+			{
+				"revision": 3, "loading": false, "friend_online_count": 3,
+				"servers": [
+					{"address": "10.0.0.1:8303", "connect_address": "tw-0.6+udp://10.0.0.1:8303",
+					 "name": "DDNet Test", "map": "TestMap", "game_type": "DDraceNetwork",
+					 "community": "ddnet", "location": "eu", "players": 2, "max_players": 16,
+					 "ping_ms": 25, "flags": 0, "clients": []}
+				],
+				"friend_groups": [
+					{"key": "pinned", "friends": [
+						{"name": "alice", "clan": "", "pinned": 1, "online": 1, "last_seen": "",
+						 "servers": [{"address": "10.0.0.1:8303", "client_name": "Alice", "client_clan": "Clan", "ping_ms": 25}]}
+					]},
+					{"key": "online", "friends": [
+						{"name": "Carol", "clan": "", "pinned": 0, "online": 1, "last_seen": "",
+						 "servers": [{"address": "10.0.0.1:8303", "client_name": "Carol", "client_clan": "", "ping_ms": -2}]}
+					]},
+					{"key": "offline", "friends": [
+						{"name": "Offline", "clan": "", "pinned": 0, "online": 0, "last_seen": "2026-01-03", "servers": []}
+					]}
+				]
+			}
+		""".trimIndent()
+		val view = LobbyRepository.decodeView(viewJson, null)
 
-		assertEquals(1, presence.getValue(alice.key).size)
-		assertEquals(1, presence.getValue(clan.key).size)
-		assertEquals(1, presence.getValue(carol.key).size)
-		assertEquals("DDNet Test", presence.getValue(alice.key)[0].server.name)
-		assertEquals("Clan", presence.getValue(alice.key)[0].client.clan)
-		assertEquals("Carol", presence.getValue(carol.key)[0].client.name)
+		assertEquals(1, view.servers.size)
+		assertEquals(25, view.servers[0].pingMs)
+		assertEquals(3, view.friendOnlineCount)
+		assertEquals(listOf("pinned", "online", "offline"), view.friendGroups.map { it.key })
+		val alice = view.friendGroups[0].friends.single()
+		assertEquals("alice", alice.name)
+		assertEquals("Alice", alice.servers.single().clientName)
+		assertEquals(25, alice.servers.single().pingMs)
+		val offline = view.friendGroups[2].friends.single()
+		assertEquals("2026-01-03", offline.lastSeen)
+		assertEquals(0, offline.servers.size)
 	}
 }

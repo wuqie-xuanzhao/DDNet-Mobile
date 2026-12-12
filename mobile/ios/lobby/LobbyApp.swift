@@ -132,24 +132,14 @@ struct LobbyTabs: View {
     @State private var directoryLoaded = false
     @State private var selectedCommunity = ""
     @State private var serverSearch = ""
-    @State private var communityNames = [
-        "ddnet": "DDraceNetwork", "kog": "King of Gores", "blockworlds": "Blockworlds",
-        "unique": "Unique", "ntcn": "新中文社区", "axiom": "Axiom", "other": "其他社区",
-    ]
+    @State private var communitySummaries: [CommunitySummary] = []
     @State private var pings: [String: Int] = [:]
-
-    private var communities: [CommunitySummary] {
-        Dictionary(grouping: servers, by: \.community).map { id, servers in
-            CommunitySummary(id: id, name: communityNames[id] ?? id, servers: servers.count,
-                             players: servers.reduce(0) { $0 + $1.players })
-        }.sorted { $0.servers == $1.servers ? $0.name < $1.name : $0.servers > $1.servers }
-    }
 
     var body: some View {
         TabView(selection: $selectedTab) {
             NavigationStack {
                 ServerBrowser(servers: $servers, loaded: $directoryLoaded, community: $selectedCommunity,
-                              communityNames: $communityNames, pings: $pings, search: $serverSearch, communities: communities)
+                              pings: $pings, search: $serverSearch, communities: $communitySummaries)
                     .toolbar {
                         Button("设置", systemImage: "gearshape") { settings = true }
                             .labelStyle(.iconOnly)
@@ -165,7 +155,7 @@ struct LobbyTabs: View {
                 .tag(Tab.friends)
 
             NavigationStack {
-                List(communities) { community in
+                List(communitySummaries) { community in
                     Button {
                         serverSearch = ""
                         selectedCommunity = community.id
@@ -234,6 +224,7 @@ private struct LobbyServer: Decodable {
     let community: String
     let players: Int
     let maxPlayers: Int
+    let pingMs: Int?
     let clients: [LobbyClient]?
 }
 
@@ -263,7 +254,34 @@ private struct Server: Identifiable, Hashable {
     let clients: [ServerClient]
     let community: String
     let pingAddress: String
+    var pingMs: Int = -2
+}
 
+private struct LobbyViewFriendServer: Decodable {
+    let address: String
+    let clientName: String
+    let clientClan: String
+    let pingMs: Int?
+}
+
+private struct LobbyViewFriend: Decodable {
+    let name: String
+    let clan: String
+    let pinned: Int
+    let online: Int
+    let lastSeen: String
+    let servers: [LobbyViewFriendServer]?
+}
+
+private struct LobbyFriendGroup: Decodable {
+    let key: String
+    let friends: [LobbyViewFriend]?
+}
+
+private struct LobbyView: Decodable {
+    let servers: [LobbyServer]?
+    let friendGroups: [LobbyFriendGroup]?
+    let friendOnlineCount: Int?
 }
 
 private func lobbySnapshotData() throws -> Data {
@@ -279,50 +297,56 @@ private func lobbySnapshotData() throws -> Data {
     return Data(bytes: buffer, count: Int(length))
 }
 
-private struct FriendQuery: Encodable {
-    let name: String
-    let clan: String
-    let pinned: Bool
-}
-
-private struct FriendSnapshot: Decodable {
-    let friends: [FriendPresenceEntry]?
-}
-
-private struct FriendPresenceEntry: Decodable {
-    let name: String
-    let serverAddress: String
-    let online: Int
-}
-
-private func lobbyFriendPresence(friends: [String], pinned: Set<String>) -> [String: [String]] {
-    let query = friends.map { FriendQuery(name: $0, clan: "", pinned: pinned.contains($0)) }
-    guard let data = try? JSONEncoder().encode(query),
-          let json = String(data: data, encoding: .utf8) else { return [:] }
-    let status = json.withCString { DDNetLobbyFriendsReplace($0) }
-    guard status == 0 else { return [:] }
+private func lobbyViewData() throws -> Data {
     var length: Int32 = 0
-    guard DDNetLobbyFriendsSnapshot(nil, 0, &length) == 0, length > 0 else { return [:] }
-    var buffer = [CChar](repeating: 0, count: Int(length))
-    let snapshotStatus = buffer.withUnsafeMutableBufferPointer { pointer in
-        DDNetLobbyFriendsSnapshot(pointer.baseAddress, length, &length)
+    guard DDNetLobbyView(nil, 0, &length) == 0, length > 0 else {
+        throw URLError(.cannotParseResponse)
     }
-    guard snapshotStatus == 0 else { return [:] }
+    var buffer = [CChar](repeating: 0, count: Int(length))
+    let status = buffer.withUnsafeMutableBufferPointer { pointer in
+        DDNetLobbyView(pointer.baseAddress, length, &length)
+    }
+    guard status == 0 else { throw URLError(.cannotParseResponse) }
+    return Data(bytes: buffer, count: Int(length))
+}
+
+private func setLobbyQuery(_ fields: [String: Any]) {
+    guard let data = try? JSONSerialization.data(withJSONObject: fields),
+          let json = String(data: data, encoding: .utf8) else { return }
+    _ = json.withCString { DDNetLobbyQuerySet($0) }
+}
+
+private func replaceLobbyFriends(_ friends: [String], pinned: Set<String>) {
+    let query = friends.map { ["name": $0, "clan": "", "pinned": pinned.contains($0)] as [String: Any] }
+    guard let data = try? JSONSerialization.data(withJSONObject: query),
+          let json = String(data: data, encoding: .utf8) else { return }
+    _ = json.withCString { DDNetLobbyFriendsReplace($0) }
+}
+
+private func fetchLobbyView() -> LobbyView? {
+    guard let data = try? lobbyViewData() else { return nil }
     let decoder = JSONDecoder()
     decoder.keyDecodingStrategy = .convertFromSnakeCase
-    guard let snapshot = try? decoder.decode(FriendSnapshot.self, from: Data(bytes: buffer, count: Int(length))) else {
-        return [:]
-    }
-    var result: [String: [String]] = [:]
-    for entry in snapshot.friends ?? [] where entry.online != 0 && !entry.serverAddress.isEmpty {
-        let key = entry.name.lowercased()
-        var addresses = result[key] ?? []
-        if !addresses.contains(entry.serverAddress) { addresses.append(entry.serverAddress) }
-        result[key] = addresses
-    }
-    return result
+    return try? decoder.decode(LobbyView.self, from: data)
 }
 
+private func lobbyViewServers(_ view: LobbyView) -> [Server] {
+    (view.servers ?? []).compactMap { entry in
+        let connect = entry.connectAddress.isEmpty ? entry.address : entry.connectAddress
+        guard !entry.name.isEmpty, !entry.address.isEmpty else { return nil }
+        return Server(id: connect, name: entry.name, map: entry.map,
+                      mode: entry.gameType, players: max(0, entry.players),
+                      capacity: max(0, entry.maxPlayers),
+                      clients: (entry.clients ?? []).compactMap { player in
+                          guard !player.name.isEmpty else { return nil }
+                          return ServerClient(name: player.name, clan: player.clan,
+                                              skinName: player.skin ?? "",
+                                              colorBody: player.colorBody,
+                                              colorFeet: player.colorFeet)
+                      }, community: entry.community.isEmpty ? "other" : entry.community,
+                      pingAddress: entry.address, pingMs: entry.pingMs ?? -2)
+    }
+}
 private struct ServerBrowser: View {
     @EnvironmentObject private var session: LobbySession
     @Binding var servers: [Server]
@@ -333,28 +357,26 @@ private struct ServerBrowser: View {
     @AppStorage("sortByPing") private var sortByPing = false
     @AppStorage("pingCacheRevision") private var pingCacheRevision = 0
     @Binding var community: String
-    @Binding var communityNames: [String: String]
     @Binding var pings: [String: Int]
     @Binding var search: String
-    let communities: [CommunitySummary]
+    @Binding var communities: [CommunitySummary]
+    @State private var displayed: [Server] = []
 
-    private var filtered: [Server] {
-        let text = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return servers.filter {
-            (!occupiedOnly || $0.players > 0) &&
-            (community.isEmpty || $0.community == community) &&
-            (text.isEmpty || [$0.name, $0.map, $0.mode].contains { $0.localizedCaseInsensitiveContains(text) })
+    private func refreshView() {
+        setLobbyQuery([
+            "server_search": search,
+            "server_community": community,
+            "only_non_empty": occupiedOnly,
+            "server_sort": sortByPing ? "ping" : "players",
+            "pings": pings,
+        ])
+        if let view = fetchLobbyView() {
+            displayed = lobbyViewServers(view)
         }
     }
 
     var body: some View {
-        let matches = filtered
-        let addresses = Array(Set(matches.prefix(80).map(\.pingAddress))).sorted()
-        let displayed = sortByPing ? matches.sorted {
-            let left = pings[$0.pingAddress, default: -1]
-            let right = pings[$1.pingAddress, default: -1]
-            return (left < 0 ? Int.max : left) < (right < 0 ? Int.max : right)
-        } : matches
+        let addresses = Array(Set(displayed.prefix(80).map(\.pingAddress))).sorted()
         List {
             Picker("社区", selection: $community) {
                 Text("全部社区").tag("")
@@ -366,8 +388,10 @@ private struct ServerBrowser: View {
                         VStack(alignment: .trailing) {
                             Text(server.capacity > 0 ? "\(server.players)/\(server.capacity)" : "\(server.players)")
                                 .accessibilityLabel("\(server.players) 位玩家")
-                            if let ping = pings[server.pingAddress] {
-                                Text(ping < 0 ? "—" : "\(ping) ms").font(.caption).foregroundStyle(.secondary)
+                            if server.pingMs >= 0 {
+                                Text("\(server.pingMs) ms").font(.caption).foregroundStyle(.secondary)
+                            } else if server.pingMs == -1 {
+                                Text("—").font(.caption).foregroundStyle(.secondary)
                             }
                         }.monospacedDigit()
                     } label: {
@@ -381,7 +405,7 @@ private struct ServerBrowser: View {
             }
         }
         .overlay {
-            if filtered.isEmpty {
+            if displayed.isEmpty {
                 if loading || (!loaded && !error) {
                     ProgressView("正在加载服务器")
                 } else if error && servers.isEmpty {
@@ -409,16 +433,23 @@ private struct ServerBrowser: View {
         .searchable(text: $search, prompt: "服务器、地图或模式")
         .refreshable { await reload() }
         .task { if !loaded { await reload() } }
-        .task(id: [String(pingCacheRevision)] + addresses) { await loadLobbyPings(addresses, into: $pings) }
+        .task(id: [String(pingCacheRevision)] + addresses) { await loadLobbyPings(addresses, into: $pings); refreshView() }
+        .onChange(of: search) { _, _ in refreshView() }
+        .onChange(of: community) { _, _ in refreshView() }
+        .onChange(of: occupiedOnly) { _, _ in refreshView() }
+        .onChange(of: sortByPing) { _, _ in refreshView() }
+        .onChange(of: pings) { _, _ in refreshView() }
         .navigationDestination(for: Server.self) { server in
             List {
                 Section("服务器") {
                     LabeledContent("地图", value: server.map.isEmpty ? "未知" : server.map)
                     LabeledContent("模式", value: server.mode.isEmpty ? "未知" : server.mode)
                     LabeledContent("在线", value: "\(server.players)")
-                    LabeledContent("社区", value: communityNames[server.community] ?? server.community)
-                    if let ping = pings[server.pingAddress] {
-                        LabeledContent("延迟", value: ping < 0 ? "—" : "\(ping) ms")
+                    LabeledContent("社区", value: communities.first { $0.id == server.community }?.name ?? server.community)
+                    if server.pingMs >= 0 {
+                        LabeledContent("延迟", value: "\(server.pingMs) ms")
+                    } else if server.pingMs == -1 {
+                        LabeledContent("延迟", value: "—")
                     }
                 }
                 Section {
@@ -447,12 +478,12 @@ private struct ServerBrowser: View {
                     try await Task.sleep(nanoseconds: 150_000_000)
                     continue
                 }
-                for entry in entries.communities ?? [] { communityNames[entry.id] = entry.name }
-                var seen = Set<String>()
+                communities = (entries.communities ?? []).map {
+                    CommunitySummary(id: $0.id, name: $0.name, servers: $0.servers, players: $0.players)
+                }
                 servers = (entries.servers ?? []).compactMap { entry in
                     let connect = entry.connectAddress.isEmpty ? entry.address : entry.connectAddress
-                    guard !entry.name.isEmpty, !entry.address.isEmpty,
-                          seen.insert(entry.address).inserted else { return nil }
+                    guard !entry.name.isEmpty, !entry.address.isEmpty else { return nil }
                     return Server(id: connect, name: entry.name, map: entry.map,
                                   mode: entry.gameType, players: max(0, entry.players),
                                   capacity: max(0, entry.maxPlayers),
@@ -464,13 +495,12 @@ private struct ServerBrowser: View {
                                                           colorFeet: player.colorFeet)
                                   }, community: entry.community.isEmpty ? "other" : entry.community,
                                   pingAddress: entry.address)
-                }.sorted { $0.players == $1.players
-                    ? $0.name.localizedStandardCompare($1.name) == .orderedAscending
-                    : $0.players > $1.players }
+                }
                 guard !servers.isEmpty else { throw URLError(.zeroByteResource) }
                 if !community.isEmpty && !servers.contains(where: { $0.community == community }) { community = "" }
                 error = false
                 loaded = true
+                refreshView()
                 return
             }
             throw URLError(.timedOut)
@@ -567,21 +597,40 @@ private struct FriendList: View {
     private var directoryFingerprint: Int {
         servers.reduce(17) { ($0 &* 31) &+ $1.id.hashValue &+ $1.players }
     }
-    private var visible: [String] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let online = onlineNames
-        return friends.filter {
-            (query.isEmpty || $0.localizedCaseInsensitiveContains(query)) &&
-                (!directoryLoaded || presence == .all || online.contains($0.lowercased()) == (presence == .online))
+    @State private var friendGroups: [LobbyFriendGroup] = []
+
+    private func refreshView() {
+        replaceLobbyFriends(friends, pinned: pins)
+        var lastSeenDates: [String: String] = [:]
+        for (name, entry) in lastSeen where !entry.date.isEmpty {
+            lastSeenDates[name.lowercased()] = entry.date
         }
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        let filterName: String
+        switch presence {
+        case .online: filterName = "online"
+        case .offline: filterName = "offline"
+        case .all: filterName = "all"
+        }
+        setLobbyQuery([
+            "friend_search": search,
+            "friend_filter": filterName,
+            "presence_known": directoryLoaded,
+            "friend_last_seen": lastSeenDates,
+            "pings": pings,
+        ])
+        guard let view = fetchLobbyView() else { return }
+        friendGroups = view.friendGroups ?? []
+        var addresses: [String: [String]] = [:]
+        for group in friendGroups {
+            for friend in group.friends ?? [] where friend.online != 0 {
+                addresses[friend.name.lowercased()] = (friend.servers ?? []).map(\.address)
+            }
+        }
+        friendAddresses = addresses
     }
 
     var body: some View {
-        let pinned = pins
-        let online = onlineNames
         let addresses = Array(Set(friendAddresses.values.flatMap { $0 })).sorted()
-        let groups = Dictionary(grouping: visible.filter { !pinned.contains($0) }, by: { online.contains($0.lowercased()) })
         List {
             if directoryLoaded && !friends.isEmpty {
                 Picker("好友状态", selection: $presence) {
@@ -591,25 +640,24 @@ private struct FriendList: View {
                 }
                 .pickerStyle(.segmented)
             }
-            friendSection("置顶", names: visible.filter(pinned.contains))
-            friendSection("在线", names: groups[true] ?? [])
-            friendSection(directoryLoaded ? "离线" : "状态未知", names: (groups[false] ?? []).sorted {
-                (lastSeen[$0]?.date ?? "") > (lastSeen[$1]?.date ?? "")
-            })
+            ForEach(friendGroups, id: \.key) { group in
+                friendSection(group.key == "pinned" ? "置顶" : group.key == "online" ? "在线" : group.key == "offline" ? "离线" : "状态未知",
+                              friendsInGroup: group.friends ?? [])
+            }
         }
-        .task(id: friends.filter { !online.contains($0.lowercased()) }) {
-            await loadLastSeen(for: friends.filter { !online.contains($0.lowercased()) })
+        .task(id: friends.filter { !onlineNames.contains($0.lowercased()) }) {
+            await loadLastSeen(for: friends.filter { !onlineNames.contains($0.lowercased()) })
+            refreshView()
         }
         .task(id: saved + "|" + savedPins + "|" + String(directoryFingerprint)) {
-            let names = friends
-            let pinned = pins
-            friendAddresses = await Task.detached(priority: .userInitiated) {
-                lobbyFriendPresence(friends: names, pinned: pinned)
-            }.value
+            refreshView()
         }
-        .task(id: [String(pingCacheRevision)] + addresses) { await loadLobbyPings(addresses, into: $pings) }
+        .task(id: [String(pingCacheRevision)] + addresses) { await loadLobbyPings(addresses, into: $pings); refreshView() }
+        .onChange(of: search) { _, _ in refreshView() }
+        .onChange(of: presence) { _, _ in refreshView() }
+        .onChange(of: pings) { _, _ in refreshView() }
         .overlay {
-            if visible.isEmpty {
+            if friendGroups.allSatisfy({ ($0.friends ?? []).isEmpty }) {
                 ContentUnavailableView(friends.isEmpty ? "暂无好友" : "没有匹配的好友", systemImage: "person.2")
                     .allowsHitTesting(false)
             }
@@ -749,12 +797,17 @@ private struct FriendList: View {
     }
 
     @ViewBuilder
-    private func friendSection(_ title: String, names: [String]) -> some View {
-        if !names.isEmpty {
+    private func friendSection(_ title: String, friendsInGroup: [LobbyViewFriend]) -> some View {
+        if !friendsInGroup.isEmpty {
             Section(title) {
-                ForEach(names, id: \.self) { friend in
-                    let presenceAddresses = Set(friendAddresses[friend.lowercased()] ?? [])
-                    let matches = servers.filter { presenceAddresses.contains($0.pingAddress) }
+                ForEach(friendsInGroup, id: \.name) { viewFriend in
+                    let friend = viewFriend.name
+                    let pingByAddress = Dictionary(uniqueKeysWithValues: (viewFriend.servers ?? []).map { ($0.address, $0.pingMs ?? -2) })
+                    let matches = servers.filter { pingByAddress[$0.pingAddress] != nil }.map { server -> Server in
+                        var enriched = server
+                        enriched.pingMs = pingByAddress[server.pingAddress] ?? -2
+                        return enriched
+                    }
                     let client = matches.compactMap { server in
                         server.clients.first { $0.name.caseInsensitiveCompare(friend) == .orderedSame }
                     }.first
@@ -804,8 +857,8 @@ private struct FriendList: View {
                         }
                     }
                     .contextMenu {
-                        Button(pins.contains(friend) ? "取消置顶" : "置顶",
-                               systemImage: pins.contains(friend) ? "pin.slash" : "pin") {
+                        Button(viewFriend.pinned != 0 ? "取消置顶" : "置顶",
+                               systemImage: viewFriend.pinned != 0 ? "pin.slash" : "pin") {
                             var updated = pins
                             if !updated.insert(friend).inserted { updated.remove(friend) }
                             savedPins = updated.sorted().joined(separator: "\n")
@@ -813,7 +866,7 @@ private struct FriendList: View {
                     }
                 }
                 .onDelete { offsets in
-                    let removed = Set(offsets.map { names[$0] })
+                    let removed = Set(offsets.map { friendsInGroup[$0].name })
                     saved = friends.filter { !removed.contains($0) }.joined(separator: "\n")
                     savedPins = pins.subtracting(removed).sorted().joined(separator: "\n")
                 }
@@ -828,8 +881,12 @@ private struct FriendList: View {
             HStack {
                 Label(server.name, systemImage: "eye")
                 Spacer(minLength: 4)
-                if let ping = pings[server.pingAddress] {
-                    Text(ping < 0 ? "—" : "\(ping) ms")
+                if server.pingMs >= 0 {
+                    Text("\(server.pingMs) ms")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if server.pingMs == -1 {
+                    Text("—")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

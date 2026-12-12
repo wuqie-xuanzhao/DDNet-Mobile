@@ -90,9 +90,19 @@ extern "C" int DDNetLobbyFriendsReplace(const char *pJson)
 	return qm_spectator_friends_replace(LobbySpectator(), pJson);
 }
 
-extern "C" int DDNetLobbyFriendsSnapshot(char *pOut, int Capacity, int *pLength)
+extern "C" int DDNetLobbyQuerySet(const char *pJson)
 {
-	return LobbyJson(qm_spectator_friends_snapshot_json, pOut, Capacity, pLength);
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr || pJson == nullptr || pJson[0] == '\0')
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return qm_spectator_lobby_query_set_json(pHandle, pJson);
+}
+
+extern "C" int DDNetLobbyView(char *pOut, int Capacity, int *pLength)
+{
+	return LobbyJson(qm_spectator_lobby_view_json, pOut, Capacity, pLength);
 }
 
 static bool QueueIosSession(const char *pServer, const char *pFollowName, const char *pDemo, int FrameRate,

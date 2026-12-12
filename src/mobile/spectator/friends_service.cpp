@@ -139,7 +139,9 @@ QmSpectatorStatus CQmFriendsService::Replace(const std::vector<SFriend> &Friends
 		for(size_t Index = 0; Index < Unique.size(); Index++)
 		{
 			if(Unique[Index].m_Name != m_Friends[Index].m_Name || Unique[Index].m_Clan != m_Friends[Index].m_Clan ||
-				Unique[Index].m_Pinned != m_Friends[Index].m_Pinned)
+				Unique[Index].m_Pinned != m_Friends[Index].m_Pinned ||
+				Unique[Index].m_Note != m_Friends[Index].m_Note ||
+				Unique[Index].m_Category != m_Friends[Index].m_Category)
 			{
 				Changed = true;
 				break;
@@ -264,4 +266,42 @@ void CQmFriendsService::BuildOutput(const std::vector<SFriend> &Friends, const C
 			pOut->push_back(Info);
 		}
 	}
+}
+
+std::vector<qm_spectator_api::SLobbyFriend> CQmFriendsService::CollectFriends(const std::shared_ptr<const CQmServerBrowserService::SData> &pData) const
+{
+	const std::lock_guard<std::mutex> Lock(m_Mutex);
+	std::vector<qm_spectator_api::SLobbyFriend> Out;
+	Out.reserve(m_Friends.size());
+	for(const SFriend &Friend : m_Friends)
+	{
+		qm_spectator_api::SLobbyFriend Entry;
+		Entry.m_Name = Friend.m_Name;
+		Entry.m_Clan = Friend.m_Clan;
+		Entry.m_Note = Friend.m_Note;
+		Entry.m_Category = Friend.m_Category;
+		Entry.m_Pinned = Friend.m_Pinned;
+		if(pData != nullptr)
+		{
+			for(const CQmServerBrowserService::SServer &Server : pData->m_Servers)
+			{
+				for(const CQmServerBrowserService::SClient &Client : Server.m_Clients)
+				{
+					if(!Matches(Friend, Client))
+					{
+						continue;
+					}
+					qm_spectator_api::SLobbyFriendServer Found;
+					Found.m_Address = Server.m_Info.address;
+					Found.m_ClientName = Client.m_Name;
+					Found.m_ClientClan = Client.m_Clan;
+					Entry.m_Servers.push_back(std::move(Found));
+					break;
+				}
+			}
+		}
+		Entry.m_Online = !Entry.m_Servers.empty();
+		Out.push_back(std::move(Entry));
+	}
+	return Out;
 }

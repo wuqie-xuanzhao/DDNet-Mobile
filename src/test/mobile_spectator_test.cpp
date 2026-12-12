@@ -1,14 +1,89 @@
 #include <gtest/gtest.h>
 #include <mobile/spectator/friends_service.h>
+#include <mobile/spectator/lobby_view.h>
 #include <mobile/spectator/rcon_status.h>
 #include <mobile/spectator/server_list.h>
 #include <mobile/spectator/snapshot_json.h>
 #include <mobile/spectator/spectator_util.h>
 
+#include <cstdint>
+#include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 static_assert(QM_SPECTATOR_ABI_VERSION == 2, "The mobile spectator C ABI version must be bumped deliberately");
+
+namespace
+{
+
+	size_t CountOccurrences(const std::string &Text, const std::string &Needle)
+	{
+		size_t Count = 0;
+		size_t Offset = 0;
+		while(true)
+		{
+			const size_t Found = Text.find(Needle, Offset);
+			if(Found == std::string::npos)
+			{
+				break;
+			}
+			Count++;
+			Offset = Found + Needle.size();
+		}
+		return Count;
+	}
+
+	const QmSpectatorServerInfo *FindServerInfo(const std::shared_ptr<QmServerListData> &pData, const char *pAddress)
+	{
+		for(const QmServerListServer &Server : pData->m_Servers)
+		{
+			if(std::strcmp(Server.m_Info.address, pAddress) == 0)
+			{
+				return &Server.m_Info;
+			}
+		}
+		return nullptr;
+	}
+
+	const QmSpectatorCommunityInfo *FindCommunity(const std::shared_ptr<QmServerListData> &pData, const char *pId)
+	{
+		for(const QmSpectatorCommunityInfo &Community : pData->m_PublicCommunities)
+		{
+			if(std::strcmp(Community.id, pId) == 0)
+			{
+				return &Community;
+			}
+		}
+		return nullptr;
+	}
+
+	QmServerListServer MakeSpectatorServer(const char *pAddress, std::initializer_list<std::pair<const char *, const char *>> Clients)
+	{
+		QmServerListServer Server;
+		qm_spectator_api::CopyString(Server.m_Info.address, std::string(pAddress));
+		for(const auto &[Name, Clan] : Clients)
+		{
+			QmServerListClient Client;
+			Client.m_Name = Name;
+			Client.m_Clan = Clan;
+			Server.m_Clients.push_back(Client);
+		}
+		return Server;
+	}
+
+	std::vector<QmSpectatorFriendInfo> CopyFriendEntries(const QmSpectatorFriendsSnapshot &Snapshot)
+	{
+		if(Snapshot.friends == nullptr || Snapshot.friend_count == 0)
+		{
+			return {};
+		}
+		return {Snapshot.friends, Snapshot.friends + Snapshot.friend_count};
+	}
+
+} // namespace
 
 TEST(MobileSpectator, NormalizeServerAddress)
 {
@@ -102,7 +177,7 @@ TEST(MobileSpectator, ParseServerList)
 	EXPECT_EQ(Info.client_count, 2u);
 	EXPECT_EQ(Info.num_players, 1u);
 	EXPECT_EQ(Info.max_players, 8u);
-	EXPECT_EQ(Info.ping_ms, -1);
+	EXPECT_EQ(Info.ping_ms, -2);
 	EXPECT_EQ(Info.flags, 0u);
 
 	ASSERT_EQ(pData->m_Servers[0].m_Clients.size(), 2u);
@@ -172,4 +247,403 @@ TEST(MobileSpectator, FriendsSnapshot)
 	EXPECT_TRUE(Parsed[0].m_Pinned);
 	EXPECT_EQ(Parsed[1].m_Clan, "CLAN");
 	EXPECT_FALSE(qm_spectator_api::ParseFriendsJson("{}", &Parsed, &Error));
+}
+
+TEST(MobileSpectator, ServerListCollapsesDualProtocolAddressesAndSummarizesCommunities)
+{
+	// 同一台服务器在 0.6/0.7 两个地址各出现一次时，大厅只应看到一行，
+	// 且按 0.6 地址连接。社区汇总应数遍全部公共条目（含空服），人数只数
+	// is_player 为真的客户端，密码位只在密码服上出现。
+	const std::string Body = R"({
+		"servers": [
+			{
+				"addresses": ["tw-0.7+udp://203.0.113.7:8307", "tw-0.6+udp://203.0.113.7:8303"],
+				"community": "ddnet",
+				"info": {
+					"max_clients": 16, "max_players": 8, "passworded": true,
+					"game_type": "DDraceNetwork", "name": "Shared Server",
+					"map": {"name": "MapA"}, "version": "0.6",
+					"clients": [
+						{"name": "Alice", "clan": "", "country": 1, "score": 5, "is_player": true, "afk": false},
+						{"name": "Bob", "clan": "", "country": 1, "score": 5, "is_player": true, "afk": false},
+						{"name": "CarolWatcher", "clan": "", "country": 1, "score": 0, "is_player": false, "afk": false}
+					]
+				}
+			},
+			{
+				"addresses": ["tw-0.6+udp://203.0.113.8:8303"],
+				"community": "ddnet",
+				"info": {
+					"max_clients": 16, "max_players": 8, "passworded": false,
+					"game_type": "DDraceNetwork", "name": "Empty Server",
+					"map": {"name": "MapB"}, "version": "0.6",
+					"clients": []
+				}
+			},
+			{
+				"addresses": ["tw-0.6+udp://198.51.100.9:8303"],
+				"community": "kog",
+				"info": {
+					"max_clients": 16, "max_players": 4, "passworded": false,
+					"game_type": "Gores", "name": "Gores Server",
+					"map": {"name": "MapC"}, "version": "0.6",
+					"clients": [
+						{"name": "Dave", "clan": "", "country": 1, "score": 1, "is_player": true, "afk": false}
+					]
+				}
+			}
+		]
+	})";
+
+	std::shared_ptr<QmServerListData> pData;
+	std::string Error;
+	ASSERT_TRUE(qm_spectator_api::ParseServerList(Body, &pData, &Error)) << Error;
+	ASSERT_EQ(pData->m_Servers.size(), 3u) << "三台服务器各保留一行，不应因 0.6/0.7 双地址重复出现";
+	ASSERT_EQ(pData->m_PublicServers.size(), 3u);
+
+	const QmSpectatorServerInfo *pShared = FindServerInfo(pData, "203.0.113.7:8303");
+	ASSERT_NE(pShared, nullptr) << "0.6 地址应作为唯一公共地址";
+	EXPECT_STREQ(pShared->connect_address, "tw-0.6+udp://203.0.113.7:8303");
+	EXPECT_EQ(pShared->flags & QM_SPECTATOR_SERVER_FLAG_PASSWORD, QM_SPECTATOR_SERVER_FLAG_PASSWORD)
+		<< "密码服必须置密码位，其余 flag 位不应被误置";
+	EXPECT_EQ(pShared->client_count, 3u);
+	EXPECT_EQ(pShared->num_players, 2u) << "2 名真玩家 + 1 名观察者只应数 2";
+
+	const QmSpectatorServerInfo *pEmpty = FindServerInfo(pData, "203.0.113.8:8303");
+	ASSERT_NE(pEmpty, nullptr) << "空服不应被丢弃";
+	EXPECT_EQ(pEmpty->flags, 0u);
+	EXPECT_EQ(pEmpty->num_players, 0u);
+	EXPECT_EQ(pEmpty->client_count, 0u);
+	EXPECT_EQ(pEmpty->clients, nullptr);
+
+	const QmSpectatorCommunityInfo *pDdnet = FindCommunity(pData, "ddnet");
+	ASSERT_NE(pDdnet, nullptr);
+	EXPECT_EQ(pDdnet->server_count, 2u) << "ddnet 社区应包含密码服与空服两台";
+	EXPECT_EQ(pDdnet->num_players, 2u) << "空服与观察者不计入社区人数";
+	const QmSpectatorCommunityInfo *pKog = FindCommunity(pData, "kog");
+	ASSERT_NE(pKog, nullptr);
+	EXPECT_EQ(pKog->server_count, 1u);
+	EXPECT_EQ(pKog->num_players, 1u);
+	ASSERT_EQ(pData->m_PublicCommunities.size(), 2u);
+	EXPECT_STREQ(pData->m_PublicCommunities[0].id, "ddnet") << "服务器数多的社区应排在前面";
+
+	const std::string Json = qm_spectator_api::BuildServerSnapshotJson(pData.get(), false, 11);
+	EXPECT_EQ(CountOccurrences(Json, "\"address\":\"203.0.113.7:8303\""), 1u)
+		<< "快照 JSON 中同一服务器地址只应出现一次";
+	EXPECT_EQ(Json.find("203.0.113.7:8307"), std::string::npos) << "0.7 侧地址不应再出现在快照中";
+	EXPECT_NE(Json.find("\"communities\":[{\"id\":\"ddnet\",\"name\":\"DDraceNetwork\",\"servers\":2,\"players\":2}"), std::string::npos);
+}
+
+TEST(MobileSpectator, FriendsSnapshotGroupsPinnedOnlineOfflineCaseInsensitively)
+{
+	// 置顶组在最前，同名大小写不敏感命中同一玩家时，在线且在多台服务器
+	// 分别展开为多行；非置顶在线排在离线之前。
+	CQmFriendsService Friends;
+	ASSERT_EQ(Friends.Add("OfflinePin", "", true), QM_SPECTATOR_STATUS_OK);
+	ASSERT_EQ(Friends.Add("alice", "", false), QM_SPECTATOR_STATUS_OK);
+	ASSERT_EQ(Friends.Add("Bob", "", false), QM_SPECTATOR_STATUS_OK);
+	ASSERT_EQ(Friends.Add("Carol", "", true), QM_SPECTATOR_STATUS_OK);
+	ASSERT_EQ(Friends.Add("Dave", "", false), QM_SPECTATOR_STATUS_OK);
+
+	auto pData = std::make_shared<QmServerListData>();
+	pData->m_Servers.push_back(MakeSpectatorServer("10.0.0.1:8303", {{"ALICE", ""}, {"BOB", ""}}));
+	pData->m_Servers.push_back(MakeSpectatorServer("10.0.0.2:8303", {{"Alice", ""}, {"carol", ""}}));
+	pData->m_Servers.push_back(MakeSpectatorServer("10.0.0.3:8303", {{"Eve", ""}}));
+
+	QmSpectatorFriendsSnapshot Snapshot{};
+	Snapshot.struct_size = sizeof(Snapshot);
+	Snapshot.abi_version = QM_SPECTATOR_ABI_VERSION;
+	ASSERT_EQ(Friends.Snapshot(pData, false, &Snapshot), QM_SPECTATOR_STATUS_OK);
+	const std::vector<QmSpectatorFriendInfo> Entries = CopyFriendEntries(Snapshot);
+	ASSERT_EQ(Entries.size(), 6u)
+		<< "alice 在两台服务器各展开一行，其余四位好友各一行，共 6 行";
+
+	// 置顶组：carol 在线应排在 OfflinePin 离线之前，组内顺序保留添加顺序。
+	EXPECT_STREQ(Entries[0].name, "OfflinePin");
+	EXPECT_EQ(Entries[0].pinned, 1u);
+	EXPECT_EQ(Entries[0].online, 0u);
+	EXPECT_STREQ(Entries[1].name, "Carol");
+	EXPECT_EQ(Entries[1].pinned, 1u);
+	EXPECT_EQ(Entries[1].online, 1u);
+	EXPECT_STREQ(Entries[1].server_address, "10.0.0.2:8303");
+	EXPECT_STREQ(Entries[1].client_name, "carol");
+
+	// 非置顶在线：alice 的两行地址顺序跟随服务器数据顺序，大小写差异不影响命中。
+	EXPECT_STREQ(Entries[2].name, "alice");
+	EXPECT_EQ(Entries[2].pinned, 0u);
+	EXPECT_EQ(Entries[2].online, 1u);
+	EXPECT_STREQ(Entries[2].server_address, "10.0.0.1:8303");
+	EXPECT_STREQ(Entries[2].client_name, "ALICE");
+	EXPECT_STREQ(Entries[3].name, "alice");
+	EXPECT_STREQ(Entries[3].server_address, "10.0.0.2:8303");
+	EXPECT_STREQ(Entries[3].client_name, "Alice");
+	EXPECT_STREQ(Entries[4].name, "Bob");
+	EXPECT_STREQ(Entries[4].server_address, "10.0.0.1:8303");
+	EXPECT_STREQ(Entries[4].client_name, "BOB");
+
+	// 离线组最后：无人命中时只发一行且地址为空，不应伪造服务器。
+	EXPECT_STREQ(Entries[5].name, "Dave");
+	EXPECT_EQ(Entries[5].online, 0u);
+	EXPECT_STREQ(Entries[5].server_address, "");
+	EXPECT_STREQ(Entries[5].client_name, "");
+
+	const std::string Json = qm_spectator_api::BuildFriendsSnapshotJson(Entries.data(), static_cast<uint32_t>(Entries.size()), false, Snapshot.revision);
+	EXPECT_EQ(CountOccurrences(Json, "\"name\":\"alice\""), 2u) << "同名多服应在快照 JSON 中展开为两行";
+	EXPECT_NE(Json.find("\"client_name\":\"ALICE\""), std::string::npos);
+	EXPECT_NE(Json.find("\"client_name\":\"carol\""), std::string::npos);
+}
+
+TEST(MobileSpectator, FriendsSnapshotRevisionOnlyAdvancesOnObservableChange)
+{
+	CQmFriendsService Friends;
+	ASSERT_EQ(Friends.Add("alice", "", false), QM_SPECTATOR_STATUS_OK);
+
+	auto pData = std::make_shared<QmServerListData>();
+	QmSpectatorFriendsSnapshot First{};
+	First.struct_size = sizeof(First);
+	First.abi_version = QM_SPECTATOR_ABI_VERSION;
+	ASSERT_EQ(Friends.Snapshot(pData, false, &First), QM_SPECTATOR_STATUS_OK);
+	const uint64_t FirstRevision = First.revision;
+
+	QmSpectatorFriendsSnapshot Again{};
+	Again.struct_size = sizeof(Again);
+	Again.abi_version = QM_SPECTATOR_ABI_VERSION;
+	ASSERT_EQ(Friends.Snapshot(pData, false, &Again), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Again.revision, FirstRevision) << "无任何变化时重复取快照 revision 不应递增";
+
+	// 失败命令：无效键被拒、删除不存在的好友——快照数值与内容都不应变化。
+	EXPECT_EQ(Friends.Add("", "", false), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(Friends.Remove("ghost", ""), QM_SPECTATOR_STATUS_NOT_FOUND);
+	EXPECT_EQ(Friends.SetPinned("ghost", "", true), QM_SPECTATOR_STATUS_NOT_FOUND);
+	QmSpectatorFriendsSnapshot AfterFailures{};
+	AfterFailures.struct_size = sizeof(AfterFailures);
+	AfterFailures.abi_version = QM_SPECTATOR_ABI_VERSION;
+	ASSERT_EQ(Friends.Snapshot(pData, false, &AfterFailures), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(AfterFailures.revision, FirstRevision) << "命令失败不应递增 revision";
+	EXPECT_EQ(AfterFailures.friend_count, 1u);
+
+	// 成功命令使 revision 严格递增：新增好友、置顶切换、删除。
+	ASSERT_EQ(Friends.Add("bob", "", false), QM_SPECTATOR_STATUS_OK);
+	QmSpectatorFriendsSnapshot AfterAdd{};
+	AfterAdd.struct_size = sizeof(AfterAdd);
+	AfterAdd.abi_version = QM_SPECTATOR_ABI_VERSION;
+	ASSERT_EQ(Friends.Snapshot(pData, false, &AfterAdd), QM_SPECTATOR_STATUS_OK);
+	EXPECT_GT(AfterAdd.revision, FirstRevision);
+	const uint64_t AfterAddRevision = AfterAdd.revision;
+
+	ASSERT_EQ(Friends.SetPinned("bob", "", true), QM_SPECTATOR_STATUS_OK);
+	QmSpectatorFriendsSnapshot AfterPin{};
+	AfterPin.struct_size = sizeof(AfterPin);
+	AfterPin.abi_version = QM_SPECTATOR_ABI_VERSION;
+	ASSERT_EQ(Friends.Snapshot(pData, false, &AfterPin), QM_SPECTATOR_STATUS_OK);
+	EXPECT_GT(AfterPin.revision, AfterAddRevision);
+
+	ASSERT_EQ(Friends.Remove("bob", ""), QM_SPECTATOR_STATUS_OK);
+	QmSpectatorFriendsSnapshot AfterRemove{};
+	AfterRemove.struct_size = sizeof(AfterRemove);
+	AfterRemove.abi_version = QM_SPECTATOR_ABI_VERSION;
+	ASSERT_EQ(Friends.Snapshot(pData, false, &AfterRemove), QM_SPECTATOR_STATUS_OK);
+	EXPECT_GT(AfterRemove.revision, AfterPin.revision);
+}
+
+namespace
+{
+
+	QmServerListServer MakeViewServer(const char *pAddress, const char *pName, const char *pMap, const char *pGameType,
+		const char *pCommunity, uint32_t Players)
+	{
+		QmServerListServer Server;
+		qm_spectator_api::CopyString(Server.m_Info.address, std::string(pAddress));
+		qm_spectator_api::CopyString(Server.m_Info.connect_address, std::string(pAddress));
+		qm_spectator_api::CopyString(Server.m_Info.name, std::string(pName));
+		qm_spectator_api::CopyString(Server.m_Info.map_name, std::string(pMap));
+		qm_spectator_api::CopyString(Server.m_Info.game_type, std::string(pGameType));
+		qm_spectator_api::CopyString(Server.m_Info.community, std::string(pCommunity));
+		Server.m_Info.num_players = Players;
+		Server.m_Info.max_players = 16;
+		Server.m_Info.ping_ms = -2;
+		return Server;
+	}
+
+	qm_spectator_api::SLobbyFriend MakeViewFriend(const char *pName, bool Pinned, bool Online,
+		std::initializer_list<qm_spectator_api::SLobbyFriendServer> Servers)
+	{
+		qm_spectator_api::SLobbyFriend Friend;
+		Friend.m_Name = pName;
+		Friend.m_Pinned = Pinned;
+		Friend.m_Online = Online;
+		Friend.m_Servers = Servers;
+		return Friend;
+	}
+
+	qm_spectator_api::SLobbyFriendServer MakeFriendServer(const char *pAddress)
+	{
+		qm_spectator_api::SLobbyFriendServer Entry;
+		Entry.m_Address = pAddress;
+		Entry.m_ClientName = "client";
+		return Entry;
+	}
+
+} // namespace
+
+TEST(MobileSpectator, LobbyQueryParsingMergesPartialUpdates)
+{
+	qm_spectator_api::SLobbyQuery Query;
+	std::string Error;
+	ASSERT_TRUE(qm_spectator_api::ParseLobbyQueryJson(
+		R"({"server_search":"map","only_non_empty":true,"server_sort":"ping","pings":{"10.0.0.1:8303":42,"10.0.0.2:8303":-1},"friend_filter":"online","presence_known":false,"friend_last_seen":{"alice":"2026-01-02"}})",
+		&Query, &Error))
+		<< Error;
+	EXPECT_EQ(Query.m_ServerSearch, "map");
+	EXPECT_TRUE(Query.m_OnlyNonEmpty);
+	EXPECT_EQ(Query.m_ServerSort, qm_spectator_api::ELobbyServerSort::Ping);
+	ASSERT_EQ(Query.m_Pings.size(), 2u);
+	EXPECT_EQ(Query.m_Pings.at("10.0.0.1:8303"), 42);
+	EXPECT_EQ(Query.m_Pings.at("10.0.0.2:8303"), -1);
+	EXPECT_EQ(Query.m_FriendFilter, qm_spectator_api::ELobbyFriendFilter::Online);
+	EXPECT_FALSE(Query.m_PresenceKnown);
+	EXPECT_EQ(Query.m_FriendLastSeen.at("alice"), "2026-01-02");
+
+	// 缺失键保持原值（partial update），显式键覆盖。
+	ASSERT_TRUE(qm_spectator_api::ParseLobbyQueryJson(R"({"server_search":""})", &Query, &Error)) << Error;
+	EXPECT_EQ(Query.m_ServerSearch, "");
+	EXPECT_TRUE(Query.m_OnlyNonEmpty);
+	EXPECT_EQ(Query.m_Pings.size(), 2u);
+
+	EXPECT_FALSE(qm_spectator_api::ParseLobbyQueryJson(R"({"server_sort":"bogus"})", &Query, &Error));
+	EXPECT_FALSE(qm_spectator_api::ParseLobbyQueryJson(R"({"pings":{"a":-1},"friend_filter":3})", &Query, &Error));
+	EXPECT_EQ(Query.m_Pings.size(), 2u) << "解析失败不应留下半更新状态";
+	EXPECT_EQ(qm_spectator_api::LobbyPingForDisplay(Query.m_Pings, "10.0.0.1:8303"), 42);
+	EXPECT_EQ(qm_spectator_api::LobbyPingForDisplay(Query.m_Pings, "10.0.0.2:8303"), -1);
+	EXPECT_EQ(qm_spectator_api::LobbyPingForDisplay(Query.m_Pings, "10.0.0.9:8303"), -2);
+}
+
+TEST(MobileSpectator, LobbyViewServerFilterAndCanonicalSort)
+{
+	auto pData = std::make_shared<QmServerListData>();
+	pData->m_Servers.push_back(MakeViewServer("10.0.0.1:8303", "Alpha", "MapA", "DDraceNetwork", "ddnet", 5));
+	pData->m_Servers.push_back(MakeViewServer("10.0.0.2:8303", "Beta", "MapB", "Gores", "kog", 0));
+	pData->m_Servers.push_back(MakeViewServer("10.0.0.3:8303", "Gamma", "MapC", "DDraceNetwork", "ddnet", 9));
+	pData->m_Servers.push_back(MakeViewServer("10.0.0.4:8303", "Delta", "MapD", "DDraceNetwork", "ddnet", 5));
+
+	qm_spectator_api::SLobbyQuery Query;
+	std::string Error;
+	ASSERT_TRUE(qm_spectator_api::ParseLobbyQueryJson(
+		R"({"only_non_empty":true,"server_community":"ddnet","server_sort":"ping","pings":{"10.0.0.1:8303":30,"10.0.0.3:8303":-1}})",
+		&Query, &Error))
+		<< Error;
+
+	EXPECT_TRUE(qm_spectator_api::LobbyServerMatches(pData->m_Servers[0].m_Info, Query));
+	EXPECT_FALSE(qm_spectator_api::LobbyServerMatches(pData->m_Servers[1].m_Info, Query)) << "空服与非 ddnet 社区应被过滤";
+
+	const std::string View = qm_spectator_api::BuildLobbyViewJson(pData.get(), {}, false, 1, Query);
+	EXPECT_EQ(View.find("\"name\":\"Beta\""), std::string::npos);
+	// Ping 模式：已测 30ms 在前；无响应(-1)与未测无数据沉底，同档按人数降序（Gamma 9 > Delta 5）。
+	const size_t AlphaPos = View.find("\"name\":\"Alpha\"");
+	const size_t GammaPos = View.find("\"name\":\"Gamma\"");
+	const size_t DeltaPos = View.find("\"name\":\"Delta\"");
+	ASSERT_NE(AlphaPos, std::string::npos);
+	ASSERT_NE(GammaPos, std::string::npos);
+	ASSERT_NE(DeltaPos, std::string::npos);
+	EXPECT_LT(AlphaPos, GammaPos);
+	EXPECT_LT(GammaPos, DeltaPos);
+	EXPECT_NE(View.find("\"ping_ms\":30"), std::string::npos);
+	EXPECT_NE(View.find("\"ping_ms\":-1"), std::string::npos) << "已测无响应输出 -1";
+	EXPECT_NE(View.find("\"ping_ms\":-2"), std::string::npos) << "未测量输出 -2";
+
+	// 搜索词大小写不敏感地命中地图名与模式名。
+	qm_spectator_api::SLobbyQuery SearchQuery;
+	ASSERT_TRUE(qm_spectator_api::ParseLobbyQueryJson(R"({"server_search":"mapc"})", &SearchQuery, &Error));
+	EXPECT_TRUE(qm_spectator_api::LobbyServerMatches(pData->m_Servers[2].m_Info, SearchQuery));
+	EXPECT_FALSE(qm_spectator_api::LobbyServerMatches(pData->m_Servers[0].m_Info, SearchQuery));
+	ASSERT_TRUE(qm_spectator_api::ParseLobbyQueryJson(R"({"server_search":"gores"})", &SearchQuery, &Error));
+	EXPECT_TRUE(qm_spectator_api::LobbyServerMatches(pData->m_Servers[1].m_Info, SearchQuery));
+}
+
+TEST(MobileSpectator, LobbyViewFriendGroupsFollowCanonicalRules)
+{
+	const std::vector<qm_spectator_api::SLobbyFriend> Friends = {
+		MakeViewFriend("mallory", true, false, {}),
+		MakeViewFriend("Carol", true, true, {MakeFriendServer("10.0.0.2:8303")}),
+		MakeViewFriend("alice", false, true, {MakeFriendServer("10.0.0.3:8303"), MakeFriendServer("10.0.0.1:8303")}),
+		MakeViewFriend("Bob", false, true, {MakeFriendServer("10.0.0.4:8303")}),
+		MakeViewFriend("Dave", false, false, {}),
+		MakeViewFriend("erin", false, false, {}),
+	};
+
+	qm_spectator_api::SLobbyQuery Query;
+	Query.m_Pings = {{"10.0.0.1:8303", 20}, {"10.0.0.2:8303", 90}, {"10.0.0.3:8303", 50}};
+	Query.m_FriendLastSeen = {{"dave", "2026-01-01"}, {"erin", "2026-02-01"}};
+
+	const auto Groups = qm_spectator_api::BuildLobbyFriendGroups(Friends, Query);
+	ASSERT_EQ(Groups.size(), 3u);
+	EXPECT_EQ(Groups[0].m_Key, "pinned");
+	EXPECT_EQ(Groups[1].m_Key, "online");
+	EXPECT_EQ(Groups[2].m_Key, "offline");
+	// 置顶组：在线的 Carol 在离线置顶 mallory 之前。
+	ASSERT_EQ(Groups[0].m_Friends.size(), 2u);
+	EXPECT_EQ(Groups[0].m_Friends[0].m_Name, "Carol");
+	EXPECT_EQ(Groups[0].m_Friends[1].m_Name, "mallory");
+	// 在线组按名升序。
+	ASSERT_EQ(Groups[1].m_Friends.size(), 2u);
+	EXPECT_EQ(Groups[1].m_Friends[0].m_Name, "alice");
+	EXPECT_EQ(Groups[1].m_Friends[1].m_Name, "Bob");
+	// 同名多服按 Ping 升序：20ms 的 .1 在 50ms 的 .3 之前。
+	ASSERT_EQ(Groups[1].m_Friends[0].m_Servers.size(), 2u);
+	EXPECT_EQ(Groups[1].m_Friends[0].m_Servers[0].m_Address, "10.0.0.1:8303");
+	EXPECT_EQ(Groups[1].m_Friends[0].m_Servers[1].m_Address, "10.0.0.3:8303");
+	// 离线组按上次在线日期降序：erin(02-01) 在 Dave(01-01) 之前。
+	ASSERT_EQ(Groups[2].m_Friends.size(), 2u);
+	EXPECT_EQ(Groups[2].m_Friends[0].m_Name, "erin");
+	EXPECT_EQ(Groups[2].m_Friends[1].m_Name, "Dave");
+
+	// 状态未知：离线组改键 pending，在线筛选被忽略（presenceKnown 为假时强制全部）。
+	qm_spectator_api::SLobbyQuery PendingQuery = Query;
+	PendingQuery.m_PresenceKnown = false;
+	PendingQuery.m_FriendFilter = qm_spectator_api::ELobbyFriendFilter::Online;
+	const auto PendingGroups = qm_spectator_api::BuildLobbyFriendGroups(Friends, PendingQuery);
+	ASSERT_EQ(PendingGroups.size(), 3u);
+	EXPECT_EQ(PendingGroups[2].m_Key, "pending");
+	EXPECT_EQ(PendingGroups[2].m_Friends.size(), 2u) << "状态未知时离线筛选不应生效";
+
+	// 仅看在线：离线组消失，置顶离线好友仍在置顶组（分组优先于筛选维度）。
+	qm_spectator_api::SLobbyQuery OnlineQuery = Query;
+	OnlineQuery.m_FriendFilter = qm_spectator_api::ELobbyFriendFilter::Online;
+	const auto OnlineGroups = qm_spectator_api::BuildLobbyFriendGroups(Friends, OnlineQuery);
+	ASSERT_EQ(OnlineGroups.size(), 2u);
+	EXPECT_EQ(OnlineGroups[0].m_Friends.size(), 1u);
+	EXPECT_EQ(OnlineGroups[0].m_Friends[0].m_Name, "Carol");
+
+	// 搜索：备注/分类参与匹配，大小写不敏感。
+	qm_spectator_api::SLobbyFriend Noted = MakeViewFriend("Dave", false, false, {});
+	Noted.m_Note = "speedrun buddy";
+	qm_spectator_api::SLobbyQuery NoteQuery;
+	NoteQuery.m_FriendSearch = "SPEEDRUN";
+	EXPECT_TRUE(qm_spectator_api::LobbyFriendMatches(Noted, NoteQuery));
+	EXPECT_FALSE(qm_spectator_api::LobbyFriendMatches(Friends[4], NoteQuery));
+}
+TEST(MobileSpectator, LobbyViewPopulationLatencyAndReverseKeepNoDataLast)
+{
+	auto pData = std::make_shared<QmServerListData>();
+	pData->m_Servers.push_back(MakeViewServer("10.0.0.1:8303", "Alpha", "MapA", "DDraceNetwork", "ddnet", 3));
+	pData->m_Servers.push_back(MakeViewServer("10.0.0.2:8303", "Beta", "MapB", "DDraceNetwork", "ddnet", 0));
+	pData->m_Servers.push_back(MakeViewServer("10.0.0.3:8303", "Gamma", "MapC", "DDraceNetwork", "ddnet", 8));
+
+	qm_spectator_api::SLobbyQuery Query;
+	Query.m_ServerSort = qm_spectator_api::ELobbyServerSort::PopulationLatency;
+	Query.m_Pings = {{"10.0.0.1:8303", 250}, {"10.0.0.2:8303", 10}, {"10.0.0.3:8303", 120}};
+
+	// 人数与延迟：有人优先，百毫秒档小者在前 => Gamma(1档) < Alpha(2档) < Beta(空服)。
+	EXPECT_LT(qm_spectator_api::LobbyServerCompare(pData->m_Servers[2].m_Info, pData->m_Servers[0].m_Info, Query), 0);
+	EXPECT_LT(qm_spectator_api::LobbyServerCompare(pData->m_Servers[0].m_Info, pData->m_Servers[1].m_Info, Query), 0);
+
+	// 反向 Ping：有效值顺序翻转，但无数据（Beta 未测，Gamma 已测无响应）仍沉底。
+	qm_spectator_api::SLobbyQuery ReversePing;
+	ReversePing.m_ServerSort = qm_spectator_api::ELobbyServerSort::Ping;
+	ReversePing.m_Reverse = true;
+	ReversePing.m_Pings = {{"10.0.0.1:8303", 10}, {"10.0.0.3:8303", -1}};
+	EXPECT_LT(qm_spectator_api::LobbyServerCompare(pData->m_Servers[0].m_Info, pData->m_Servers[2].m_Info, ReversePing), 0)
+		<< "有实测应始终排在无响应之前，反向也不例外";
+	EXPECT_GT(qm_spectator_api::LobbyServerCompare(pData->m_Servers[2].m_Info, pData->m_Servers[1].m_Info, ReversePing), 0)
+		<< "同为无数据时反向翻转人数键：人多的 Gamma 排在空服 Beta 之后，但两者仍在有实测者之后";
 }

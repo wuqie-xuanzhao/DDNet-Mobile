@@ -341,6 +341,8 @@ private fun LobbyApp(
 	var aboutRequest by rememberSaveable { mutableIntStateOf(0) }
 	var adminAddress by rememberSaveable { mutableStateOf<String?>(null) }
 	var query by rememberSaveable { mutableStateOf("") }
+	var friendSearch by rememberSaveable { mutableStateOf("") }
+	var friendFilterName by rememberSaveable { mutableStateOf("All") }
 	var selectedCommunity by rememberSaveable { mutableStateOf("all") }
 	var reloadToken by remember { mutableIntStateOf(0) }
 	var state by remember { mutableStateOf<LobbyState>(LobbyState.Loading) }
@@ -448,46 +450,49 @@ private fun LobbyApp(
 		withContext(Dispatchers.IO) { MapDifficultyCatalog.refresh(context.applicationContext) }
 	}
 	val communitiesById = remember(snapshot) { snapshot?.communities.orEmpty().associateBy { it.id } }
-	val filtered by produceState(emptyList<ServerInfo>(), snapshot, query, selectedCommunity, settings.onlyNonEmpty) {
-		val onlyNonEmpty = settings.onlyNonEmpty
-		val community = selectedCommunity
-		val search = query.trim()
-		val filteredServers = withContext(Dispatchers.Default) {
-			snapshot?.servers.orEmpty().filter { server ->
-				(!onlyNonEmpty || server.players > 0) &&
-					(community == "all" || server.communityId == community) && server.matchesLobbySearch(search)
-			}
-		}
-		awaitServerListIdle()
-		value = filteredServers
-	}
 	var populationSort by rememberSaveable { mutableStateOf(false) }
-	var reverseSort by rememberSaveable { mutableStateOf(false) }
-	val displayed by produceState(filtered, filtered, settings.sortByPing, populationSort, reverseSort) {
-		if(!populationSort && !settings.sortByPing) {
-			value = filtered
-			return@produceState
-		}
-		snapshotFlow { pings.toMap() }.collectLatest { measured ->
-			val sorted = withContext(Dispatchers.Default) {
-				val direction = if(reverseSort) -1 else 1
-				val order = if(populationSort) {
-					compareBy<ServerInfo> { (if(it.players > 0) 0 else 1) * direction }
-						.thenBy { (measured[it.address]?.div(100) ?: 0) * direction }
-						.thenBy { -it.players * direction }
-						.thenBy { (measured[it.address] ?: 0) * direction }
-				} else {
-					compareBy<ServerInfo> { (measured[it.address] ?: 0) * direction }
-						.thenByDescending { it.players }
-				}
-				filtered.sortedWith(compareBy<ServerInfo> { measured[it.address] == null }.then(order))
-			}
-			awaitServerListIdle()
-			value = sorted
-		}
+var reverseSort by rememberSaveable { mutableStateOf(false) }
+var lobbyView by remember { mutableStateOf<LobbyView?>(null) }
+suspend fun refreshLobbyView() {
+	val currentSnapshot = (state as? LobbyState.Ready)?.snapshot
+	val presenceKnown = (state as? LobbyState.Ready)?.takeUnless { it.cached } != null
+	val serverSort = when {
+		populationSort -> "population_latency"
+		settings.sortByPing -> "ping"
+		else -> "players"
 	}
-
-	LaunchedEffect(snapshot) {
+	val lastSeen = profiles.mapValues { it.value.lastSeen }.filterValues { it.isNotEmpty() }
+	val queryJson = LobbyRepository.buildLobbyQueryJson(
+		serverSearch = query,
+		serverCommunity = selectedCommunity,
+		onlyNonEmpty = settings.onlyNonEmpty,
+		serverSort = serverSort,
+		serverReverse = reverseSort,
+		pings = pings.toMap(),
+		friendSearch = friendSearch,
+		friendFilter = friendFilterName.lowercase(Locale.ROOT),
+		presenceKnown = presenceKnown,
+		friendLastSeen = lastSeen,
+	)
+	val body = withContext(Dispatchers.IO) {
+		SpectatorNative.replaceFriends(friends)
+		if(SpectatorNative.setLobbyQuery(queryJson) != 0) return@withContext null
+		SpectatorNative.lobbyView()
+	} ?: return
+	val decoded = withContext(Dispatchers.Default) { LobbyRepository.decodeView(body, MapDifficultyCatalog.cached(context)) }
+	lobbyView = decoded
+	if(currentSnapshot != null && selectedCommunity != "all" &&
+		currentSnapshot.communities.none { it.id == selectedCommunity }
+	) {
+		selectedCommunity = "all"
+		refreshLobbyView()
+	}
+}
+LaunchedEffect(state, query, selectedCommunity, settings.onlyNonEmpty, settings.sortByPing, populationSort, reverseSort, pings.toMap(), profiles, friends, friendSearch, friendFilterName) {
+	if((state as? LobbyState.Ready)?.snapshot == null) return@LaunchedEffect
+	refreshLobbyView()
+}
+LaunchedEffect(snapshot) {
 		if(snapshot != null && selectedCommunity != "all" &&
 			snapshot.communities.none { it.id == selectedCommunity }
 		) {
@@ -495,17 +500,26 @@ private fun LobbyApp(
 		}
 	}
 
-	val presenceMap by produceState(emptyMap<String, List<FriendPresence>>(), liveSnapshot, friends) {
-		val loaded = liveSnapshot
-		value = if(loaded == null) {
-			emptyMap()
-		} else withContext(Dispatchers.IO) {
-			if(SpectatorNative.replaceFriends(friends) != 0) {
-				emptyMap()
-			} else {
-				SpectatorNative.friendsSnapshot()?.let { decodeFriendPresence(it, loaded.servers) } ?: emptyMap()
+	// 在线服务器列表由 C++ 好友分组给出；此处仅按地址富化为完整服务器对象供渲染，
+	// 不再做匹配/分组/排序。
+	val presenceMap = remember(lobbyView, (state as? LobbyState.Ready)?.snapshot) {
+		val allServers = (state as? LobbyState.Ready)?.snapshot?.servers.orEmpty()
+		val byAddress = allServers.associateBy { it.address }
+		val result = LinkedHashMap<String, MutableList<FriendPresence>>()
+		for(group in lobbyView?.friendGroups.orEmpty()) {
+			for(friend in group.friends) {
+				val key = FriendEntry(name = friend.name, clan = friend.clan).key
+				for(entry in friend.servers) {
+					val server = byAddress[entry.address] ?: continue
+					val client = server.clients.firstOrNull {
+						it.name.equals(entry.clientName, ignoreCase = true) && it.clan.equals(entry.clientClan, ignoreCase = true)
+					} ?: server.clients.firstOrNull { it.name.equals(entry.clientName, ignoreCase = true) }
+						?: ServerClient(entry.clientName, entry.clientClan, "", -1, false, 0)
+					result.getOrPut(key) { ArrayList() } += FriendPresence(server.copy(pingMs = entry.pingMs), client)
+				}
 			}
 		}
+		result
 	}
 	val serversByAddress = remember(snapshot) { snapshot?.servers.orEmpty().associateBy { it.address } }
 	fun join(server: ServerInfo, target: ServerClient? = null) {
@@ -521,10 +535,10 @@ private fun LobbyApp(
 			clients = emptyList(), connectAddress = bookmark.address,
 		))
 	}
-	val pingAddresses = remember(currentTab, presenceMap, filtered, nearbyServers, favorites, recent, settings.sortByPing, populationSort) {
+	val pingAddresses = remember(currentTab, presenceMap, lobbyView, nearbyServers, favorites, recent, settings.sortByPing, populationSort) {
 		when(currentTab) {
 			LobbyTab.Servers -> (nearbyServers + favorites.map { it.key } + recent.map { it.key } +
-				(if(settings.sortByPing || populationSort) filtered else filtered.take(80)).map { it.address }).distinct()
+				(if(settings.sortByPing || populationSort) lobbyView?.servers.orEmpty() else lobbyView?.servers.orEmpty().take(80)).map { it.address }).distinct()
 			LobbyTab.Friends -> presenceMap.values.flatten().map { it.server.address }.distinct()
 			else -> emptyList()
 		}
@@ -683,7 +697,7 @@ private fun LobbyApp(
 					listState = serverListState,
 					refreshing = refreshing,
 					refreshError = refreshError,
-					servers = displayed,
+					servers = lobbyView?.servers.orEmpty(),
 					allServers = snapshot?.servers.orEmpty(),
 					populationSort = populationSort,
 					reverseSort = reverseSort,
@@ -735,8 +749,14 @@ private fun LobbyApp(
 					importing = importing,
 					importResult = importResult,
 					onImport = { importFriends.launch(arrayOf("*/*")) },
-					presenceMap = if(liveSnapshot != null) presenceMap else emptyMap(),
+					presenceMap = presenceMap,
 					presenceKnown = liveSnapshot != null,
+					friendGroups = lobbyView?.friendGroups.orEmpty(),
+					friendSearch = friendSearch,
+					onFriendSearchChange = { friendSearch = it },
+					friendFilterName = friendFilterName,
+					onFriendFilterChange = { friendFilterName = it },
+					onlineCount = lobbyView?.friendOnlineCount ?: 0,
 					profiles = profiles,
 					pings = pings,
 					onAddFriend = { name ->
@@ -820,24 +840,4 @@ private fun commitSpectatorSettings(settings: LobbySettings): LobbySettings {
 		hideHud = spectator.hideHud,
 		vsync = spectator.vsync,
 	)
-}
-
-internal fun decodeFriendPresence(body: String, servers: List<ServerInfo>): Map<String, List<FriendPresence>> {
-	val friends = org.json.JSONObject(body).optJSONArray("friends") ?: return emptyMap()
-	val byAddress = servers.associateBy { it.address }
-	val result = LinkedHashMap<String, MutableList<FriendPresence>>()
-	for(i in 0 until friends.length()) {
-		val item = friends.optJSONObject(i) ?: continue
-		if(item.optInt("online", 0) == 0) continue
-		val key = FriendEntry(name = item.optString("name"), clan = item.optString("clan")).key
-		val server = byAddress[item.optString("server_address")] ?: continue
-		val clientName = item.optString("client_name")
-		val clientClan = item.optString("client_clan")
-		val client = server.clients.firstOrNull {
-			it.name.equals(clientName, ignoreCase = true) && it.clan.equals(clientClan, ignoreCase = true)
-		} ?: server.clients.firstOrNull { it.name.equals(clientName, ignoreCase = true) }
-			?: ServerClient(clientName, clientClan, "", -1, false, 0)
-		result.getOrPut(key) { ArrayList() } += FriendPresence(server, client)
-	}
-	return result
 }

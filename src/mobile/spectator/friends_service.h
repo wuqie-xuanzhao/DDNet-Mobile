@@ -1,6 +1,7 @@
 #ifndef MOBILE_SPECTATOR_FRIENDS_SERVICE_H
 #define MOBILE_SPECTATOR_FRIENDS_SERVICE_H
 
+#include "lobby_view.h"
 #include "server_browser_service.h"
 #include "spectator_api.h"
 
@@ -19,6 +20,8 @@ public:
 		std::string m_Clan;
 		bool m_Pinned = false;
 		uint64_t m_Order = 0;
+		std::string m_Note;
+		std::string m_Category;
 	};
 
 	CQmFriendsService() = default;
@@ -30,6 +33,8 @@ public:
 	QmSpectatorStatus Refresh();
 
 	QmSpectatorStatus Snapshot(const std::shared_ptr<const CQmServerBrowserService::SData> &pData, bool Loading, QmSpectatorFriendsSnapshot *pOut) const;
+	// 折叠后的每位好友条目（同名多服逐台 server），不做分组排序，留给 lobby_view 统一规则处理。
+	std::vector<qm_spectator_api::SLobbyFriend> CollectFriends(const std::shared_ptr<const CQmServerBrowserService::SData> &pData) const;
 
 private:
 	static bool Matches(const SFriend &Friend, const CQmServerBrowserService::SClient &Client);

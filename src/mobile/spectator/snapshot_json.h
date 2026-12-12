@@ -16,6 +16,8 @@ namespace qm_spectator_api
 		std::string m_Name;
 		std::string m_Clan;
 		bool m_Pinned = false;
+		std::string m_Note;
+		std::string m_Category;
 	};
 
 	std::string BuildServerSnapshotJson(const QmServerListData *pData, bool Loading, uint64_t Revision);

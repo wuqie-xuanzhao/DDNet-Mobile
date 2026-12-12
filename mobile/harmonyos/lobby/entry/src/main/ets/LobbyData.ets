@@ -10,6 +10,7 @@ interface AbiClient {
 }
 
 interface AbiServer {
+  ping_ms?: number;
   address: string;
   connect_address: string;
   name: string;
@@ -89,6 +90,7 @@ export class LobbyServer {
   clientNames: string[];
   community: string;
   pingAddress: string;
+  pingMs: number = -2;
 
   constructor(address: string, name: string, map: string, mode: string, players: number,
     capacity: number, clients: LobbyClient[], community: string, pingAddress: string) {
@@ -158,13 +160,11 @@ export async function loadServers(): Promise<LobbyDirectory> {
     const snapshot = JSON.parse(session.serverBrowserSnapshot() as string) as AbiSnapshot;
     if (!snapshot.loading) {
       const result: LobbyServer[] = [];
-      const addresses = new Set<string>();
       for (const entry of snapshot.servers ?? []) {
         const name = entry.name.trim();
-        if (name.length === 0 || addresses.has(entry.address)) {
+        if (name.length === 0) {
           continue;
         }
-        addresses.add(entry.address);
         result.push(new LobbyServer(entry.connect_address || entry.address, name, entry.map,
           entry.game_type, Math.max(0, entry.players), Math.max(0, entry.max_players),
           parseClients(entry.clients), entry.community, entry.address));
@@ -174,37 +174,159 @@ export async function loadServers(): Promise<LobbyDirectory> {
       if (result.length === 0) {
         throw new Error('Server directory is empty');
       }
-      return { communities, servers: result.sort((a: LobbyServer, b: LobbyServer) =>
-        b.players - a.players || a.name.localeCompare(b.name)) };
+      return { communities, servers: result };
     }
     await new Promise<void>((resolve: () => void) => setTimeout(resolve, 150));
   }
   throw new Error('Server directory request timed out');
 }
 
-export async function loadFriendPresence(friends: string[], pinned: string[]): Promise<Map<string, string[]>> {
-  const result = new Map<string, string[]>();
-  const entries: AbiFriendEntry[] = friends.map((name: string): AbiFriendEntry =>
-    ({ name, clan: '', pinned: pinned.includes(name) }));
-  const status: number = session.friendsReplace(JSON.stringify(entries)) as number;
-  if (status !== 0) {
-    return result;
-  }
-  const snapshot = JSON.parse(session.friendsSnapshot() as string) as AbiFriendsSnapshot;
-  for (const friend of snapshot.friends ?? []) {
-    if (friend.online === 0 || friend.server_address.length === 0) {
-      continue;
-    }
-    const key = friend.name.toLowerCase();
-    const servers = result.get(key) ?? [];
-    if (!servers.includes(friend.server_address)) {
-      servers.push(friend.server_address);
-    }
-    result.set(key, servers);
-  }
-  return result;
+export interface LobbyViewFriendServer {
+  address: string;
+  clientName: string;
+  clientClan: string;
+  pingMs: number;
 }
 
+export interface LobbyViewFriend {
+  name: string;
+  clan: string;
+  pinned: boolean;
+  online: boolean;
+  lastSeen: string;
+  servers: LobbyViewFriendServer[];
+}
+
+export interface LobbyViewGroup {
+  key: string;
+  friends: LobbyViewFriend[];
+}
+
+export interface LobbyView {
+  servers: LobbyServer[];
+  friendGroups: LobbyViewGroup[];
+  friendOnlineCount: number;
+}
+
+interface AbiViewFriendServer {
+  address?: string;
+  client_name?: string;
+  client_clan?: string;
+  ping_ms?: number;
+}
+
+interface AbiViewFriend {
+  name?: string;
+  clan?: string;
+  pinned?: number;
+  online?: number;
+  last_seen?: string;
+  servers?: AbiViewFriendServer[];
+}
+
+interface AbiViewGroup {
+  key?: string;
+  friends?: AbiViewFriend[];
+}
+
+interface AbiView {
+  servers?: AbiServer[];
+  friend_groups?: AbiViewGroup[];
+  friend_online_count?: number;
+}
+
+export function parseLobbyView(raw: string): LobbyView {
+  const view = JSON.parse(raw) as AbiView;
+  const servers: LobbyServer[] = [];
+  for (const entry of view.servers ?? []) {
+    const name = entry.name.trim();
+    if (name.length === 0) {
+      continue;
+    }
+    const server = new LobbyServer(entry.connect_address || entry.address, name, entry.map,
+      entry.game_type, Math.max(0, entry.players), Math.max(0, entry.max_players),
+      parseClients(entry.clients), entry.community, entry.address);
+    server.pingMs = typeof entry.ping_ms === 'number' ? entry.ping_ms : -2;
+    servers.push(server);
+  }
+  const friendGroups: LobbyViewGroup[] = [];
+  for (const group of view.friend_groups ?? []) {
+    const key = typeof group.key === 'string' ? group.key : '';
+    if (key.length === 0) {
+      continue;
+    }
+    const friends: LobbyViewFriend[] = [];
+    for (const friend of group.friends ?? []) {
+      const serversInGroup: LobbyViewFriendServer[] = [];
+      for (const entry of friend.servers ?? []) {
+        const address = typeof entry.address === 'string' ? entry.address.trim() : '';
+        if (address.length === 0) {
+          continue;
+        }
+        serversInGroup.push({
+          address,
+          clientName: typeof entry.client_name === 'string' ? entry.client_name : '',
+          clientClan: typeof entry.client_clan === 'string' ? entry.client_clan : '',
+          pingMs: typeof entry.ping_ms === 'number' ? entry.ping_ms : -2
+        });
+      }
+      friends.push({
+        name: typeof friend.name === 'string' ? friend.name : '',
+        clan: typeof friend.clan === 'string' ? friend.clan : '',
+        pinned: friend.pinned !== 0,
+        online: friend.online !== 0,
+        lastSeen: typeof friend.last_seen === 'string' ? friend.last_seen : '',
+        servers: serversInGroup
+      });
+    }
+    friendGroups.push({ key, friends });
+  }
+  return {
+    servers,
+    friendGroups,
+    friendOnlineCount: typeof view.friend_online_count === 'number' ? view.friend_online_count : 0
+  };
+}
+
+export interface LobbyQueryInput {
+  serverSearch: string;
+  serverCommunity: string;
+  onlyNonEmpty: boolean;
+  serverSort: string;
+  pings: Map<string, number>;
+  friendSearch: string;
+  friendFilter: string;
+  presenceKnown: boolean;
+  friendLastSeen: Map<string, string>;
+}
+
+export function buildLobbyQueryJson(query: LobbyQueryInput): string {
+  const pings: Record<string, number> = {};
+  query.pings.forEach((value: number, key: string) => {
+    pings[key] = value;
+  });
+  const lastSeen: Record<string, string> = {};
+  query.friendLastSeen.forEach((value: string, key: string) => {
+    lastSeen[key] = value;
+  });
+  return JSON.stringify({
+    server_search: query.serverSearch,
+    server_community: query.serverCommunity,
+    only_non_empty: query.onlyNonEmpty,
+    server_sort: query.serverSort,
+    pings,
+    friend_search: query.friendSearch,
+    friend_filter: query.friendFilter,
+    presence_known: query.presenceKnown,
+    friend_last_seen: lastSeen
+  });
+}
+
+export function replaceFriends(friends: string[], pinned: string[]): number {
+  const entries: AbiFriendEntry[] = friends.map((name: string): AbiFriendEntry =>
+    ({ name, clan: '', pinned: pinned.includes(name) }));
+  return session.friendsReplace(JSON.stringify(entries)) as number;
+}
 export interface FriendProfile {
   name: string;
   lastSeen: string;

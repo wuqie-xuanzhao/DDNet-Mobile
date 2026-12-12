@@ -1,6 +1,7 @@
 #include "spectator_api.h"
 
 #include "friends_service.h"
+#include "lobby_view.h"
 #include "rcon_session.h"
 #include "server_browser_service.h"
 #include "snapshot_json.h"
@@ -35,6 +36,8 @@ struct QmSpectator
 	CQmRconSession Rcon;
 	CQmServerBrowserService ServerBrowser;
 	CQmFriendsService Friends;
+	mutable std::mutex LobbyQueryMutex;
+	qm_spectator_api::SLobbyQuery LobbyQuery;
 
 	uint32_t SpectateState = QM_SPECTATOR_SPECTATE_SESSION_STATE_IDLE;
 	uint32_t SpectateFlags = 0;
@@ -567,7 +570,7 @@ extern "C" QmSpectatorStatus qm_spectator_friends_replace(QmSpectator *p_self, c
 	Friends.reserve(Entries.size());
 	for(const qm_spectator_api::SQmFriendEntry &Entry : Entries)
 	{
-		Friends.push_back({Entry.m_Name, Entry.m_Clan, Entry.m_Pinned, 0});
+		Friends.push_back({Entry.m_Name, Entry.m_Clan, Entry.m_Pinned, 0, Entry.m_Note, Entry.m_Category});
 	}
 	return p_self->Friends.Replace(Friends);
 }
@@ -618,6 +621,36 @@ extern "C" QmSpectatorStatus qm_spectator_friends_command(QmSpectator *p_self, c
 	}
 }
 
+extern "C" QmSpectatorStatus qm_spectator_lobby_query_set_json(QmSpectator *p_self, const char *p_json)
+{
+	if(p_self == nullptr || p_json == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	const std::lock_guard<std::mutex> Lock(p_self->LobbyQueryMutex);
+	std::string Error;
+	return qm_spectator_api::ParseLobbyQueryJson(p_json, &p_self->LobbyQuery, &Error) ? QM_SPECTATOR_STATUS_OK : QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+}
+
+extern "C" QmSpectatorStatus qm_spectator_lobby_view_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length)
+{
+	if(p_self == nullptr || p_length == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	std::shared_ptr<const CQmServerBrowserService::SData> p_data;
+	bool Loading = false;
+	uint64_t Revision = 0;
+	p_self->ServerBrowser.SnapshotState(&p_data, &Loading, &Revision);
+	qm_spectator_api::SLobbyQuery Query;
+	{
+		const std::lock_guard<std::mutex> Lock(p_self->LobbyQueryMutex);
+		Query = p_self->LobbyQuery;
+	}
+	const std::vector<qm_spectator_api::SLobbyFriend> Friends = p_self->Friends.CollectFriends(p_data);
+	const std::string Json = qm_spectator_api::BuildLobbyViewJson(p_data.get(), Friends, Loading, Revision, Query);
+	return CopyJsonToBuffer(Json, p_out, capacity, p_length);
+}
 extern "C" QmSpectatorStatus qm_spectator_friends_add(QmSpectator *p_self, const char *p_name, const char *p_clan, uint32_t pinned)
 {
 	if(p_self == nullptr || !OptionalStringFits(p_name, 128) || !OptionalStringFits(p_clan, 64))

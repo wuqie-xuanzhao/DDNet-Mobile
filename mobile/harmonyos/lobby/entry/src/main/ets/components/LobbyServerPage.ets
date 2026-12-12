@@ -1,5 +1,5 @@
 import { LobbyCommunity, LobbyServer } from '../LobbyData';
-import { formatPing, summarizeFilters } from '../LobbyLogic';
+import { formatPingMs, summarizeFilters } from '../LobbyLogic';
 import { LobbyFilterSheet } from './LobbyFilterSheet';
 
 @Component
@@ -10,7 +10,7 @@ export struct LobbyServerPage {
   @Link sortByPing: boolean;
   @Prop servers: LobbyServer[] = [];
   @Prop communities: LobbyCommunity[] = [];
-  @Prop pings: Map<string, number> = new Map<string, number>();
+
   @Prop busy: boolean = false;
   @Prop failed: boolean = false;
   @Prop loaded: boolean = false;
@@ -38,8 +38,8 @@ export struct LobbyServerPage {
     return summarizeFilters(this.occupied, community, this.sortByPing);
   }
 
-  private pingLabel(address: string): string {
-    return formatPing(this.pings, address);
+  private pingLabel(server: LobbyServer): string {
+    return formatPingMs(server.pingMs);
   }
 
   @Builder
@@ -203,8 +203,8 @@ export struct LobbyServerPage {
                         this.onAdmin(server.pingAddress);
                       })
                     Blank()
-                    if (this.pingLabel(server.pingAddress).length > 0) {
-                      Text(this.pingLabel(server.pingAddress))
+                    if (this.pingLabel(server).length > 0) {
+                      Text(this.pingLabel(server))
                         .fontSize(12)
                         .fontColor($r('sys.color.ohos_id_color_text_secondary'))
                     }

@@ -3,9 +3,12 @@
 #include "server_list.h"
 #include "spectator_util.h"
 
+#include <base/str.h>
+
 #include <engine/external/json-parser/json.h>
 #include <engine/shared/json.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -125,9 +128,28 @@ std::string qm_spectator_api::BuildServerSnapshotJson(const QmServerListData *pD
 	Out.append("],\"servers\":[");
 	if(pData != nullptr)
 	{
-		for(size_t ServerIndex = 0; ServerIndex < pData->m_PublicServers.size(); ServerIndex++)
+		// 全量快照的默认顺序在 C++ 统一定义：人数降序、名称升序，三端不再各自本地排序。
+		std::vector<const QmSpectatorServerInfo *> OrderedServers;
+		OrderedServers.reserve(pData->m_PublicServers.size());
+		for(const QmSpectatorServerInfo &Server : pData->m_PublicServers)
 		{
-			const QmSpectatorServerInfo &Server = pData->m_PublicServers[ServerIndex];
+			OrderedServers.push_back(&Server);
+		}
+		std::stable_sort(OrderedServers.begin(), OrderedServers.end(), [](const QmSpectatorServerInfo *pLeft, const QmSpectatorServerInfo *pRight) {
+			if(pLeft->num_players != pRight->num_players)
+			{
+				return pLeft->num_players > pRight->num_players;
+			}
+			const int NameResult = str_utf8_comp_nocase(pLeft->name, pRight->name);
+			if(NameResult != 0)
+			{
+				return NameResult < 0;
+			}
+			return str_comp(pLeft->address, pRight->address) < 0;
+		});
+		for(size_t ServerIndex = 0; ServerIndex < OrderedServers.size(); ServerIndex++)
+		{
+			const QmSpectatorServerInfo &Server = *OrderedServers[ServerIndex];
 			if(ServerIndex != 0)
 			{
 				Out.push_back(',');
@@ -278,6 +300,10 @@ bool qm_spectator_api::ParseFriendsJson(const char *pJson, std::vector<SQmFriend
 		Parsed.m_Name = NameValue;
 		Parsed.m_Clan = ClanValue;
 		Parsed.m_Pinned = Pinned.type == json_boolean ? Pinned.u.boolean != 0 : false;
+		const json_value &Note = Entry["note"];
+		Parsed.m_Note = Note.type == json_string ? json_string_get(&Note) : "";
+		const json_value &Category = Entry["category"];
+		Parsed.m_Category = Category.type == json_string ? json_string_get(&Category) : "";
 		Entries.push_back(std::move(Parsed));
 	}
 	*pOut = std::move(Entries);

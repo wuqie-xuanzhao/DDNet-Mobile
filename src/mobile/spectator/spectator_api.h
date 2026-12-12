@@ -141,6 +141,7 @@ typedef struct QmSpectatorServerInfo
 	char location[128];
 	uint32_t num_players;
 	uint32_t max_players;
+	/* -2 = unmeasured, -1 = measured no-response, >= 0 = measured latency. */
 	int32_t ping_ms;
 	uint32_t flags;
 	/* Points into the handle's immutable snapshot storage and stays valid for
@@ -270,6 +271,15 @@ QmSpectatorStatus qm_spectator_friends_replace(QmSpectator *p_self, const char *
  * SET_PINNED: utf8_value = name, int_value != 0 or the pinned flag sets it.
  * Use the explicit functions below for clan-qualified entries. */
 QmSpectatorStatus qm_spectator_friends_command(QmSpectator *p_self, const QmSpectatorCommand *p_command);
+/* Unified lobby view: shells send the current query (search/community/sort/pings/friend filter)
+ * as JSON; the returned snapshot applies filtering, sorting, friend grouping and measured
+ * ping values in C++. Shells only render it. Keys: server_search, server_community,
+ * only_non_empty, server_sort (players|ping|population_latency), server_reverse, pings
+ * ({address: ms}, -1 = measured no-response), friend_search, friend_filter
+ * (all|online|offline), presence_known, friend_last_seen ({lowercase name: date}).
+ * Missing keys keep their previous values (partial update). */
+QmSpectatorStatus qm_spectator_lobby_query_set_json(QmSpectator *p_self, const char *p_json);
+QmSpectatorStatus qm_spectator_lobby_view_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
 QmSpectatorStatus qm_spectator_friends_add(QmSpectator *p_self, const char *p_name, const char *p_clan, uint32_t pinned);
 QmSpectatorStatus qm_spectator_friends_remove(QmSpectator *p_self, const char *p_name, const char *p_clan);
 QmSpectatorStatus qm_spectator_friends_set_pinned(QmSpectator *p_self, const char *p_name, const char *p_clan, uint32_t pinned);

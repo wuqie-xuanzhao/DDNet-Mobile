@@ -9,6 +9,7 @@
 #include <engine/shared/serverinfo.h>
 
 #include <algorithm>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <utility>
@@ -192,7 +193,7 @@ bool qm_spectator_api::ParseServerList(const std::string &Body, std::shared_ptr<
 		qm_spectator_api::CopyString(OutInfo.game_type, ParsedInfo.m_aGameType);
 		OutInfo.num_players = static_cast<uint32_t>((std::max)(0, ParsedInfo.m_NumPlayers));
 		OutInfo.max_players = static_cast<uint32_t>((std::max)(0, ParsedInfo.m_MaxPlayers));
-		OutInfo.ping_ms = -1;
+		OutInfo.ping_ms = -2;
 		OutInfo.flags = ParsedInfo.m_Passworded ? QM_SPECTATOR_SERVER_FLAG_PASSWORD : 0;
 
 		const json_value &Location = Server["location"];
@@ -251,6 +252,13 @@ bool qm_spectator_api::ParseServerList(const std::string &Body, std::shared_ptr<
 		}
 		OutInfo.client_count = static_cast<uint32_t>(ParsedServer.m_PublicClients.size());
 
+		const bool DuplicateAddress = std::any_of(pData->m_Servers.begin(), pData->m_Servers.end(), [&PreferredAddress](const QmServerListServer &Existing) {
+			return std::strcmp(Existing.m_Info.address, PreferredAddress.c_str()) == 0;
+		});
+		if(DuplicateAddress)
+		{
+			continue;
+		}
 		pData->m_Servers.push_back(std::move(ParsedServer));
 	}
 
@@ -283,6 +291,11 @@ bool qm_spectator_api::ParseServerList(const std::string &Body, std::shared_ptr<
 		if(Left.server_count != Right.server_count)
 		{
 			return Left.server_count > Right.server_count;
+		}
+		const int NameResult = str_comp(Left.name, Right.name);
+		if(NameResult != 0)
+		{
+			return NameResult < 0;
 		}
 		return str_comp(Left.id, Right.id) < 0;
 	});

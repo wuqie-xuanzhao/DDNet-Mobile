@@ -68,5 +68,6 @@ export const demoClose: () => void;
 export const gameStatus: () => GameStatusSnapshot;
 export const serverBrowserRefresh: () => number;
 export const serverBrowserSnapshot: () => string;
-export const friendsSnapshot: () => string;
+export const lobbyView: () => string;
+export const setLobbyQuery: (json: string) => number;
 export const friendsReplace: (json: string) => number;

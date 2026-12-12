@@ -821,23 +821,41 @@ static napi_value ServerBrowserSnapshot(napi_env Env, napi_callback_info Info)
 	return Result;
 }
 
-static napi_value FriendsSnapshot(napi_env Env, napi_callback_info Info)
+static napi_value LobbyView(napi_env Env, napi_callback_info Info)
 {
 	size_t Count = 0;
 	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
 	{
-		napi_throw_type_error(Env, nullptr, "friendsSnapshot takes no arguments");
+		napi_throw_type_error(Env, nullptr, "lobbyView takes no arguments");
 		return nullptr;
 	}
 	std::string Json;
-	if(!ReadSpectatorJson(RconSpectator(), qm_spectator_friends_snapshot_json, &Json))
+	if(!ReadSpectatorJson(RconSpectator(), qm_spectator_lobby_view_json, &Json))
 	{
-		napi_throw_error(Env, nullptr, "friend snapshot unavailable");
+		napi_throw_error(Env, nullptr, "lobby view unavailable");
 		return nullptr;
 	}
 	napi_value Result;
 	napi_create_string_utf8(Env, Json.c_str(), Json.size(), &Result);
 	return Result;
+}
+
+static napi_value LobbyQuerySet(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[1];
+	size_t Count = 1;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
+	{
+		napi_throw_type_error(Env, nullptr, "setLobbyQuery takes one JSON argument");
+		return nullptr;
+	}
+	std::string Json;
+	if(!GetStringArgument(Env, aArguments[0], &Json, 1024 * 1024))
+	{
+		napi_throw_range_error(Env, nullptr, "lobby query is too large");
+		return nullptr;
+	}
+	return MakeInt32(Env, qm_spectator_lobby_query_set_json(RconSpectator(), Json.c_str()));
 }
 
 static napi_value FriendsReplace(napi_env Env, napi_callback_info Info)
@@ -878,7 +896,8 @@ static napi_value RegisterSession(napi_env Env, napi_value Exports)
 		{"gameStatus", nullptr, GameStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"serverBrowserRefresh", nullptr, ServerBrowserRefresh, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"serverBrowserSnapshot", nullptr, ServerBrowserSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
-		{"friendsSnapshot", nullptr, FriendsSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"lobbyView", nullptr, LobbyView, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"setLobbyQuery", nullptr, LobbyQuerySet, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"friendsReplace", nullptr, FriendsReplace, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconConnect", nullptr, RconConnect, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconAuth", nullptr, RconAuth, nullptr, nullptr, nullptr, napi_default, nullptr},

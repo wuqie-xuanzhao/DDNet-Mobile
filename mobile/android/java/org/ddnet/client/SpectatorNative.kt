@@ -68,14 +68,19 @@ internal object SpectatorNative {
 				org.json.JSONObject()
 					.put("name", entry.name)
 					.put("clan", entry.clan)
-					.put("pinned", entry.pinned),
+					.put("pinned", entry.pinned)
+					.put("note", entry.note)
+					.put("category", entry.category),
 			)
 		}
 		return nativeFriendsReplace(handle, array.toString().toByteArray(Charsets.UTF_8))
 	}
 
-	fun friendsSnapshot(): String? =
-		nativeFriendsSnapshot(handle)?.toString(Charsets.UTF_8)
+	fun setLobbyQuery(json: String): Int =
+		nativeSpectatorLobbyQuerySet(handle, json.toByteArray(Charsets.UTF_8))
+
+	fun lobbyView(): String? =
+		nativeSpectatorLobbyView(handle)?.toString(Charsets.UTF_8)
 
 	@Synchronized
 	fun initializeSettings(autoSpectate: Boolean, hideHud: Boolean, vsync: Boolean): SpectatorSettingsSnapshot {
@@ -213,7 +218,8 @@ internal object SpectatorNative {
 	private external fun nativeLookupPlayer(name: ByteArray): ByteArray?
 	private external fun nativeServerBrowserRefresh(handle: Long): Int
 	private external fun nativeServerBrowserSnapshot(handle: Long): ByteArray?
-	private external fun nativeFriendsSnapshot(handle: Long): ByteArray?
+	private external fun nativeSpectatorLobbyQuerySet(handle: Long, json: ByteArray): Int
+	private external fun nativeSpectatorLobbyView(handle: Long): ByteArray?
 	private external fun nativeFriendsReplace(handle: Long, json: ByteArray): Int
 	private external fun nativeSpectatorDestroy(handle: Long)
 	private external fun nativeSpectatorSettingsInit(
