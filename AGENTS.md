@@ -163,7 +163,7 @@ iOS：
 ## 关键不变量
 
 - 观战端不打包服务端：保持 `SERVER=OFF`，不恢复 `ServerService`。
-- Android 不主动请求屏幕刷新率，由系统按设备上限与省电策略决定；`gfx_refresh_rate` 是独立渲染上限（0 表示不限帧），垂直同步单独配置。
+- Android 屏幕刷新率：`ClientActivity` 按设置向系统投票——设了渲染帧率上限时申请该档位、开垂直同步且无上限时申请设备最高档，两者都关才撤销申请交给系统省电选档；`gfx_refresh_rate` 是独立渲染上限（0 表示不限帧），垂直同步单独配置。
 - Android 保持 `LobbyActivity` + `ClientActivity` 两个 Activity、两个进程，不合并。
 - HarmonyOS 1.0 保持 `EntryAbility` + `GameAbility` 两个 Ability：SDL3 OHOS 后端在 `SDL_main` 返回后直接 `exit(rc)`，单 Ability 会导致退出游戏即杀大厅。
 - 断线或主动退出必须回到大厅；HUD `MENU`、返回键、游戏内菜单按钮只能走原生浮层，禁止 `CMenus` / `CEditor`。

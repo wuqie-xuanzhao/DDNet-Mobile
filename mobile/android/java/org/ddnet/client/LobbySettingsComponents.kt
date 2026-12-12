@@ -320,7 +320,7 @@ private fun SettingsListBody(
 			if(category == "观战帧率") item {
 				SectionCard("屏幕刷新与渲染") {
 					Text(
-						text = "屏幕刷新率跟随系统；游戏只限制引擎渲染帧率",
+						text = "开垂直同步时按屏幕最高刷新率运行；设上限后按上限运行", 
 						style = MaterialTheme.typography.bodySmall,
 						color = MaterialTheme.colorScheme.onSurfaceVariant,
 					)

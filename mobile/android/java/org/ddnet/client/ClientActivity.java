@@ -4,6 +4,8 @@ import android.app.AlertDialog;
 import android.content.*;
 import android.content.pm.ActivityInfo;
 import android.os.*;
+import android.view.Display;
+import android.view.Surface;
 import android.view.View;
 import android.view.WindowManager;
 import androidx.activity.result.ActivityResultRegistry;
@@ -35,6 +37,17 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 		}
 	};
 	private final Handler handler = new Handler(Looper.getMainLooper());
+	private float maxRefreshRate = 0f;
+	// 开垂直同步、或设了渲染帧率上限时，向系统申请对应刷新率档位；
+	// 两者都关则撤销申请（0），由系统按省电策略选档。浮层里改开关不需要
+	// 回调这边，定时同步一次即可跟上。
+	private final Runnable refreshRateVote = new Runnable() {
+		@Override
+		public void run() {
+			updateRefreshRateVote();
+			handler.postDelayed(this, 500);
+		}
+	};
 	private final Runnable connectionTimeout = () -> {
 		if(!sessionReady) {
 			nativeSpectatorMenuAction(2);
@@ -79,6 +92,37 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 			if(insets != null) publishWindowInsets(insets);
 		});
 		ViewCompat.requestApplyInsets(mLayout);
+		handler.post(refreshRateVote);
+	}
+
+	private float maxSupportedRefreshRate() {
+		if(maxRefreshRate <= 0f) {
+			Display display = getDisplay();
+			if(display != null) {
+				for(Display.Mode mode : display.getSupportedModes()) {
+					maxRefreshRate = Math.max(maxRefreshRate, mode.getRefreshRate());
+				}
+			}
+		}
+		return maxRefreshRate;
+	}
+
+	private void updateRefreshRateVote() {
+		if(mSurface == null || isFinishing() || isDestroyed()) return;
+		float rate = 0f;
+		int renderFps = nativeRenderFps();
+		if(renderFps > 0) {
+			rate = renderFps;
+		} else if((nativeQuickSettings() & (1 << 5)) != 0) {
+			rate = maxSupportedRefreshRate();
+		}
+		try {
+			Surface surface = mSurface.getHolder().getSurface();
+			if(surface != null && surface.isValid()) {
+				surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+			}
+		} catch(Exception ignored) {
+		}
 	}
 
 	private void publishWindowInsets(WindowInsetsCompat insets) {
@@ -231,6 +275,7 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 
 	@Override
 	protected void onDestroy() {
+		handler.removeCallbacks(refreshRateVote);
 		handler.removeCallbacksAndMessages(null);
 		closeSpectatorOverlay();
 		super.onDestroy();
