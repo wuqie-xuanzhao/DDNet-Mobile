@@ -393,6 +393,12 @@ void IosDisplayCutoutInsets(SDL_Window *pWindow, int *pLeft, int *pRight)
 	*pLeft = 0;
 	*pRight = 0;
 
+	// 键盘弹起时 SDL 把游戏视图上推、键盘盖住下半屏；此时渲染边距会露成
+	// 键盘上方的空带，所以键盘可见期间挖孔边距归零、画面铺满整宽。
+	// Swap() 每帧重查边距，变化时自动触发一次 GotResized。
+	if(SDL_ScreenKeyboardShown(pWindow))
+		return;
+
 	UIWindow *pUiWindow = (__bridge UIWindow *)SDL_GetPointerProperty(SDL_GetWindowProperties(pWindow), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, nullptr);
 	dbg_assert(pUiWindow != nil, "Failed to determine window information: %s", SDL_GetError());
 
