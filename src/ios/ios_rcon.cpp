@@ -70,7 +70,7 @@ int DDNetRconDisconnect(void *pHandle)
 }
 
 int DDNetRconSnapshot(void *pHandle, int *pState, int *pConnected, char *pAddress, int AddressCapacity,
-	char *pError, int ErrorCapacity)
+	char *pError, int ErrorCapacity, uint64_t *pRevision)
 {
 	QmSpectatorRconSessionSnapshot Snapshot{};
 	Snapshot.struct_size = sizeof(Snapshot);
@@ -81,6 +81,8 @@ int DDNetRconSnapshot(void *pHandle, int *pState, int *pConnected, char *pAddres
 		*pState = static_cast<int>(Snapshot.state);
 	if(pConnected != nullptr)
 		*pConnected = static_cast<int>(Snapshot.connected);
+	if(pRevision != nullptr)
+		*pRevision = Snapshot.revision;
 	CopyOut(Snapshot.server_address, pAddress, AddressCapacity);
 	CopyOut(Snapshot.last_error, pError, ErrorCapacity);
 	return 0;
@@ -129,7 +131,7 @@ int DDNetRconPlayers(void *pHandle, int *pCount, int *pComplete)
 }
 
 int DDNetRconPlayerAt(void *pHandle, int Index, int *pId, char *pName, int NameCapacity,
-	char *pAddress, int AddressCapacity, char *pClient, int ClientCapacity)
+	char *pAddress, int AddressCapacity, char *pClient, int ClientCapacity, int *pFlags)
 {
 	if(pHandle == nullptr || Index < 0 || static_cast<size_t>(Index) >= s_Players.size())
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
@@ -139,6 +141,8 @@ int DDNetRconPlayerAt(void *pHandle, int Index, int *pId, char *pName, int NameC
 	CopyOut(Player.name, pName, NameCapacity);
 	CopyOut(Player.address, pAddress, AddressCapacity);
 	CopyOut(Player.client, pClient, ClientCapacity);
+	if(pFlags != nullptr)
+		*pFlags = static_cast<int>(Player.flags);
 	return 0;
 }
 

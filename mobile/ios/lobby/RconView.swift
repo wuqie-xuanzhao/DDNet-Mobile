@@ -20,6 +20,7 @@ final class RconModel: ObservableObject {
         let name: String
         let address: String
         let client: String
+        let flags: Int
     }
 
     @Published var address: String
@@ -29,6 +30,7 @@ final class RconModel: ObservableObject {
     @Published var errorText = ""
     @Published var log: [String] = []
     @Published var players: [Player] = []
+    @Published var revision: UInt64 = 0
 
     private var handle: UnsafeMutableRawPointer?
     private var timer: Timer?
@@ -121,7 +123,9 @@ final class RconModel: ObservableObject {
         var newConnected: Int32 = 0
         var addressBuffer = [CChar](repeating: 0, count: 256)
         var errorBuffer = [CChar](repeating: 0, count: 256)
-        _ = DDNetRconSnapshot(handle, &newState, &newConnected, &addressBuffer, 256, &errorBuffer, 256)
+        var newRevision: UInt64 = 0
+        _ = DDNetRconSnapshot(handle, &newState, &newConnected, &addressBuffer, 256, &errorBuffer, 256, &newRevision)
+        revision = newRevision
         state = newState
         connected = newConnected != 0
         let message = String(cString: errorBuffer)
@@ -169,11 +173,13 @@ final class RconModel: ObservableObject {
             var name = [CChar](repeating: 0, count: 128)
             var address = [CChar](repeating: 0, count: 64)
             var client = [CChar](repeating: 0, count: 32)
-            guard DDNetRconPlayerAt(handle, Int32(index), &id, &name, 128, &address, 64, &client, 32) == 0 else {
+            var flags: Int32 = 0
+            guard DDNetRconPlayerAt(handle, Int32(index), &id, &name, 128, &address, 64, &client, 32, &flags) == 0 else {
                 continue
             }
             result.append(Player(id: Int(id), name: String(cString: name),
-                                 address: String(cString: address), client: String(cString: client)))
+                                 address: String(cString: address), client: String(cString: client),
+                                 flags: Int(flags)))
         }
         players = result
     }
@@ -262,6 +268,12 @@ struct RconView: View {
                                     .foregroundStyle(.secondary)
                                 Text(player.name)
                                 Spacer()
+                                if player.flags & 1 != 0 {
+                                    Image(systemName: "moon.zzz")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityLabel("挂机")
+                                }
                                 Text(player.address)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -332,6 +344,9 @@ private struct RconPlayerSheet: View {
                     LabeledContent("地址", value: player.address)
                     if !player.client.isEmpty {
                         LabeledContent("客户端", value: player.client)
+                    }
+                    if player.flags & 1 != 0 {
+                        LabeledContent("状态", value: "挂机")
                     }
                 }
                 Section("原因") {

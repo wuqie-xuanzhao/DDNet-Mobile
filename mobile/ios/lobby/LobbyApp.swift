@@ -2,11 +2,72 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-typealias EngineLaunch = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>, UnsafePointer<CChar>,
-    Int32, Bool, Bool, UnsafePointer<CChar>, UnsafePointer<CChar>, Int32, UnsafePointer<CChar>, Bool) -> Bool
+// Settings, ping and session organisation all go through the C ABI bridges
+// in EngineBridge.h; Swift only renders and forwards user intent.
+// Command/state literals below mirror spectator_api.h (QM_SPECTATOR_ABI_VERSION
+// = 2, SETTINGS commands 1...4, PING states 0...4).
+private let lobbyAbiExpectedVersion: Int32 = 2
 
-@_silgen_name("DDNetLobbyPing")
-private func nativePing(_ address: UnsafePointer<CChar>) -> Int32
+private func readLobbySettings() -> (frameRate: Int, autoSpectate: Bool, hideHud: Bool, vsync: Bool)? {
+    var frameRate: Int32 = 0
+    var autoSpectate: Int32 = 0
+    var hideHud: Int32 = 0
+    var vsync: Int32 = 0
+    var revision: UInt64 = 0
+    guard DDNetLobbySettingsSnapshot(&frameRate, &autoSpectate, &hideHud, &vsync, &revision) == 0 else { return nil }
+    return (Int(frameRate), autoSpectate != 0, hideHud != 0, vsync != 0)
+}
+
+private func applyLobbySetting(_ command: Int32, _ value: Int32) {
+    _ = DDNetLobbySettingsCommand(command, value)
+}
+
+private func lobbyPingOne(_ address: String) async -> Int {
+    await withCheckedContinuation { continuation in
+        DispatchQueue.global(qos: .utility).async {
+            let request = address.withCString { DDNetLobbyPingStart($0, 1200) }
+            guard let request else {
+                continuation.resume(returning: -1)
+                return
+            }
+            defer { DDNetLobbyPingDestroy(request) }
+            let deadline = Date().addingTimeInterval(2)
+            while Date() < deadline {
+                var state: Int32 = 0
+                var latency: Int32 = -1
+                if DDNetLobbyPingPoll(request, &state, &latency) != 0 {
+                    _ = DDNetLobbyPingCancel(request)
+                    continuation.resume(returning: -1)
+                    return
+                }
+                if state == 1 {
+                    continuation.resume(returning: Int(latency))
+                    return
+                }
+                if state != 0 {
+                    continuation.resume(returning: -1)
+                    return
+                }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            _ = DDNetLobbyPingCancel(request)
+            continuation.resume(returning: -1)
+        }
+    }
+}
+
+private func lookupLobbyPlayer(_ name: String) async -> String? {
+    await withCheckedContinuation { continuation in
+        DispatchQueue.global(qos: .utility).async {
+            var buffer = [CChar](repeating: 0, count: 129)
+            let status = buffer.withUnsafeMutableBufferPointer { pointer in
+                name.withCString { DDNetLobbyLookupPlayer($0, pointer.baseAddress, 129) }
+            }
+            let canonical = status == 0 ? String(cString: buffer) : ""
+            continuation.resume(returning: canonical.isEmpty ? nil : canonical)
+        }
+    }
+}
 
 @MainActor
 private func supportedFrameRates() -> [Int] {
@@ -17,35 +78,46 @@ private func supportedFrameRates() -> [Int] {
 @MainActor
 private final class LobbySession: ObservableObject {
     @Published var error: String?
+    @Published var abiMismatch = false
     @Published private(set) var demoRevision = 0
     private var pending = false
-    private let launch: EngineLaunch
 
-    init(launch: @escaping EngineLaunch) {
-        self.launch = launch
+    init() {
+        abiMismatch = DDNetLobbyAbiVersion() != lobbyAbiExpectedVersion
     }
 
-    func start(server: String = "", followName: String = "", demo: URL? = nil) {
+    func start(server: String = "", followName: String = "", followClan: String = "", demo: URL? = nil) {
         guard !pending else { return }
+        guard !abiMismatch else {
+            error = "观战组件版本不匹配，请更新应用。"
+            return
+        }
+        // Player name/clan and skin source stay platform-session parameters;
+        // frame rate, auto-spectate, hide-HUD and vsync are read from the ABI
+        // settings snapshot inside the bridge.
         let defaults = UserDefaults.standard
-        let rates = supportedFrameRates()
-        let savedRate = defaults.integer(forKey: "frameRate")
-        let rate = rates.contains(savedRate) ? savedRate : rates.first ?? 60
-        let auto = defaults.object(forKey: "autoSpectate") as? Bool ?? true
         let playerName = String((defaults.string(forKey: "playerName") ?? "").prefix(15))
         let playerClan = String((defaults.string(forKey: "playerClan") ?? "").prefix(11))
-        let skinSource = defaults.integer(forKey: "skinSource")
+        let skinSource = Int32(max(0, min(3, defaults.integer(forKey: "skinSource"))))
         let skinUrl = defaults.string(forKey: "skinUrl") ?? ""
-        let vsync = defaults.bool(forKey: "vsync")
-        let accepted = server.withCString { server in
-            followName.withCString { followName in
-                (demo?.path ?? "").withCString { demoPath in
-                    playerName.withCString { name in
-                        playerClan.withCString { clan in
-                            skinUrl.withCString { url in
-                                launch(server, followName, demoPath, Int32(rate), auto,
-                                       defaults.bool(forKey: "hideHud"), name, clan,
-                                       Int32(max(0, min(3, skinSource))), url, vsync)
+        let accepted: Bool
+        if let demo {
+            accepted = demo.path.withCString { path in
+                playerName.withCString { name in
+                    playerClan.withCString { clan in
+                        skinUrl.withCString { url in DDNetLobbyStartDemo(path, name, clan, skinSource, url) == 0 }
+                    }
+                }
+            }
+        } else {
+            accepted = server.withCString { server in
+                followName.withCString { followName in
+                    followClan.withCString { followClan in
+                        playerName.withCString { name in
+                            playerClan.withCString { clan in
+                                skinUrl.withCString { url in
+                                    DDNetLobbyStartSpectate(server, followName, followClan, name, clan, skinSource, url) == 0
+                                }
                             }
                         }
                     }
@@ -91,14 +163,17 @@ private struct LobbyRoot: View {
             .alert("观战", isPresented: Binding(get: { session.error != nil }, set: { if !$0 { session.error = nil } })) {
                 Button("好", role: .cancel) {}
             } message: { Text(session.error ?? "") }
+            .alert("版本不兼容", isPresented: $session.abiMismatch) {
+                Button("好", role: .cancel) {}
+            } message: { Text("观战组件版本与大厅不匹配，请更新应用后再试。") }
     }
 }
 
 private final class LobbyController: UIHostingController<LobbyRoot> {
     let session: LobbySession
 
-    init(launch: @escaping EngineLaunch) {
-        session = LobbySession(launch: launch)
+    init() {
+        session = LobbySession()
         super.init(rootView: LobbyRoot(session: session))
     }
 
@@ -109,9 +184,9 @@ private final class LobbyController: UIHostingController<LobbyRoot> {
 }
 
 @_cdecl("DDNetCreateLobby")
-func createLobby(_ launch: EngineLaunch) -> UnsafeMutableRawPointer {
+func createLobby() -> UnsafeMutableRawPointer {
     MainActor.assumeIsolated {
-        Unmanaged.passRetained(LobbyController(launch: launch)).toOpaque()
+        Unmanaged.passRetained(LobbyController()).toOpaque()
     }
 }
 
@@ -203,6 +278,7 @@ private struct CommunitySummary: Identifiable {
 }
 
 private struct LobbySnapshot: Decodable {
+    let revision: UInt64?
     let loading: Bool
     let communities: [LobbyCommunity]?
     let servers: [LobbyServer]?
@@ -225,6 +301,8 @@ private struct LobbyServer: Decodable {
     let players: Int
     let maxPlayers: Int
     let pingMs: Int?
+    let flags: Int?
+    let location: String?
     let clients: [LobbyClient]?
 }
 
@@ -255,6 +333,8 @@ private struct Server: Identifiable, Hashable {
     let community: String
     let pingAddress: String
     var pingMs: Int = -2
+    var flags: Int = 0
+    let location: String
 }
 
 private struct LobbyViewFriendServer: Decodable {
@@ -279,9 +359,18 @@ private struct LobbyFriendGroup: Decodable {
 }
 
 private struct LobbyView: Decodable {
+    let revision: UInt64?
+    let loading: Bool?
     let servers: [LobbyServer]?
     let friendGroups: [LobbyFriendGroup]?
     let friendOnlineCount: Int?
+}
+
+private func lobbyServerRevision() -> (revision: UInt64, loading: Bool)? {
+    var revision: UInt64 = 0
+    var loading: Int32 = 0
+    guard DDNetLobbyServerRevision(&revision, &loading) == 0 else { return nil }
+    return (revision, loading != 0)
 }
 
 private func lobbySnapshotData() throws -> Data {
@@ -344,7 +433,8 @@ private func lobbyViewServers(_ view: LobbyView) -> [Server] {
                                               colorBody: player.colorBody,
                                               colorFeet: player.colorFeet)
                       }, community: entry.community.isEmpty ? "other" : entry.community,
-                      pingAddress: entry.address, pingMs: entry.pingMs ?? -2)
+                      pingAddress: entry.address, pingMs: entry.pingMs ?? -2,
+                      flags: entry.flags ?? 0, location: entry.location ?? "")
     }
 }
 private struct ServerBrowser: View {
@@ -361,6 +451,14 @@ private struct ServerBrowser: View {
     @Binding var search: String
     @Binding var communities: [CommunitySummary]
     @State private var displayed: [Server] = []
+    @State private var lastServerRevision: UInt64?
+    @State private var lastViewRevision: UInt64?
+    @State private var lastViewFingerprint = ""
+
+    private var viewFingerprint: String {
+        let pingPart = pings.keys.sorted().map { "\($0)=\(pings[$0] ?? 0)" }.joined(separator: ",")
+        return [search, community, String(occupiedOnly), String(sortByPing), pingPart].joined(separator: "|")
+    }
 
     private func refreshView() {
         setLobbyQuery([
@@ -370,8 +468,17 @@ private struct ServerBrowser: View {
             "server_sort": sortByPing ? "ping" : "players",
             "pings": pings,
         ])
+        let fingerprint = viewFingerprint
+        // Revision short-circuit: unchanged server data + unchanged query
+        // skips the lobby-view rebuild; loading is still honoured by reload().
+        if lastViewFingerprint == fingerprint, let revision = lastViewRevision,
+           let current = lobbyServerRevision(), current.revision == revision {
+            return
+        }
         if let view = fetchLobbyView() {
             displayed = lobbyViewServers(view)
+            lastViewRevision = view.revision
+            lastViewFingerprint = fingerprint
         }
     }
 
@@ -446,6 +553,12 @@ private struct ServerBrowser: View {
                     LabeledContent("模式", value: server.mode.isEmpty ? "未知" : server.mode)
                     LabeledContent("在线", value: "\(server.players)")
                     LabeledContent("社区", value: communities.first { $0.id == server.community }?.name ?? server.community)
+                    if !server.location.isEmpty {
+                        LabeledContent("地区", value: server.location)
+                    }
+                    if server.flags & 1 != 0 {
+                        LabeledContent("密码", value: "需要")
+                    }
                     if server.pingMs >= 0 {
                         LabeledContent("延迟", value: "\(server.pingMs) ms")
                     } else if server.pingMs == -1 {
@@ -474,6 +587,14 @@ private struct ServerBrowser: View {
                 let decoder = JSONDecoder()
                 decoder.keyDecodingStrategy = .convertFromSnakeCase
                 let entries = try decoder.decode(LobbySnapshot.self, from: data)
+                // Revision short-circuit: still exit polling on loading, but
+                // skip rebuilding the list when the data revision is unchanged.
+                if let revision = entries.revision, revision == lastServerRevision, !servers.isEmpty {
+                    loaded = true
+                    error = false
+                    return
+                }
+                lastServerRevision = entries.revision
                 guard !entries.loading else {
                     try await Task.sleep(nanoseconds: 150_000_000)
                     continue
@@ -494,8 +615,11 @@ private struct ServerBrowser: View {
                                                           colorBody: player.colorBody,
                                                           colorFeet: player.colorFeet)
                                   }, community: entry.community.isEmpty ? "other" : entry.community,
-                                  pingAddress: entry.address)
+                                  pingAddress: entry.address,
+                                  flags: entry.flags ?? 0, location: entry.location ?? "")
                 }
+                // guard is after the short-circuit above: an unchanged
+                // revision keeps the previous non-empty list.
                 guard !servers.isEmpty else { throw URLError(.zeroByteResource) }
                 if !community.isEmpty && !servers.contains(where: { $0.community == community }) { community = "" }
                 error = false
@@ -513,23 +637,18 @@ private struct ServerBrowser: View {
 @MainActor
 private func loadLobbyPings(_ addresses: [String], into pings: Binding<[String: Int]>) async {
     let pending = addresses.filter { pings.wrappedValue[$0] == nil }
+    // ABI async ping (states 1=READY carries latency; 2/4 become -1 so the
+    // lobby view renders measured-no-response distinctly).
     for start in stride(from: 0, to: pending.count, by: 12) {
         guard !Task.isCancelled else { return }
         let batch = pending[start..<min(start + 12, pending.count)]
         let results = await withTaskGroup(of: (String, Int).self) { group in
             for address in batch {
-                group.addTask {
-                    let ping = await withCheckedContinuation { continuation in
-                        DispatchQueue.global(qos: .utility).async {
-                            continuation.resume(returning: address.withCString { Int(nativePing($0)) })
-                        }
-                    }
-                    return (address, ping)
-                }
+                group.addTask { (address, await lobbyPingOne(address)) }
             }
-            var results: [(String, Int)] = []
-            for await result in group { results.append(result) }
-            return results
+            var collected: [(String, Int)] = []
+            for await result in group { collected.append(result) }
+            return collected
         }
         guard !Task.isCancelled else { return }
         pings.wrappedValue.merge(results, uniquingKeysWith: { _, new in new })
@@ -586,10 +705,14 @@ private struct FriendList: View {
     @State private var search = ""
     @State private var name = ""
     @State private var adding = false
+    @State private var addError: String?
+    @State private var lookingUp = false
     @State private var importing = false
     @State private var importMessage: String?
     @State private var friendAddresses: [String: [String]] = [:]
     @State private var expandedFriends: Set<String> = []
+    @State private var lastFriendRevision: UInt64?
+    @State private var lastFriendFingerprint = ""
 
     private var friends: [String] { saved.split(separator: "\n").map(String.init) }
     private var pins: Set<String> { Set(savedPins.split(separator: "\n").map(String.init)) }
@@ -618,7 +741,16 @@ private struct FriendList: View {
             "friend_last_seen": lastSeenDates,
             "pings": pings,
         ])
+        let lastSeenPart = lastSeenDates.keys.sorted().map { "\($0)=\(lastSeenDates[$0] ?? "")" }.joined(separator: ",")
+        let pingPart = pings.keys.sorted().map { "\($0)=\(pings[$0] ?? 0)" }.joined(separator: ",")
+        let fingerprint = [saved, savedPins, search, filterName, String(directoryLoaded), lastSeenPart, pingPart].joined(separator: "|")
+        if lastFriendFingerprint == fingerprint, let revision = lastFriendRevision,
+           let current = lobbyServerRevision(), current.revision == revision {
+            return
+        }
         guard let view = fetchLobbyView() else { return }
+        lastFriendRevision = view.revision
+        lastFriendFingerprint = fingerprint
         friendGroups = view.friendGroups ?? []
         var addresses: [String: [String]] = [:]
         for group in friendGroups {
@@ -673,6 +805,8 @@ private struct FriendList: View {
             .labelStyle(.iconOnly)
             Button("添加好友", systemImage: "plus") {
                 name = ""
+                addError = nil
+                lookingUp = false
                 adding = true
             }
             .labelStyle(.iconOnly)
@@ -719,13 +853,37 @@ private struct FriendList: View {
         .alert("添加好友", isPresented: $adding) {
             TextField("玩家名", text: $name)
             Button("取消", role: .cancel) {}
-            Button("添加") {
+            Button(lookingUp ? "查询中…" : "添加") {
                 let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !value.isEmpty, !value.contains(where: \.isNewline),
-                   !friends.contains(where: { $0.caseInsensitiveCompare(value) == .orderedSame }) {
-                    saved = (friends + [value]).joined(separator: "\n")
+                guard !lookingUp, !value.isEmpty, !value.contains(where: \.isNewline) else { return }
+                lookingUp = true
+                addError = nil
+                Task {
+                    // Official exact-ID lookup through the ABI; only the
+                    // canonical player name it returns is stored.
+                    let canonical = await lookupLobbyPlayer(value)
+                    lookingUp = false
+                    guard let canonical, !canonical.isEmpty else {
+                        addError = "未找到该玩家，请检查玩家名后重试。"
+                        return
+                    }
+                    if friends.contains(where: { $0.caseInsensitiveCompare(canonical) == .orderedSame }) {
+                        addError = "该好友已在列表中"
+                        return
+                    }
+                    saved = (friends + [canonical]).joined(separator: "\n")
+                    adding = false
                 }
             }
+            .disabled(lookingUp)
+        }
+        .alert("添加好友", isPresented: Binding(
+            get: { addError != nil },
+            set: { if !$0 { addError = nil } }
+        )) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(addError ?? "")
         }
     }
 
@@ -848,10 +1006,10 @@ private struct FriendList: View {
                                 Text("上次在线 \(date)").font(.caption).foregroundStyle(.secondary)
                             }
                             if matches.count == 1, let server = matches.first {
-                                serverLink(server, friend: friend)
+                                serverLink(server, friend: friend, client: client)
                             } else if matches.count > 1, expandedFriends.contains(friend) {
                                 ForEach(matches) { server in
-                                    serverLink(server, friend: friend)
+                                    serverLink(server, friend: friend, client: client)
                                 }
                             }
                         }
@@ -874,9 +1032,9 @@ private struct FriendList: View {
         }
     }
 
-    private func serverLink(_ server: Server, friend: String) -> some View {
+    private func serverLink(_ server: Server, friend: String, client: ServerClient?) -> some View {
         Button {
-            session.start(server: server.id, followName: friend)
+            session.start(server: server.id, followName: friend, followClan: client?.clan ?? "")
         } label: {
             HStack {
                 Label(server.name, systemImage: "eye")
@@ -1019,10 +1177,13 @@ private struct LobbySettings: View {
     @AppStorage("occupiedOnly") private var occupiedOnly = true
     @AppStorage("sortByPing") private var sortByPing = false
     @AppStorage("pingCacheRevision") private var pingCacheRevision = 0
-    @AppStorage("frameRate") private var frameRate = 0
-    @AppStorage("autoSpectate") private var autoSpectate = true
-    @AppStorage("hideHud") private var hideHud = false
-    @AppStorage("vsync") private var vsync = false
+    // ABI settings are the single source of truth (commands 1...4 mirror
+    // QM_SPECTATOR_SETTINGS_COMMAND_SET_*); @State only mirrors the snapshot
+    // for rendering and forwards edits back through the bridge.
+    @State private var frameRate = 0
+    @State private var autoSpectate = true
+    @State private var hideHud = false
+    @State private var vsync = false
     @AppStorage("playerName") private var playerName = ""
     @AppStorage("playerClan") private var playerClan = ""
     @AppStorage("skinSource") private var skinSource = 0
@@ -1066,14 +1227,25 @@ private struct LobbySettings: View {
             }
             Section("观战") {
                 Toggle("进服自动切自由视角", isOn: $autoSpectate)
+                    .onChange(of: autoSpectate) { _, value in applyLobbySetting(2, value ? 1 : 0) }
                 Toggle("隐藏观战触控 HUD", isOn: $hideHud)
+                    .onChange(of: hideHud) { _, value in applyLobbySetting(3, value ? 1 : 0) }
                 Toggle("垂直同步", isOn: $vsync)
+                    .onChange(of: vsync) { _, value in applyLobbySetting(4, value ? 1 : 0) }
                 let rates = supportedFrameRates()
                 Picker("观战与回放帧率", selection: Binding(
                     get: { rates.contains(frameRate) ? frameRate : rates.first ?? 60 },
-                    set: { frameRate = $0 }
+                    set: { frameRate = $0; applyLobbySetting(1, Int32($0)) }
                 )) {
                     ForEach(rates, id: \.self) { rate in Text("\(rate) Hz").tag(rate) }
+                }
+            }
+            .onAppear {
+                if let seeded = readLobbySettings() {
+                    frameRate = seeded.frameRate
+                    autoSpectate = seeded.autoSpectate
+                    hideHud = seeded.hideHud
+                    vsync = seeded.vsync
                 }
             }
             Section("服务器") {
