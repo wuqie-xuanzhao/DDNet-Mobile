@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <mobile/spectator/friends_profile.h>
 #include <mobile/spectator/friends_service.h>
 #include <mobile/spectator/lobby_view.h>
 #include <mobile/spectator/rcon_status.h>
@@ -646,4 +647,97 @@ TEST(MobileSpectator, LobbyViewPopulationLatencyAndReverseKeepNoDataLast)
 		<< "有实测应始终排在无响应之前，反向也不例外";
 	EXPECT_GT(qm_spectator_api::LobbyServerCompare(pData->m_Servers[2].m_Info, pData->m_Servers[1].m_Info, ReversePing), 0)
 		<< "同为无数据时反向翻转人数键：人多的 Gamma 排在空服 Beta 之后，但两者仍在有实测者之后";
+}
+TEST(MobileSpectator, FriendProfileParsePicksLatestDateThenSeconds)
+{
+	// 同名多条：日期优先（2026-03-01 胜过同名异大小写与旧日期大秒数），
+	// 同日期日期再按 seconds_played 取大；异名条目不参与。
+	const std::string Body = R"({
+		"recent_player_info": [
+			{"name": "Alice", "last_seen": "2026-03-01", "seconds_played": 100,
+			 "skin_name": "  skin_a  ", "clan": "  ClanA ", "country": 56,
+			 "skin_color_body": 255, "skin_color_feet": "16711680"},
+			{"name": "alice", "last_seen": "2026-12-31", "seconds_played": 99999,
+			 "skin_name": "skin_wrong_case", "clan": "Wrong", "country": 1},
+			{"name": "Alice", "last_seen": "2026-03-01", "seconds_played": 200,
+			 "skin_name": "skin_b", "clan": "ClanB", "country": 7,
+			 "skin_color_body": "12345", "skin_color_feet": null},
+			{"name": "Alice", "last_seen": "2025-01-01", "seconds_played": 999999,
+			 "skin_name": "skin_old", "clan": "Old", "country": 1},
+			{"name": "Bob", "last_seen": "2027-01-01", "seconds_played": 999999,
+			 "skin_name": "skin_bob", "clan": "BobClan", "country": 1}
+		]
+	})";
+	QmSpectatorFriendProfile Profile{};
+	Profile.struct_size = sizeof(Profile);
+	Profile.abi_version = 99;
+	ASSERT_EQ(qm_spectator_api::ParseFriendProfileBody(Body, "Alice", &Profile), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Profile.struct_size, sizeof(Profile));
+	EXPECT_EQ(Profile.abi_version, 99u) << "纯解析不应回填";
+	EXPECT_STREQ(Profile.last_seen, "2026-03-01");
+	EXPECT_STREQ(Profile.skin_name, "skin_b");
+	EXPECT_STREQ(Profile.clan, "ClanB");
+	EXPECT_EQ(Profile.country, 7);
+	EXPECT_EQ(Profile.flags & 1u, 1u);
+	EXPECT_EQ(Profile.color_body, 12345);
+	EXPECT_EQ(Profile.flags & 2u, 0u) << "null 的 feet 不置位";
+	EXPECT_EQ(Profile.color_feet, 0);
+}
+
+TEST(MobileSpectator, FriendProfileParseInvalidDateAndMissingCountry)
+{
+	// 非法日期置空串但条目仍参与比较（空日期 < 合法日期）；
+	// country 缺失为 -1；字符串数字的 seconds 参与决胜；颜色缺失不置位。
+	const std::string Body = R"({
+		"recent_player_info": [
+			{"name": "Carol", "last_seen": "not-a-date", "seconds_played": "5000",
+			 "skin_name": "skin_bad_date"},
+			{"name": "Carol", "last_seen": "2024-02-03", "seconds_played": "10",
+			 "skin_name": "skin_ok", "clan": "  OkClan  ",
+			 "skin_color_body": null, "skin_color_feet": "42"}
+		]
+	})";
+	QmSpectatorFriendProfile Profile{};
+	Profile.struct_size = sizeof(Profile);
+	ASSERT_EQ(qm_spectator_api::ParseFriendProfileBody(Body, "Carol", &Profile), QM_SPECTATOR_STATUS_OK);
+	EXPECT_STREQ(Profile.last_seen, "2024-02-03");
+	EXPECT_STREQ(Profile.skin_name, "skin_ok");
+	EXPECT_STREQ(Profile.clan, "OkClan");
+	EXPECT_EQ(Profile.country, -1);
+	EXPECT_EQ(Profile.flags & 1u, 0u) << "null 的 body 不置位";
+	EXPECT_EQ(Profile.color_body, 0);
+	EXPECT_EQ(Profile.flags & 2u, 2u);
+	EXPECT_EQ(Profile.color_feet, 42);
+
+	// 只有非法日期的条目也能命中，last_seen 为空串，seconds 字符串决胜。
+	const std::string BadDateBody = R"({
+		"recent_player_info": [
+			{"name": "Dave", "last_seen": "2026/01/01", "seconds_played": 5,
+			 "skin_name": "skin_first"},
+			{"name": "Dave", "last_seen": "", "seconds_played": "50",
+			 "skin_name": "skin_second", "country": "33"}
+		]
+	})";
+	QmSpectatorFriendProfile BadDateProfile{};
+	BadDateProfile.struct_size = sizeof(BadDateProfile);
+	ASSERT_EQ(qm_spectator_api::ParseFriendProfileBody(BadDateBody, "Dave", &BadDateProfile), QM_SPECTATOR_STATUS_OK);
+	EXPECT_STREQ(BadDateProfile.last_seen, "");
+	EXPECT_STREQ(BadDateProfile.skin_name, "skin_second");
+	EXPECT_EQ(BadDateProfile.country, 33);
+}
+
+TEST(MobileSpectator, FriendProfileParseNotFoundAndInvalidBody)
+{
+	QmSpectatorFriendProfile Profile{};
+	Profile.struct_size = sizeof(Profile);
+	// 无同名候选、recent_player_info 缺失/非数组 -> NOT_FOUND 且不改输出。
+	EXPECT_EQ(qm_spectator_api::ParseFriendProfileBody(
+			  R"({"recent_player_info":[{"name":"Eve","last_seen":"2026-01-01"}]})", "Alice", &Profile),
+		QM_SPECTATOR_STATUS_NOT_FOUND);
+	EXPECT_EQ(qm_spectator_api::ParseFriendProfileBody(R"({})", "Alice", &Profile), QM_SPECTATOR_STATUS_NOT_FOUND);
+	EXPECT_EQ(qm_spectator_api::ParseFriendProfileBody(R"({"recent_player_info":{}})", "Alice", &Profile), QM_SPECTATOR_STATUS_NOT_FOUND);
+	// 根非对象 / 解析失败 -> INTERNAL_ERROR。
+	EXPECT_EQ(qm_spectator_api::ParseFriendProfileBody(R"([1,2,3])", "Alice", &Profile), QM_SPECTATOR_STATUS_INTERNAL_ERROR);
+	EXPECT_EQ(qm_spectator_api::ParseFriendProfileBody("not json", "Alice", &Profile), QM_SPECTATOR_STATUS_INTERNAL_ERROR);
+	EXPECT_EQ(qm_spectator_api::ParseFriendProfileBody("{}", "Alice", nullptr), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
 }

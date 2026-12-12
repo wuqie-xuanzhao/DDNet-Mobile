@@ -278,6 +278,22 @@ void qm_spectator_server_browser_ping_destroy(QmSpectatorPingRequest *p_request)
 /* Friends */
 /* Blocking exact-ID lookup against the official public DDNet player directory. Use a worker thread. */
 QmSpectatorStatus qm_spectator_friends_lookup_player(const char *p_name, char *p_out, uint32_t capacity);
+/* DDStats offline profile for one player (skin/clan/country/colors/last seen).
+ * Blocking; use a worker thread. flags bit0: has color_body; bit1: has color_feet. */
+typedef struct QmSpectatorFriendProfile
+{
+	uint32_t struct_size;
+	uint32_t abi_version;
+	uint32_t flags;
+	int32_t country; /* -1 unknown */
+	int32_t color_body;
+	int32_t color_feet;
+	char last_seen[16]; /* YYYY-MM-DD or empty */
+	char skin_name[256];
+	char clan[256];
+} QmSpectatorFriendProfile;
+
+QmSpectatorStatus qm_spectator_friends_fetch_profile(const char *p_name, QmSpectatorFriendProfile *p_out);
 QmSpectatorStatus qm_spectator_friends_snapshot(const QmSpectator *p_self, QmSpectatorFriendsSnapshot *p_out);
 QmSpectatorStatus qm_spectator_friends_snapshot_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
 /* Replaces the whole friend list with a JSON array of
