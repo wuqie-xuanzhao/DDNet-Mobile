@@ -20,6 +20,8 @@ export function friendServers(viewFriend: LobbyViewFriend, servers: LobbyServer[
       const enriched = new LobbyServer(server.address, server.name, server.map, server.mode,
         server.players, server.capacity, server.clients, server.community, server.pingAddress);
       enriched.pingMs = entry.pingMs;
+      enriched.flags = server.flags;
+      enriched.location = server.location;
       result.push(enriched);
     }
   }

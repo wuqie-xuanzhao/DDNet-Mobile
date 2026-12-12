@@ -11,6 +11,7 @@ interface AbiClient {
 
 interface AbiServer {
   ping_ms?: number;
+  flags?: number;
   address: string;
   connect_address: string;
   name: string;
@@ -31,6 +32,7 @@ interface AbiCommunity {
 }
 
 interface AbiSnapshot {
+  revision?: number;
   loading: boolean;
   communities?: AbiCommunity[];
   servers?: AbiServer[];
@@ -91,6 +93,8 @@ export class LobbyServer {
   community: string;
   pingAddress: string;
   pingMs: number = -2;
+  flags: number = 0;
+  location: string = '';
 
   constructor(address: string, name: string, map: string, mode: string, players: number,
     capacity: number, clients: LobbyClient[], community: string, pingAddress: string) {
@@ -150,14 +154,31 @@ function parseClients(clients: AbiClient[] | null | undefined): LobbyClient[] {
   return result;
 }
 
+// 上次已解析的服务器快照 revision；与新快照相等时跳过整表重组，
+// 但仍按 loading 继续轮询直至加载结束（见 docs/ABI 决策 #8）。
+let lastServerRevision: number | undefined;
+
 export async function loadServers(): Promise<LobbyDirectory> {
   const status: number = session.serverBrowserRefresh() as number;
   if (status !== 0) {
     throw new Error('Unable to refresh the server directory');
   }
+  lastServerRevision = undefined;
   const deadline = Date.now() + 30000;
   while (Date.now() < deadline) {
-    const snapshot = JSON.parse(session.serverBrowserSnapshot() as string) as AbiSnapshot;
+    const raw: string = session.serverBrowserSnapshot() as string;
+    // revision 短路：只读头部 revision/loading，相等且仍在加载时不做全表
+    // JSON.parse 与列表重组，继续轮询等 loading 变为 false 后再完整解析。
+    const header = /^\{"revision":(\d+),"loading":(true|false)/.exec(raw);
+    const revision: number | undefined = header !== null ? Number(header[1]) : undefined;
+    if (header !== null && revision !== undefined && header[2] === 'true' && revision === lastServerRevision) {
+      await new Promise<void>((resolve: () => void) => setTimeout(resolve, 150));
+      continue;
+    }
+    if (revision !== undefined) {
+      lastServerRevision = revision;
+    }
+    const snapshot = JSON.parse(raw) as AbiSnapshot;
     if (!snapshot.loading) {
       const result: LobbyServer[] = [];
       for (const entry of snapshot.servers ?? []) {
@@ -165,9 +186,13 @@ export async function loadServers(): Promise<LobbyDirectory> {
         if (name.length === 0) {
           continue;
         }
-        result.push(new LobbyServer(entry.connect_address || entry.address, name, entry.map,
+        const server = new LobbyServer(entry.connect_address || entry.address, name, entry.map,
           entry.game_type, Math.max(0, entry.players), Math.max(0, entry.max_players),
-          parseClients(entry.clients), entry.community, entry.address));
+          parseClients(entry.clients), entry.community, entry.address);
+        server.pingMs = typeof entry.ping_ms === 'number' ? entry.ping_ms : -2;
+        server.flags = typeof entry.flags === 'number' ? entry.flags : 0;
+        server.location = typeof entry.location === 'string' ? entry.location : '';
+        result.push(server);
       }
       const communities = (snapshot.communities ?? []).map((item: AbiCommunity): LobbyCommunity =>
         ({ id: item.id, name: item.name, servers: item.servers, players: item.players }));
@@ -203,6 +228,8 @@ export interface LobbyViewGroup {
 }
 
 export interface LobbyView {
+  revision: number;
+  loading: boolean;
   servers: LobbyServer[];
   friendGroups: LobbyViewGroup[];
   friendOnlineCount: number;
@@ -230,6 +257,8 @@ interface AbiViewGroup {
 }
 
 interface AbiView {
+  revision?: number;
+  loading?: boolean;
   servers?: AbiServer[];
   friend_groups?: AbiViewGroup[];
   friend_online_count?: number;
@@ -247,6 +276,8 @@ export function parseLobbyView(raw: string): LobbyView {
       entry.game_type, Math.max(0, entry.players), Math.max(0, entry.max_players),
       parseClients(entry.clients), entry.community, entry.address);
     server.pingMs = typeof entry.ping_ms === 'number' ? entry.ping_ms : -2;
+    server.flags = typeof entry.flags === 'number' ? entry.flags : 0;
+    server.location = typeof entry.location === 'string' ? entry.location : '';
     servers.push(server);
   }
   const friendGroups: LobbyViewGroup[] = [];
@@ -282,6 +313,8 @@ export function parseLobbyView(raw: string): LobbyView {
     friendGroups.push({ key, friends });
   }
   return {
+    revision: typeof view.revision === 'number' ? view.revision : -1,
+    loading: view.loading === true,
     servers,
     friendGroups,
     friendOnlineCount: typeof view.friend_online_count === 'number' ? view.friend_online_count : 0
@@ -428,6 +461,19 @@ function parseFriendProfile(body: string, name: string): FriendProfileResult {
   }
 }
 
+// 官方精确好友查询：转发 C ABI qm_spectator_friends_lookup_player，
+// 返回官方档案中的规范玩家名；查无此人返回空字符串，网络/内部错误抛错。
+export async function lookupPlayer(name: string): Promise<string> {
+  const player = name.trim();
+  if (player.length === 0) {
+    return '';
+  }
+  return session.lookupPlayer(player) as Promise<string>;
+}
+
+// TODO(ABI 收敛): DDStats 离线资料仍由本文件的 loadFriendProfile 直连
+// ddstats.tw；C++ 端尚无对应好友资料接口（仅 qm_spectator_friends_lookup_player
+// 提供官方精确名查询），待 C ABI 补资料接口后再收敛，壳内不得新造协议。
 export async function loadFriendProfile(name: string): Promise<FriendProfileResult> {
   const player = name.trim();
   if (player.length === 0) {

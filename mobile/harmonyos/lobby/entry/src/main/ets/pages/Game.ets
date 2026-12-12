@@ -115,7 +115,7 @@ struct Game {
   private poll(): void {
     if (!this.endHandled) {
       try {
-        const reason = session.consumeSessionEnd();
+        const reason: string | null = session.consumeSessionEnd() as string | null;
         if (reason !== null) {
           this.endHandled = true;
           this.loadingText = reason.length > 0 ? `已断开：${reason}` : '正在返回大厅…';

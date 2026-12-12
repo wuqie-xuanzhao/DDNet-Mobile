@@ -8,7 +8,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import session from 'libmain.so';
 import { buildLobbyQueryJson, FriendProfile, LobbyClient, LobbyCommunity, LobbyServer, LobbyView,
   LobbyViewFriend,
-  LobbyViewGroup, loadFriendProfile, loadServers, parseLobbyView, replaceFriends } from '../LobbyData';
+  LobbyViewGroup, loadFriendProfile, loadServers, lookupPlayer, parseLobbyView, replaceFriends } from '../LobbyData';
 import { migrateLegacyHistory,
   parseStoredProfiles, resolveFrameRate, roundRefreshRate } from '../LobbyLogic';
 import { LobbyFriendRow, LobbyFriendSectionHeader } from '../components/LobbyFriendRow';
@@ -83,6 +83,8 @@ struct Index {
   private loadingProfiles: boolean = false;
   private profilePending: boolean = false;
   private active: boolean = false;
+  private lastViewKey: string = '';
+  private addingFriend: boolean = false;
 
   aboutToAppear(): void {
     this.active = true;
@@ -117,6 +119,12 @@ struct Index {
       this.notify('无法读取本地数据');
     }
     this.applyAppearance();
+    if ((session.getAbiVersion() as number) !== 2) {
+      this.notify('大厅与引擎版本不匹配，请更新应用');
+      this.failed = true;
+      hilog.error(0, 'DDNet', 'Spectator ABI version mismatch: %{public}d', session.getAbiVersion() as number);
+      return;
+    }
     try {
       const screen = display.getDefaultDisplaySync();
       this.applyViewportSize(screen.width, screen.height);
@@ -465,7 +473,7 @@ struct Index {
     }
     const friendFilter = this.friendPresence === 1 ? 'online' : this.friendPresence === 2 ? 'offline' : 'all';
     replaceFriends(this.friends, this.pinnedFriends);
-    const status = session.setLobbyQuery(buildLobbyQueryJson({
+    const queryJson: string = buildLobbyQueryJson({
       serverSearch: this.query,
       serverCommunity: selected,
       onlyNonEmpty: this.occupied,
@@ -475,12 +483,25 @@ struct Index {
       friendFilter,
       presenceKnown: this.loaded,
       friendLastSeen: lastSeen
-    })) as number;
+    });
+    const status = session.setLobbyQuery(queryJson) as number;
     if (status !== 0 || generation !== this.viewGeneration) {
       return;
     }
     try {
-      const view: LobbyView = parseLobbyView(session.lobbyView() as string);
+      const raw: string = session.lobbyView() as string;
+      // revision 短路：大厅视图 revision 只覆盖服务器状态，查询条件变化
+      // 不会令其递增，故短路键须含本次 queryJson；键相等才跳过整表解析与
+      // 列表重组。只取头部 revision 避免为判断而全表 JSON.parse。
+      const header = /^\{"revision":(\d+),"loading":(true|false)/.exec(raw);
+      const viewKey = header !== null ? `${header[1]}|${queryJson}|${this.friends.join('\n')}|${this.pinnedFriends.join('\n')}` : '';
+      if (viewKey.length > 0 && viewKey === this.lastViewKey) {
+        return;
+      }
+      const view: LobbyView = parseLobbyView(raw);
+      if (viewKey.length > 0) {
+        this.lastViewKey = viewKey;
+      }
       this.displayedServers = view.servers;
       this.friendGroups = view.friendGroups;
       const addresses = new Map<string, string[]>();
@@ -717,14 +738,30 @@ struct Index {
     }
   }
 
-  private addFriend(): void {
+  private async addFriend(): Promise<void> {
     const name = this.name.trim();
-    if (name.length === 0 || /[\r\n]/.test(name) ||
+    if (name.length === 0 || /[\r\n]/.test(name) || this.addingFriend ||
       this.friends.some((friend: string) => friend.toLowerCase() === name.toLowerCase())) {
       return;
     }
-    this.saveFriends([...this.friends, name]);
-    this.name = '';
+    this.addingFriend = true;
+    try {
+      const canonical: string = await lookupPlayer(name);
+      if (canonical.length === 0) {
+        this.notify('未找到该玩家');
+        return;
+      }
+      if (this.friends.some((friend: string) => friend.toLowerCase() === canonical.toLowerCase())) {
+        this.notify('已经是好友');
+        return;
+      }
+      await this.saveFriends([...this.friends, canonical]);
+      this.name = '';
+    } catch {
+      this.notify('无法查询该玩家，请稍后重试');
+    } finally {
+      this.addingFriend = false;
+    }
   }
 
   private async setOccupied(value: boolean): Promise<void> {
@@ -1055,11 +1092,11 @@ struct Index {
           .height(44)
           .backgroundColor($r('sys.color.ohos_id_color_card_bg'))
           .onChange((value: string) => { this.name = value; })
-          .onSubmit(() => { this.addFriend(); })
+          .onSubmit(() => { void this.addFriend(); })
         Button('添加')
           .height(44)
           .enabled(this.name.trim().length > 0)
-          .onClick(() => { this.addFriend(); })
+          .onClick(() => { void this.addFriend(); })
       }
       if (this.loaded && this.friends.length > 0) {
         Row({ space: 8 }) {

@@ -113,6 +113,20 @@ static napi_value MakeInt32(napi_env Env, int32_t Value)
 	return Result;
 }
 
+static napi_value GetAbiVersion(napi_env Env, napi_callback_info Info)
+{
+	size_t Count = 0;
+	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
+	{
+		napi_throw_type_error(Env, nullptr, "Expected no arguments");
+		return nullptr;
+	}
+	QmSpectatorVersion Version{};
+	Version.struct_size = sizeof(Version);
+	const QmSpectatorStatus Status = qm_spectator_get_version(&Version);
+	return MakeInt32(Env, Status == QM_SPECTATOR_STATUS_OK ? static_cast<int32_t>(Version.abi_version) : 0);
+}
+
 static napi_value RconConnect(napi_env Env, napi_callback_info Info)
 {
 	napi_value aArguments[2];
@@ -521,6 +535,72 @@ static napi_value PingServer(napi_env Env, napi_callback_info Info)
 	return Promise;
 }
 
+struct CLookupPlayerWork
+{
+	char m_aName[129] = {};
+	char m_aResult[129] = {};
+	int m_Status = QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	napi_deferred m_Deferred = nullptr;
+	napi_async_work m_Work = nullptr;
+};
+
+// qm_spectator_friends_lookup_player is blocking network I/O, so it runs on
+// an async work item like PingServer instead of the JS thread. Resolves with
+// the canonical player name, resolves with "" when not found, and rejects
+// on network/internal errors.
+static napi_value LookupPlayer(napi_env Env, napi_callback_info Info)
+{
+	auto pWork = std::make_unique<CLookupPlayerWork>();
+	napi_value aArguments[1];
+	size_t Count = 1;
+	napi_value Promise, Name;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1 ||
+		napi_get_value_string_utf8(Env, aArguments[0], nullptr, 0, &Count) != napi_ok || Count >= sizeof(pWork->m_aName) ||
+		napi_get_value_string_utf8(Env, aArguments[0], pWork->m_aName, sizeof(pWork->m_aName), &Count) != napi_ok || Count == 0)
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid player name");
+		return nullptr;
+	}
+	if(napi_create_promise(Env, &pWork->m_Deferred, &Promise) != napi_ok ||
+		napi_create_string_utf8(Env, "LobbyLookupPlayer", NAPI_AUTO_LENGTH, &Name) != napi_ok ||
+		napi_create_async_work(Env, nullptr, Name, [](napi_env, void *pData) {
+			auto *pRequest = static_cast<CLookupPlayerWork *>(pData);
+			pRequest->m_Status = static_cast<int>(qm_spectator_friends_lookup_player(pRequest->m_aName, pRequest->m_aResult, sizeof(pRequest->m_aResult))); }, [](napi_env CallbackEnv, napi_status WorkStatus, void *pData) {
+			std::unique_ptr<CLookupPlayerWork> pRequest(static_cast<CLookupPlayerWork *>(pData));
+			if(WorkStatus == napi_ok && pRequest->m_Status == QM_SPECTATOR_STATUS_OK)
+			{
+				napi_value Result;
+				napi_create_string_utf8(CallbackEnv, pRequest->m_aResult, NAPI_AUTO_LENGTH, &Result);
+				napi_resolve_deferred(CallbackEnv, pRequest->m_Deferred, Result);
+			}
+			else if(WorkStatus == napi_ok && pRequest->m_Status == QM_SPECTATOR_STATUS_NOT_FOUND)
+			{
+				napi_value Result;
+				napi_create_string_utf8(CallbackEnv, "", 0, &Result);
+				napi_resolve_deferred(CallbackEnv, pRequest->m_Deferred, Result);
+			}
+			else
+			{
+				napi_value Error, Code;
+				napi_create_string_utf8(CallbackEnv, "player lookup failed", NAPI_AUTO_LENGTH, &Code);
+				napi_create_error(CallbackEnv, nullptr, Code, &Error);
+				napi_reject_deferred(CallbackEnv, pRequest->m_Deferred, Error);
+			}
+			napi_delete_async_work(CallbackEnv, pRequest->m_Work); }, pWork.get(), &pWork->m_Work) != napi_ok)
+	{
+		napi_throw_error(Env, nullptr, "Could not create player lookup request");
+		return nullptr;
+	}
+	if(napi_queue_async_work(Env, pWork->m_Work) != napi_ok)
+	{
+		napi_delete_async_work(Env, pWork->m_Work);
+		napi_throw_error(Env, nullptr, "Could not schedule player lookup request");
+		return nullptr;
+	}
+	pWork.release();
+	return Promise;
+}
+
 static napi_value ConsumeSpectatorMenuRequest(napi_env Env, napi_callback_info Info)
 {
 	size_t Count = 0;
@@ -881,6 +961,8 @@ static napi_value RegisterSession(napi_env Env, napi_value Exports)
 	const napi_property_descriptor aDescriptors[] = {
 		{"prepareSession", nullptr, PrepareSession, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"pingServer", nullptr, PingServer, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"getAbiVersion", nullptr, GetAbiVersion, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"lookupPlayer", nullptr, LookupPlayer, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"consumeSpectatorMenuRequest", nullptr, ConsumeSpectatorMenuRequest, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"spectatorMenuAction", nullptr, SpectatorMenuAction, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"spectatorMenuServerAddress", nullptr, SpectatorMenuServerAddress, nullptr, nullptr, nullptr, napi_default, nullptr},

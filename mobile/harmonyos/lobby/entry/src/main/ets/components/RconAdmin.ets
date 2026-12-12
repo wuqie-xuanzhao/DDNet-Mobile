@@ -229,7 +229,7 @@ export struct RconAdmin {
     this.authStartedAt = 0;
     this.stateCode = STATE_CONNECTING;
     try {
-      const status = session.rconConnect(target, 5000);
+      const status: number = session.rconConnect(target, 5000) as number;
       if (status !== 0) {
         this.busy = false;
         this.joinStartedAt = 0;
@@ -276,7 +276,7 @@ export struct RconAdmin {
       if (snapshot.state === STATE_READY && !this.authSent) {
         this.authSent = true;
         this.authStartedAt = now;
-        const status = session.rconAuth('', this.password);
+        const status: number = session.rconAuth('', this.password) as number;
         if (status !== RCON_OK) {
           this.busy = false;
           this.authStartedAt = 0;
@@ -305,7 +305,7 @@ export struct RconAdmin {
         if (!this.samePlayers(this.players, latest)) {
           this.players = latest;
         }
-        const complete = session.rconPlayersComplete();
+        const complete: boolean = session.rconPlayersComplete() as boolean;
         if (complete !== this.playersComplete) {
           this.playersComplete = complete;
         }
@@ -333,7 +333,7 @@ export struct RconAdmin {
           }
         }
       }
-      const chunk = session.rconPollLog(8192);
+      const chunk: string = session.rconPollLog(8192) as string;
       if (chunk.length > 0) {
         this.appendLog(chunk);
       }
@@ -425,7 +425,7 @@ export struct RconAdmin {
       return;
     }
     try {
-      const status = session.rconExecute(text);
+      const status: number = session.rconExecute(text) as number;
       this.actionMessage = status === RCON_OK ? `已发送：${text}` :
         `发送失败：${this.rconResultLabel(status)}`;
       if (status === RCON_OK) {
@@ -457,7 +457,7 @@ export struct RconAdmin {
     this.actionBusy = true;
     this.actionError = '';
     try {
-      const status = session.rconExecute(text);
+      const status: number = session.rconExecute(text) as number;
       if (status === RCON_OK) {
         this.actionMessage = label;
         this.sheetOpen = false;
