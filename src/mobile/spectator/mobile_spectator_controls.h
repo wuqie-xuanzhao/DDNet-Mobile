@@ -1,6 +1,8 @@
 #ifndef MOBILE_SPECTATOR_MOBILE_SPECTATOR_CONTROLS_H
 #define MOBILE_SPECTATOR_MOBILE_SPECTATOR_CONTROLS_H
 
+#include "mobile_touch_rules.h"
+
 #include <base/detect.h>
 #include <base/vmath.h>
 
@@ -9,8 +11,6 @@
 #include <generated/protocol.h>
 
 #include <game/client/ui_rect.h>
-
-#include "mobile_touch_rules.h"
 
 #include <algorithm>
 #include <array>

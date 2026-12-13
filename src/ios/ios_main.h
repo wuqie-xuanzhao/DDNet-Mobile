@@ -6,7 +6,6 @@
 #include <mobile/spectator/spectator_api.h>
 
 #include <cstdint>
-
 #include <string>
 #if !defined(CONF_PLATFORM_IOS)
 #error "This header should only be included when compiling for iOS"
