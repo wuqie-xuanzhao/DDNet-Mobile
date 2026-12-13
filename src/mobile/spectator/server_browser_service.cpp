@@ -165,6 +165,56 @@ void CQmServerBrowserService::SnapshotState(std::shared_ptr<const SData> *ppData
 	}
 }
 
+void CQmServerBrowserService::SetOnDataUpdated(std::function<void(const std::shared_ptr<const SData> &)> Callback)
+{
+	const std::lock_guard<std::mutex> Lock(m_Mutex);
+	m_OnDataUpdated = std::move(Callback);
+}
+
+bool CQmServerBrowserService::SetCacheDir(const char *pCacheDir)
+{
+	if(pCacheDir == nullptr || pCacheDir[0] == '\0')
+	{
+		return false;
+	}
+	std::string Path(pCacheDir);
+	while(Path.size() > 1 && (Path.back() == '/' || Path.back() == '\\'))
+	{
+		Path.pop_back();
+	}
+	const std::string CaBundlePath = qm_spectator_api::CaBundlePathForCacheDir(Path);
+	Path.append("/server-list-cache.json");
+
+	std::string Body;
+	std::shared_ptr<SData> CachedData;
+	std::string Ignored;
+	if(qm_spectator_api::ReadFileBounded(Path, MAX_RESPONSE_SIZE, &Body))
+	{
+		qm_spectator_api::ParseServerList(Body, &CachedData, &Ignored);
+	}
+
+	std::shared_ptr<const SData> Published;
+	std::function<void(const std::shared_ptr<const SData> &)> Callback;
+	{
+		const std::lock_guard<std::mutex> Lock(m_Mutex);
+		m_CacheFile = Path;
+		m_CaBundlePath = CaBundlePath;
+		if(CachedData && !m_Data)
+		{
+			CachedData->m_Revision = ++m_DataRevision;
+			m_Data = CachedData;
+			m_StateRevision++;
+			Published = m_Data;
+			Callback = m_OnDataUpdated;
+		}
+	}
+	if(Callback && Published)
+	{
+		Callback(Published);
+	}
+	return true;
+}
+
 void CQmServerBrowserService::Run()
 {
 	for(;;)
@@ -184,6 +234,7 @@ void CQmServerBrowserService::Run()
 
 		bool Success = false;
 		std::shared_ptr<SData> NewData;
+		std::string SuccessBody;
 		std::string Error;
 		for(int Attempt = 0; Attempt < MAX_ATTEMPTS && !m_Shutdown.load(std::memory_order_acquire); Attempt++)
 		{
@@ -192,6 +243,7 @@ void CQmServerBrowserService::Run()
 			{
 				if(qm_spectator_api::ParseServerList(Body, &NewData, &Error))
 				{
+					SuccessBody = std::move(Body);
 					Success = true;
 					break;
 				}
@@ -206,6 +258,9 @@ void CQmServerBrowserService::Run()
 			}
 		}
 
+		std::shared_ptr<const SData> UpdatedData;
+		std::function<void(const std::shared_ptr<const SData> &)> Callback;
+		std::string CacheFile;
 		{
 			const std::lock_guard<std::mutex> Lock(m_Mutex);
 			if(m_Shutdown.load(std::memory_order_acquire))
@@ -217,6 +272,9 @@ void CQmServerBrowserService::Run()
 			{
 				NewData->m_Revision = ++m_DataRevision;
 				m_Data = std::move(NewData);
+				UpdatedData = m_Data;
+				Callback = m_OnDataUpdated;
+				CacheFile = m_CacheFile;
 				m_LastError.clear();
 			}
 			else
@@ -230,27 +288,35 @@ void CQmServerBrowserService::Run()
 			}
 			m_StateRevision++;
 		}
+		if(!CacheFile.empty() && !SuccessBody.empty())
+		{
+			qm_spectator_api::WriteFileAtomic(CacheFile, SuccessBody);
+		}
+		if(Callback && UpdatedData)
+		{
+			Callback(UpdatedData);
+		}
 	}
 }
 
 bool CQmServerBrowserService::Fetch(std::string *pBody, std::string *pError)
 {
-	return qm_spectator_api::FetchServerList(&m_Cancel, pBody, pError);
+	return qm_spectator_api::FetchServerList(&m_Cancel, m_CaBundlePath.c_str(), pBody, pError);
 }
 
-bool qm_spectator_api::FetchServerList(const std::atomic<bool> *pCancel, std::string *pBody, std::string *pError)
+bool qm_spectator_api::FetchServerList(const std::atomic<bool> *pCancel, const char *pCaBundlePath, std::string *pBody, std::string *pError)
 {
 	for(const char *pUrl : SERVER_LIST_URLS)
 	{
 		if(pCancel && pCancel->load(std::memory_order_acquire))
 			break;
-		if(FetchJson(pUrl, MAX_RESPONSE_SIZE, 5000, pCancel, pBody, pError))
+		if(FetchJson(pUrl, MAX_RESPONSE_SIZE, 5000, pCancel, pCaBundlePath, pBody, pError))
 			return true;
 	}
 	return false;
 }
 
-bool qm_spectator_api::FetchJson(const char *pUrl, size_t Limit, long TimeoutMs, const std::atomic<bool> *pCancel, std::string *pBody, std::string *pError)
+bool qm_spectator_api::FetchJson(const char *pUrl, size_t Limit, long TimeoutMs, const std::atomic<bool> *pCancel, const char *pCaBundlePath, std::string *pBody, std::string *pError)
 {
 	pBody->clear();
 #if defined(CONF_PLATFORM_EMSCRIPTEN)
@@ -291,6 +357,19 @@ bool qm_spectator_api::FetchJson(const char *pUrl, size_t Limit, long TimeoutMs,
 	curl_easy_setopt(pCurl, CURLOPT_SSL_VERIFYHOST, 2L);
 #if defined(CONF_PLATFORM_ANDROID)
 	curl_easy_setopt(pCurl, CURLOPT_CAPATH, "/system/etc/security/cacerts");
+#endif
+	const std::string EffectiveCaBundlePath = (pCaBundlePath != nullptr && pCaBundlePath[0] != '\0') ? pCaBundlePath : qm_spectator_api::GlobalCaBundlePath();
+	if(!EffectiveCaBundlePath.empty())
+	{
+		curl_easy_setopt(pCurl, CURLOPT_CAINFO, EffectiveCaBundlePath.c_str());
+	}
+#if defined(CONF_PLATFORM_IOS)
+	else
+	{
+		// No cache-derived bundle on iOS: the process cwd is the app
+		// bundle (InitIos), where the synced engine data lives.
+		curl_easy_setopt(pCurl, CURLOPT_CAINFO, "data/cacert.pem");
+	}
 #endif
 	curl_easy_setopt(pCurl, CURLOPT_WRITEFUNCTION, CurlWriteCallback);
 	curl_easy_setopt(pCurl, CURLOPT_WRITEDATA, &Body);

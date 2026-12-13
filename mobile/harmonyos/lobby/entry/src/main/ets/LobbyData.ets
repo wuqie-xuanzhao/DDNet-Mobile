@@ -20,6 +20,7 @@ interface AbiServer {
   location: string;
   players: number;
   max_players: number;
+  map_difficulty?: string;
   clients?: AbiClient[];
 }
 
@@ -109,6 +110,7 @@ export class LobbyServer {
   pingMs: number = -2;
   flags: number = 0;
   location: string = '';
+  mapDifficulty: string = '';
 
   constructor(address: string, name: string, map: string, mode: string, players: number,
     capacity: number, clients: LobbyClient[], community: string, pingAddress: string) {
@@ -172,6 +174,41 @@ function parseClients(clients: AbiClient[] | null | undefined): LobbyClient[] {
 // 但仍按 loading 继续轮询直至加载结束（见 docs/ABI 决策 #8）。
 let lastServerRevision: number | undefined;
 
+function decodeDirectorySnapshot(snapshot: AbiSnapshot): LobbyDirectory {
+  const result: LobbyServer[] = [];
+  for (const entry of snapshot.servers ?? []) {
+    const name = entry.name.trim();
+    if (name.length === 0) {
+      continue;
+    }
+    const server = new LobbyServer(entry.connect_address || entry.address, name, entry.map,
+      entry.game_type, Math.max(0, entry.players), Math.max(0, entry.max_players),
+      parseClients(entry.clients), entry.community, entry.address);
+    server.pingMs = typeof entry.ping_ms === 'number' ? entry.ping_ms : -2;
+    server.flags = typeof entry.flags === 'number' ? entry.flags : 0;
+    server.location = typeof entry.location === 'string' ? entry.location : '';
+    server.mapDifficulty = typeof entry.map_difficulty === 'string' ? entry.map_difficulty.trim() : '';
+    result.push(server);
+  }
+  const communities = (snapshot.communities ?? []).map((item: AbiCommunity): LobbyCommunity =>
+    ({ id: item.id, name: item.name, servers: item.servers, players: item.players }));
+  return { communities, servers: result };
+}
+
+export function loadCachedServers(): LobbyDirectory | undefined {
+  try {
+    const raw: string = session.serverBrowserSnapshot() as string;
+    const snapshot = JSON.parse(raw) as AbiSnapshot;
+    if (snapshot.loading) {
+      return undefined;
+    }
+    const directory = decodeDirectorySnapshot(snapshot);
+    return directory.servers.length > 0 ? directory : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function loadServers(): Promise<LobbyDirectory> {
   const status: number = session.serverBrowserRefresh() as number;
   if (status !== 0) {
@@ -194,26 +231,11 @@ export async function loadServers(): Promise<LobbyDirectory> {
     }
     const snapshot = JSON.parse(raw) as AbiSnapshot;
     if (!snapshot.loading) {
-      const result: LobbyServer[] = [];
-      for (const entry of snapshot.servers ?? []) {
-        const name = entry.name.trim();
-        if (name.length === 0) {
-          continue;
-        }
-        const server = new LobbyServer(entry.connect_address || entry.address, name, entry.map,
-          entry.game_type, Math.max(0, entry.players), Math.max(0, entry.max_players),
-          parseClients(entry.clients), entry.community, entry.address);
-        server.pingMs = typeof entry.ping_ms === 'number' ? entry.ping_ms : -2;
-        server.flags = typeof entry.flags === 'number' ? entry.flags : 0;
-        server.location = typeof entry.location === 'string' ? entry.location : '';
-        result.push(server);
-      }
-      const communities = (snapshot.communities ?? []).map((item: AbiCommunity): LobbyCommunity =>
-        ({ id: item.id, name: item.name, servers: item.servers, players: item.players }));
-      if (result.length === 0) {
+      const directory = decodeDirectorySnapshot(snapshot);
+      if (directory.servers.length === 0) {
         throw new Error('Server directory is empty');
       }
-      return { communities, servers: result };
+      return directory;
     }
     await new Promise<void>((resolve: () => void) => setTimeout(resolve, 150));
   }
@@ -225,6 +247,10 @@ export interface LobbyViewFriendServer {
   clientName: string;
   clientClan: string;
   pingMs: number;
+  clientSkin?: string;
+  clientCountry?: number;
+  clientColorBody?: number;
+  clientColorFeet?: number;
 }
 
 export interface LobbyViewFriend {
@@ -254,6 +280,10 @@ interface AbiViewFriendServer {
   client_name?: string;
   client_clan?: string;
   ping_ms?: number;
+  client_skin?: string;
+  client_country?: number;
+  client_color_body?: number;
+  client_color_feet?: number;
 }
 
 interface AbiViewFriend {
@@ -292,6 +322,7 @@ export function parseLobbyView(raw: string): LobbyView {
     server.pingMs = typeof entry.ping_ms === 'number' ? entry.ping_ms : -2;
     server.flags = typeof entry.flags === 'number' ? entry.flags : 0;
     server.location = typeof entry.location === 'string' ? entry.location : '';
+    server.mapDifficulty = typeof entry.map_difficulty === 'string' ? entry.map_difficulty.trim() : '';
     servers.push(server);
   }
   const friendGroups: LobbyViewGroup[] = [];
@@ -312,7 +343,11 @@ export function parseLobbyView(raw: string): LobbyView {
           address,
           clientName: typeof entry.client_name === 'string' ? entry.client_name : '',
           clientClan: typeof entry.client_clan === 'string' ? entry.client_clan : '',
-          pingMs: typeof entry.ping_ms === 'number' ? entry.ping_ms : -2
+          pingMs: typeof entry.ping_ms === 'number' ? entry.ping_ms : -2,
+          clientSkin: typeof entry.client_skin === 'string' ? entry.client_skin.trim() : undefined,
+          clientCountry: typeof entry.client_country === 'number' ? entry.client_country : undefined,
+          clientColorBody: parseColor(entry.client_color_body),
+          clientColorFeet: parseColor(entry.client_color_feet)
         });
       }
       friends.push({
@@ -335,12 +370,30 @@ export function parseLobbyView(raw: string): LobbyView {
   };
 }
 
+export interface GameLanguageOption {
+  file: string;
+  label: string;
+}
+
+export interface CountryFilterOption {
+  label: string;
+  codes: string;
+}
+
+export interface PinnedChip {
+  key: string;
+  label: string;
+  selected: boolean;
+}
+
 export interface LobbyQueryInput {
   serverSearch: string;
   serverCommunity: string;
+  serverCountry?: string;
+  serverMode?: string;
   onlyNonEmpty: boolean;
+  includeClients?: boolean;
   serverSort: string;
-  pings: Map<string, number>;
   friendSearch: string;
   friendFilter: string;
   presenceKnown: boolean;
@@ -348,10 +401,6 @@ export interface LobbyQueryInput {
 }
 
 export function buildLobbyQueryJson(query: LobbyQueryInput): string {
-  const pings: Record<string, number> = {};
-  query.pings.forEach((value: number, key: string) => {
-    pings[key] = value;
-  });
   const lastSeen: Record<string, string> = {};
   query.friendLastSeen.forEach((value: string, key: string) => {
     lastSeen[key] = value;
@@ -359,9 +408,11 @@ export function buildLobbyQueryJson(query: LobbyQueryInput): string {
   return JSON.stringify({
     server_search: query.serverSearch,
     server_community: query.serverCommunity,
+    server_country: query.serverCountry ?? '',
+    server_mode: query.serverMode ?? '',
     only_non_empty: query.onlyNonEmpty,
+    include_clients: query.includeClients ?? false,
     server_sort: query.serverSort,
-    pings,
     friend_search: query.friendSearch,
     friend_filter: query.friendFilter,
     presence_known: query.presenceKnown,

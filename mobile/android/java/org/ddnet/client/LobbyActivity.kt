@@ -1,56 +1,64 @@
 package org.ddnet.client
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.os.Process
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Icon
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Shapes
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,92 +66,37 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.window.Dialog
 import androidx.core.view.WindowCompat
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-private val LobbyDarkColorScheme = darkColorScheme(
-	primary = Color(0xFF7FA6C9),
-	onPrimary = Color(0xFF0E1B26),
-	primaryContainer = Color(0xFF233445),
-	onPrimaryContainer = Color(0xFFD5E6F7),
-	background = Color(0xFF111316),
-	onBackground = Color(0xFFE6E8EC),
-	surface = Color(0xFF181B20),
-	onSurface = Color(0xFFE6E8EC),
-	surfaceVariant = Color(0xFF22262E),
-	onSurfaceVariant = Color(0xFF9AA1AE),
-	outline = Color(0xFF3C444F),
-	outlineVariant = Color(0xFF2A2F38),
-	error = Color(0xFFFFB4AB),
-	onError = Color(0xFF690005),
-	surfaceContainer = Color(0xFF1D2025),
-	surfaceContainerHigh = Color(0xFF242830),
-	surfaceContainerHighest = Color(0xFF2B303A),
-	surfaceContainerLow = Color(0xFF171A1F),
-	surfaceContainerLowest = Color(0xFF0F1114),
-)
-
-private val LobbyLightColorScheme = lightColorScheme(
-	primary = Color(0xFF3F6378),
-	onPrimary = Color(0xFFFFFFFF),
-	primaryContainer = Color(0xFFC3E7FF),
-	onPrimaryContainer = Color(0xFF001E2C),
-	background = Color(0xFFF8F9FC),
-	onBackground = Color(0xFF191C20),
-	surface = Color(0xFFF8F9FC),
-	onSurface = Color(0xFF191C20),
-	surfaceVariant = Color(0xFFDDE3EA),
-	onSurfaceVariant = Color(0xFF41474D),
-	outline = Color(0xFF71787E),
-	outlineVariant = Color(0xFFC1C7CE),
-	error = Color(0xFFBA1A1A),
-	onError = Color(0xFFFFFFFF),
-	surfaceContainer = Color(0xFFECEEF2),
-	surfaceContainerHigh = Color(0xFFE6E8EC),
-	surfaceContainerHighest = Color(0xFFE0E2E6),
-	surfaceContainerLow = Color(0xFFF2F4F8),
-	surfaceContainerLowest = Color(0xFFFFFFFF),
-)
-
-private val LobbyExpressiveShapes = Shapes(
-	extraSmall = RoundedCornerShape(8.dp),
-	small = RoundedCornerShape(12.dp),
-	medium = RoundedCornerShape(18.dp),
-	large = RoundedCornerShape(28.dp),
-	extraLarge = RoundedCornerShape(36.dp),
-)
-
 private enum class LobbyTab(val label: String, val icon: ImageVector) {
-	Servers("服务器", Icons.Filled.List),
+	Servers("服务器", Icons.AutoMirrored.Filled.List),
 	Friends("好友", Icons.Filled.Person),
 	Demos("回放", Icons.Filled.PlayArrow),
-	Admin("管理", Icons.Filled.Info),
+	Admin("管理", Icons.Filled.Build),
 	Settings("设置", Icons.Filled.Settings),
 }
 
@@ -271,7 +224,12 @@ class LobbyActivity : ComponentActivity() {
 		if(sessionStarting) return
 		sessionStarting = true
 		stopStaleClientProcess()
-		clientSession.launch(intent)
+		try {
+			clientSession.launch(intent)
+		} catch(exception: Exception) {
+			sessionStarting = false
+			throw exception
+		}
 	}
 
 	private fun stopStaleClientProcess() {
@@ -288,41 +246,6 @@ class LobbyActivity : ComponentActivity() {
 		const val EXTRA_OPEN_ADMIN = "lobby.openAdmin"
 		const val EXTRA_ADMIN_ADDRESS = "lobby.adminAddress"
 	}
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-internal fun DdnetLobbyTheme(
-	themeMode: ThemeMode,
-	dynamicColor: Boolean,
-	accentColor: Int?,
-	content: @Composable () -> Unit,
-) {
-	val context = LocalContext.current
-	val dark = when(themeMode) {
-		ThemeMode.SYSTEM -> isSystemInDarkTheme()
-		ThemeMode.LIGHT -> false
-		ThemeMode.DARK -> true
-	}
-	val baseScheme = when {
-		dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-			if(dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-		dark -> LobbyDarkColorScheme
-		else -> LobbyLightColorScheme
-	}
-	val colorScheme = if(!dynamicColor && accentColor != null) {
-		val accent = Color(accentColor)
-		val primary = lerp(accent, if(dark) Color.White else Color.Black, if(dark) 0.28f else 0.25f)
-		val container = lerp(baseScheme.surface, accent, if(dark) 0.28f else 0.22f)
-		val secondaryContainer = lerp(baseScheme.surface, accent, 0.14f)
-		fun foreground(background: Color): Color =
-			if(background.luminance() > 0.179f) Color.Black else Color.White
-		baseScheme.copy(primary = primary, onPrimary = foreground(primary),
-			primaryContainer = container, onPrimaryContainer = foreground(container),
-			secondaryContainer = secondaryContainer, onSecondaryContainer = foreground(secondaryContainer),
-			surfaceTint = primary)
-	} else baseScheme
-	MaterialExpressiveTheme(colorScheme = colorScheme, shapes = LobbyExpressiveShapes, motionScheme = MotionScheme.expressive(), content = content)
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -349,15 +272,16 @@ private fun LobbyApp(
 	var friendSearch by rememberSaveable { mutableStateOf("") }
 	var friendFilterName by rememberSaveable { mutableStateOf("All") }
 	var selectedCommunity by rememberSaveable { mutableStateOf("all") }
+	var serverCountry by rememberSaveable { mutableStateOf("") }
+	var serverMode by rememberSaveable { mutableStateOf("") }
 	var reloadToken by remember { mutableIntStateOf(0) }
+	var resortSeq by remember { mutableIntStateOf(0) }
 	var state by remember { mutableStateOf<LobbyState>(LobbyState.Loading) }
 	var refreshing by remember { mutableStateOf(false) }
 	var refreshError by remember { mutableStateOf<String?>(null) }
-	var pingGeneration by remember { mutableIntStateOf(0) }
+	var syncedPingRevision by remember { mutableStateOf(0L) }
+	var coldWaveSettled by remember { mutableStateOf(false) }
 	val pings = remember { mutableStateMapOf<String, Int?>() }
-	val pendingPings = remember { mutableMapOf<String, Int?>() }
-	val pingExpiry = remember { mutableMapOf<String, Long>() }
-	val measuredEndpoints = remember { mutableMapOf<String, String>() }
 	val serverListState = rememberLazyListState()
 	var nearbyServers by remember { mutableStateOf<List<String>>(emptyList()) }
 	suspend fun awaitServerListIdle() {
@@ -368,12 +292,12 @@ private fun LobbyApp(
 	val context = LocalContext.current
 	val bookmarks = remember(context) { ServerBookmarks(context) }
 	val snackbars = remember { SnackbarHostState() }
+	var availableUpdate by remember { mutableStateOf<AndroidRelease?>(null) }
+	var showUpdateDialog by remember { mutableStateOf(false) }
 	LaunchedEffect(context) {
 		val update = checkStartupRelease(context) ?: return@LaunchedEffect
-		if(snackbars.showSnackbar("DDNet Mobile ${update.version} 可更新", "查看", withDismissAction = true) == SnackbarResult.ActionPerformed) {
-			tabName = LobbyTab.Settings.name
-			aboutRequest++
-		}
+		availableUpdate = update
+		showUpdateDialog = true
 	}
 	var favorites by remember { mutableStateOf(bookmarks.load("favorites")) }
 	var recent by remember { mutableStateOf(bookmarks.load("recent")) }
@@ -418,10 +342,26 @@ private fun LobbyApp(
 		refreshError = null
 		if(state is LobbyState.Error) state = LobbyState.Loading
 		try {
-			if(state is LobbyState.Loading) {
-				LobbyRepository.loadCached(context)?.let { state = LobbyState.Ready(it, cached = true) }
+			val (initialPingBody, cachedSnapshot) = withContext(Dispatchers.IO) {
+				val cacheDir = context.filesDir.resolve("lobby-cache").apply { mkdirs() }
+				LobbyRepository.seedMapDifficultyCache(context.applicationContext, cacheDir)
+				SpectatorNative.setCacheDir(cacheDir)
+				context.getExternalFilesDir(null)?.resolve("user")?.let { SpectatorNative.setUserRoot(it) }
+				val pingsBody = SpectatorNative.serverBrowserPings()
+				val cached = if(state is LobbyState.Loading) LobbyRepository.loadCachedSnapshot() else null
+				pingsBody to cached
 			}
-			val loaded = LobbyRepository.load(context)
+			if(initialPingBody != null) {
+				val (rev, map) = withContext(Dispatchers.Default) { LobbyRepository.decodePingsJson(initialPingBody) }
+				syncedPingRevision = rev
+				if(map.isNotEmpty()) {
+					Snapshot.withMutableSnapshot { pings.putAll(map) }
+				}
+			}
+			if(state is LobbyState.Loading && cachedSnapshot != null) {
+				state = LobbyState.Ready(cachedSnapshot, cached = true)
+			}
+			val loaded = LobbyRepository.load()
 			awaitServerListIdle()
 			state = LobbyState.Ready(loaded)
 		} catch(exception: CancellationException) {
@@ -440,13 +380,22 @@ private fun LobbyApp(
 	}
 
 	val currentTab = LobbyTab.entries.firstOrNull { it.name == tabName } ?: LobbyTab.Servers
+	var lastTabBackAt by remember { mutableLongStateOf(0L) }
+	// 五个主页面统一双返回退出：第一次提示，2.5 秒内第二次正常 finish（不强杀进程）。
+	// 子页面自身的 BackHandler（搜索关闭、设置回根、管理退出）注册更晚，会先被调用，不受影响。
+	BackHandler(enabled = currentTab != LobbyTab.Admin) {
+		val now = System.currentTimeMillis()
+		if(now - lastTabBackAt < 2500L) {
+			(context as? Activity)?.finish()
+		} else {
+			lastTabBackAt = now
+			scope.launch { snackbars.showSnackbar("再按一次返回退出应用", duration = SnackbarDuration.Short) }
+		}
+	}
 	val focusManager = LocalFocusManager.current
 	LaunchedEffect(currentTab) { frameMetrics?.startTab(currentTab.label) }
 	val snapshot = (state as? LobbyState.Ready)?.snapshot
 	val liveSnapshot = (state as? LobbyState.Ready)?.takeUnless { it.cached }?.snapshot
-	LaunchedEffect(Unit) {
-		withContext(Dispatchers.IO) { MapDifficultyCatalog.refresh(context.applicationContext) }
-	}
 	val communitiesById = remember(snapshot) { snapshot?.communities.orEmpty().associateBy { it.id } }
 	var populationSort by rememberSaveable { mutableStateOf(false) }
 var reverseSort by rememberSaveable { mutableStateOf(false) }
@@ -464,10 +413,11 @@ suspend fun refreshLobbyView() {
 	val queryJson = LobbyRepository.buildLobbyQueryJson(
 		serverSearch = query,
 		serverCommunity = selectedCommunity,
+		serverCountry = serverCountry,
+		serverMode = serverMode,
 		onlyNonEmpty = settings.onlyNonEmpty,
 		serverSort = serverSort,
 		serverReverse = reverseSort,
-		pings = pings.toMap(),
 		friendSearch = friendSearch,
 		friendFilter = friendFilterName.lowercase(Locale.ROOT),
 		presenceKnown = presenceKnown,
@@ -478,15 +428,11 @@ suspend fun refreshLobbyView() {
 		if(SpectatorNative.setLobbyQuery(queryJson) != 0) return@withContext null
 		SpectatorNative.lobbyView()
 	} ?: return
-	// Revision short-circuit: lobbyView JSON depends on the server/friend
-	// revision plus the query just sent (search/filter/pings/last-seen),
-	// so key on both. Unchanged means the previous decoded view stands;
-	// still skip replaceFriends/setLobbyQuery above so C++ state is fresh.
-	val difficulties = MapDifficultyCatalog.cached(context)
-	val viewKey = "${LobbyRepository.revisionOf(body)}|$queryJson"
+	val friendPingPart = if(currentTab == LobbyTab.Friends) syncedPingRevision else 0L
+	val viewKey = "${LobbyRepository.revisionOf(body)}|$resortSeq|$friendPingPart|$queryJson"
 	if(viewKey == lastLobbyViewKey && lobbyView != null) return
 	lastLobbyViewKey = viewKey
-	val decoded = withContext(Dispatchers.Default) { LobbyRepository.decodeView(body, difficulties) }
+	val decoded = withContext(Dispatchers.Default) { LobbyRepository.decodeView(body) }
 	lobbyView = decoded
 	if(currentSnapshot != null && selectedCommunity != "all" &&
 		currentSnapshot.communities.none { it.id == selectedCommunity }
@@ -495,7 +441,7 @@ suspend fun refreshLobbyView() {
 		refreshLobbyView()
 	}
 }
-LaunchedEffect(state, query, selectedCommunity, settings.onlyNonEmpty, settings.sortByPing, populationSort, reverseSort, pings.toMap(), profiles, friends, friendSearch, friendFilterName) {
+LaunchedEffect(state, query, selectedCommunity, serverCountry, serverMode, settings.onlyNonEmpty, settings.sortByPing, populationSort, reverseSort, resortSeq, profiles, friends, friendSearch, friendFilterName) {
 	if((state as? LobbyState.Ready)?.snapshot == null) return@LaunchedEffect
 	refreshLobbyView()
 }
@@ -518,10 +464,23 @@ LaunchedEffect(snapshot) {
 				val key = FriendEntry(name = friend.name, clan = friend.clan).key
 				for(entry in friend.servers) {
 					val server = byAddress[entry.address] ?: continue
-					val client = server.clients.firstOrNull {
-						it.name.equals(entry.clientName, ignoreCase = true) && it.clan.equals(entry.clientClan, ignoreCase = true)
-					} ?: server.clients.firstOrNull { it.name.equals(entry.clientName, ignoreCase = true) }
-						?: ServerClient(entry.clientName, entry.clientClan, "", -1, false, 0)
+					val client = if(entry.clientSkin.isNotEmpty() || entry.clientColorBody != null || entry.clientColorFeet != null || entry.clientCountry != -1) {
+						ServerClient(
+							name = entry.clientName,
+							clan = entry.clientClan,
+							skinName = entry.clientSkin,
+							country = entry.clientCountry,
+							afk = false,
+							score = 0,
+							colorBody = entry.clientColorBody,
+							colorFeet = entry.clientColorFeet,
+						)
+					} else {
+						server.clients.firstOrNull {
+							it.name.equals(entry.clientName, ignoreCase = true) && it.clan.equals(entry.clientClan, ignoreCase = true)
+						} ?: server.clients.firstOrNull { it.name.equals(entry.clientName, ignoreCase = true) }
+							?: ServerClient(entry.clientName, entry.clientClan, "", -1, false, 0)
+					}
 					result.getOrPut(key) { ArrayList() } += FriendPresence(server.copy(pingMs = entry.pingMs), client)
 				}
 			}
@@ -545,20 +504,14 @@ LaunchedEffect(snapshot) {
 	val pingAddresses = remember(currentTab, presenceMap, lobbyView, nearbyServers, favorites, recent, settings.sortByPing, populationSort) {
 		when(currentTab) {
 			LobbyTab.Servers -> (nearbyServers + favorites.map { it.key } + recent.map { it.key } +
-				(if(settings.sortByPing || populationSort) lobbyView?.servers.orEmpty() else lobbyView?.servers.orEmpty().take(80)).map { it.address }).distinct()
+				lobbyView?.servers.orEmpty().take(80).map { it.address }).distinct()
 			LobbyTab.Friends -> presenceMap.values.flatten().map { it.server.address }.distinct()
 			else -> emptyList()
 		}
 	}
-	val pingTargets = remember(pingAddresses, serversByAddress, favorites, recent) {
+	val pingPriorityEndpoints = remember(pingAddresses, serversByAddress, favorites, recent) {
 		val bookmarkEndpoints = (recent + favorites).associate { it.key to it.address }
-		pingAddresses.map { key -> key to (serversByAddress[key]?.connectAddress ?: bookmarkEndpoints[key] ?: key) }
-	}
-
-	fun publishPings() {
-		if(pendingPings.isEmpty()) return
-		Snapshot.withMutableSnapshot { pings.putAll(pendingPings) }
-		pendingPings.clear()
+		pingAddresses.map { key -> serversByAddress[key]?.connectAddress ?: bookmarkEndpoints[key] ?: key }
 	}
 	LaunchedEffect(serverListState) {
 		snapshotFlow {
@@ -566,43 +519,40 @@ LaunchedEffect(snapshot) {
 			else serverListState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }
 		}.collect { addresses ->
 			if(addresses != null) {
-				publishPings()
 				nearbyServers = addresses
 			}
 		}
 	}
+	LaunchedEffect(pingPriorityEndpoints) {
+		if(pingPriorityEndpoints.isEmpty()) return@LaunchedEffect
+		withContext(Dispatchers.IO) {
+			SpectatorNative.setPingTargets(pingPriorityEndpoints)
+		}
+	}
 	val lifecycle = LocalLifecycleOwner.current.lifecycle
-	LaunchedEffect(pingTargets, pingGeneration, lifecycle) {
-		if(pingTargets.isEmpty()) return@LaunchedEffect
+	LaunchedEffect(currentTab, lifecycle) {
+		if(currentTab != LobbyTab.Servers && currentTab != LobbyTab.Friends) return@LaunchedEffect
 		lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-			for((key, endpoint) in pingTargets) {
-				if(measuredEndpoints.put(key, endpoint) != endpoint) {
-					pingExpiry.remove(key)
-					if(key in pings || key in pendingPings) pendingPings[key] = null
-				}
-			}
-			var lastPublish = 0L
 			while(true) {
-				val now = SystemClock.elapsedRealtime()
-				pingTargets.filter { (pingExpiry[it.first] ?: 0L) <= now }.chunked(12).forEach { chunk ->
-					for((key) in chunk) {
-						if(pings[key] != null || pendingPings[key] != null) pendingPings[key] = null
-					}
-					if(!serverListState.isScrollInProgress) publishPings()
-					// 整块交给 C++ 批量测量（内部限并发 12），不再在壳里逐个 async。
-					val measured = ServerPing.pingBatch(chunk.map { (_, endpoint) -> endpoint })
-					val results = chunk.indices.map { index -> chunk[index].first to measured[index] }
-					pendingPings.putAll(results)
-					val completedAt = SystemClock.elapsedRealtime()
-					for((key, value) in results) pingExpiry[key] = completedAt + if(value == null) 30_000L else 180_000L
-					if(!serverListState.isScrollInProgress && completedAt - lastPublish >= 500) {
-						publishPings()
-						lastPublish = completedAt
+				val rev = withContext(Dispatchers.IO) { SpectatorNative.lobbyRevision() }
+				if(rev != null && rev.pingRevision != syncedPingRevision && !serverListState.isScrollInProgress) {
+					val raw = withContext(Dispatchers.IO) { SpectatorNative.serverBrowserPings() }
+					if(raw != null) {
+						val (decodedRev, map) = withContext(Dispatchers.Default) { LobbyRepository.decodePingsJson(raw) }
+						syncedPingRevision = decodedRev
+						Snapshot.withMutableSnapshot {
+							pings.clear()
+							pings.putAll(map)
+						}
+						if(currentTab == LobbyTab.Friends) {
+							refreshLobbyView()
+						} else if(!coldWaveSettled && (settings.sortByPing || populationSort) && map.size >= 12) {
+							coldWaveSettled = true
+							resortSeq++
+						}
 					}
 				}
-				if(!serverListState.isScrollInProgress) publishPings()
-				val nextExpiry = pingTargets.minOf { (key) -> pingExpiry[key] ?: 0L }
-				delay((nextExpiry - SystemClock.elapsedRealtime()).coerceAtLeast(250L))
+				delay(450)
 			}
 		}
 	}
@@ -666,15 +616,34 @@ LaunchedEffect(snapshot) {
 		}
 	}
 
-	DdnetLobbyTheme(settings.themeMode, settings.dynamicColor, settings.accentColor) {
+	DdnetLobbyTheme(settings.themeMode, settings.dynamicColor, settings.accentColor, oledDark = settings.oledDark, useMisans = settings.useMisans) {
+		if(showUpdateDialog) {
+			availableUpdate?.let { update ->
+				UpdateAvailableDialog(
+					release = update,
+					onViewUpdate = {
+						showUpdateDialog = false
+						tabName = LobbyTab.Settings.name
+						aboutRequest++
+					},
+					onLater = { showUpdateDialog = false },
+					onIgnore = {
+						showUpdateDialog = false
+						availableUpdate = null
+						ignoreStartupRelease(context, update.version)
+					},
+				)
+			}
+		}
 		Scaffold(
-		containerColor = MaterialTheme.colorScheme.background,
+		containerColor = MaterialTheme.colorScheme.surface,
 		snackbarHost = { SnackbarHost(snackbars) },
 		bottomBar = {
 			Column {
 				frameMetrics?.let { metrics ->
 					Text(metrics.report, Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-						style = MaterialTheme.typography.labelSmall)
+						style = MaterialTheme.typography.labelSmall,
+						color = MaterialTheme.colorScheme.onSurfaceVariant)
 				}
 				NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
 					LobbyTab.entries.forEach { tab ->
@@ -684,27 +653,30 @@ LaunchedEffect(snapshot) {
 								if(currentTab != tab) focusManager.clearFocus()
 								tabName = tab.name
 							},
-							icon = { Icon(tab.icon, contentDescription = null) },
-							label = { Text(tab.label) },
+							icon = {
+								if(tab == LobbyTab.Settings && availableUpdate != null) {
+									BadgedBox(badge = { Badge() }) {
+										Icon(tab.icon, contentDescription = null)
+									}
+								} else {
+									Icon(tab.icon, contentDescription = null)
+								}
+							},
+							label = { Text(tab.label, maxLines = 1) },
 						)
 					}
 				}
 			}
 		},
 	) { innerPadding ->
-		// M3 Expressive 切页：按 Tab 顺序方向共享轴滑动 + 淡入淡出；状态由 SaveableStateProvider 按页保活。
-		val scheme = MaterialTheme.motionScheme
-		AnimatedContent(
-			targetState = currentTab,
-			transitionSpec = {
-				val forward = targetState.ordinal > initialState.ordinal
-								(slideInHorizontally(scheme.defaultSpatialSpec()) { offset -> if(forward) offset / 4 else -offset / 4 } +
-					fadeIn(scheme.fastEffectsSpec())) togetherWith
-					(slideOutHorizontally(scheme.defaultSpatialSpec()) { offset -> if(forward) -offset / 4 else offset / 4 } +
-					fadeOut(scheme.fastEffectsSpec()))
-			},
-			modifier = Modifier.fillMaxSize().padding(innerPadding),
-			label = "lobbyTab",
+		// 保活已访问过的 Tab（避免切回服务器/设置页时整页重建掉帧）；切页动画仅做 GPU graphicsLayer 渐变与微位移，
+		// 非当前/非退出中的 Tab 不参与测量与绘制。
+		WarmTabHost(
+			currentTab = currentTab,
+			modifier = Modifier
+				.fillMaxSize()
+				.padding(innerPadding)
+				.consumeWindowInsets(innerPadding),
 		) { tab ->
 			pageState.SaveableStateProvider(tab.name) {
 			Box(Modifier.fillMaxSize()) {
@@ -725,15 +697,25 @@ LaunchedEffect(snapshot) {
 					onQueryChange = { query = it },
 					selectedCommunity = selectedCommunity,
 					onSelectCommunity = { selectedCommunity = it },
+					selectedCountry = serverCountry,
+					onSelectCountry = { serverCountry = it },
+					selectedMode = serverMode,
+					onSelectMode = { serverMode = it },
 					onlyNonEmpty = settings.onlyNonEmpty,
 					onToggleOnlyNonEmpty = {
 						settings = settings.copy(onlyNonEmpty = !settings.onlyNonEmpty)
 						settingsStore.save(settings)
 					},
 					pings = pings,
+					pingSortStale = lobbyView?.pingSortStale == true,
+					onResort = {
+						scope.launch {
+							withContext(Dispatchers.IO) { SpectatorNative.resortServers() }
+							resortSeq++
+						}
+					},
 					onRefresh = {
-						pingExpiry.clear()
-						pingGeneration++
+						coldWaveSettled = false
 						reloadToken++
 					},
 					sortByPing = settings.sortByPing,
@@ -744,6 +726,10 @@ LaunchedEffect(snapshot) {
 						if(settings.sortByPing != byPing) {
 							settings = settings.copy(sortByPing = byPing)
 							settingsStore.save(settings)
+						}
+						scope.launch {
+							withContext(Dispatchers.IO) { SpectatorNative.resortServers() }
+							resortSeq++
 						}
 					},
 					favorites = favorites,
@@ -767,6 +753,7 @@ LaunchedEffect(snapshot) {
 					friends = friends,
 					importing = importing,
 					importResult = importResult,
+					onClearImportResult = { importResult = "" },
 					onImport = { importFriends.launch(arrayOf("*/*")) },
 					presenceMap = presenceMap,
 					presenceKnown = liveSnapshot != null,
@@ -800,6 +787,7 @@ LaunchedEffect(snapshot) {
 						friends = emptyList()
 						friendsStore.save(friends)
 					},
+					onNotice = { message -> scope.launch { snackbars.showSnackbar(message, duration = SnackbarDuration.Short) } },
 					onSpectate = { server, target -> join(server, target) },
 				)
 
@@ -808,35 +796,205 @@ LaunchedEffect(snapshot) {
 						onExit = { tabName = LobbyTab.Servers.name },
 						initialAddress = adminAddress,
 						onViewLive = { address, token -> onViewLive(address, token, settings) },
+						active = currentTab == tab,
 					)
 				}
 
 				LobbyTab.Demos -> androidx.compose.runtime.key(openDemos) {
-					DemoScreen(demoImportError) { onPlayDemo(it, settings) }
+					DemoScreen(
+						externalImportError = demoImportError,
+						active = currentTab == tab,
+						onNotice = { message -> scope.launch { snackbars.showSnackbar(message, duration = SnackbarDuration.Short) } },
+						onPlay = { onPlayDemo(it, settings) },
+					)
 				}
 
 				LobbyTab.Settings -> SettingsScreen(
 					settings = settings,
 					active = currentTab == tab,
 					aboutRequest = aboutRequest,
+					availableUpdateVersion = availableUpdate?.version,
 					onConsumeAboutRequest = { aboutRequest = 0 },
 					onSettingsChange = {
 						val updated = commitSpectatorSettings(it)
 						settings = updated
 						settingsStore.save(updated)
 					},
-					onClearPings = {
-						pendingPings.clear()
-						pingExpiry.clear()
-						measuredEndpoints.clear()
-						pings.clear()
-						pingGeneration++
+					onNotice = { message -> scope.launch { snackbars.showSnackbar(message, duration = SnackbarDuration.Short) } },
+					onPreviewUpdateDialog = { preview ->
+						availableUpdate = preview
+						showUpdateDialog = true
+					},
+					onOpenDemos = { tabName = LobbyTab.Demos.name },
+						onClearPings = {
+						scope.launch {
+							withContext(Dispatchers.IO) { SpectatorNative.clearPings() }
+							Snapshot.withMutableSnapshot { pings.clear() }
+							syncedPingRevision = 0L
+							coldWaveSettled = false
+							resortSeq++
+						}
 					},
 				)
 			}
 			}
 			}
 		}
+		}
+	}
+}
+
+private val TabTransitionEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+
+@Composable
+private fun WarmTabHost(
+	currentTab: LobbyTab,
+	modifier: Modifier = Modifier,
+	content: @Composable (LobbyTab) -> Unit,
+) {
+	val visited = remember { mutableStateMapOf<LobbyTab, Boolean>() }
+	if(visited[currentTab] != true) visited[currentTab] = true
+	var settledTab by remember { mutableStateOf(currentTab) }
+	var exitingTab by remember { mutableStateOf<LobbyTab?>(null) }
+	val progress = remember { Animatable(1f) }
+	var forward by remember { mutableStateOf(true) }
+
+	LaunchedEffect(currentTab) {
+		if(currentTab != settledTab) {
+			forward = currentTab.ordinal >= settledTab.ordinal
+			exitingTab = settledTab
+			settledTab = currentTab
+			progress.snapTo(0f)
+			progress.animateTo(1f, tween(durationMillis = 190, easing = TabTransitionEasing))
+			exitingTab = null
+		}
+	}
+
+	Layout(
+		modifier = modifier,
+		content = {
+			for(tab in LobbyTab.entries) {
+				if(visited[tab] == true) {
+					key(tab) {
+						Box(
+							Modifier
+								.layoutId(tab)
+								.fillMaxSize()
+								.graphicsLayer {
+									val p = progress.value
+									val isCurrent = tab == settledTab
+									val isExiting = tab == exitingTab && p < 1f
+									alpha = when {
+										isCurrent -> p
+										isExiting -> 1f - p
+										else -> 0f
+									}
+									val shift = size.width * 0.045f
+									translationX = when {
+										isCurrent -> (if(forward) shift else -shift) * (1f - p)
+										isExiting -> (if(forward) -shift else shift) * p
+										else -> 0f
+									}
+								},
+						) {
+							content(tab)
+							if(exitingTab != null) {
+								Box(
+									Modifier.fillMaxSize().pointerInput(Unit) {
+										awaitPointerEventScope {
+											while(true) {
+												awaitPointerEvent().changes.forEach { it.consume() }
+											}
+										}
+									},
+								)
+							}
+						}
+					}
+				}
+			}
+		},
+	) { measurables, constraints ->
+		val activeExiting = if(progress.value < 1f) exitingTab else null
+		val placeables = measurables.mapNotNull { measurable ->
+			val tab = measurable.layoutId as? LobbyTab ?: return@mapNotNull null
+			if(tab == settledTab || tab == activeExiting) {
+				tab to measurable.measure(constraints)
+			} else null
+		}
+		layout(constraints.maxWidth, constraints.maxHeight) {
+			for((tab, placeable) in placeables) {
+				if(tab != settledTab) placeable.placeRelative(0, 0)
+			}
+			for((tab, placeable) in placeables) {
+				if(tab == settledTab) placeable.placeRelative(0, 0)
+			}
+		}
+	}
+}
+
+@Composable
+private fun UpdateAvailableDialog(
+	release: AndroidRelease,
+	onViewUpdate: () -> Unit,
+	onLater: () -> Unit,
+	onIgnore: () -> Unit,
+) {
+	Dialog(onDismissRequest = onLater) {
+		Surface(
+			shape = MaterialTheme.shapes.extraLarge,
+			color = MaterialTheme.colorScheme.surfaceContainerHigh,
+			tonalElevation = 6.dp,
+			modifier = Modifier.fillMaxWidth(),
+		) {
+			Column(
+				modifier = Modifier.padding(24.dp),
+				horizontalAlignment = Alignment.CenterHorizontally,
+				verticalArrangement = Arrangement.spacedBy(12.dp),
+			) {
+				Surface(
+					shape = CircleShape,
+					color = MaterialTheme.colorScheme.primaryContainer,
+					contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+					modifier = Modifier.size(48.dp),
+				) {
+					Box(contentAlignment = Alignment.Center) {
+						Icon(Icons.Filled.Notifications, contentDescription = null)
+					}
+				}
+				Text("发现新版本", style = MaterialTheme.typography.headlineSmall)
+				Surface(
+					shape = CircleShape,
+					color = MaterialTheme.colorScheme.secondaryContainer,
+					contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+				) {
+					Text(
+						text = "${release.version} · ${if(release.prerelease) "预览版" else "正式版"}",
+						modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
+						style = MaterialTheme.typography.labelMedium,
+					)
+				}
+				Surface(
+					shape = MaterialTheme.shapes.medium,
+					color = MaterialTheme.colorScheme.surfaceContainerLow,
+					modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp),
+				) {
+					val rawNotes = release.notes.ifBlank { "包含界面与交互优化、性能改进及问题修复。" }
+					MarkdownContent(
+						markdown = rawNotes,
+						modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
+					)
+				}
+				Row(
+					modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+					verticalAlignment = Alignment.CenterVertically,
+				) {
+					TextButton(onClick = onIgnore) { Text("忽略") }
+					Box(Modifier.weight(1f))
+					TextButton(onClick = onLater) { Text("稍后") }
+					Button(onClick = onViewUpdate) { Text("立即查看") }
+				}
+			}
 		}
 	}
 }

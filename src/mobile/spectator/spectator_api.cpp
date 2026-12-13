@@ -2,20 +2,16 @@
 
 #include "friends_service.h"
 #include "lobby_view.h"
+#include "map_difficulty.h"
+#include "ping_cache.h"
 #include "rcon_session.h"
+#include "resource_library.h"
 #include "server_browser_service.h"
 #include "snapshot_json.h"
 #include "spectator_util.h"
 
-#include <base/net.h>
-
-#include <engine/shared/masterserver.h>
-#include <engine/shared/network.h>
-#include <engine/shared/packer.h>
-
 #include <algorithm>
 #include <atomic>
-#include <charconv>
 #include <chrono>
 #include <cstring>
 #include <memory>
@@ -27,6 +23,16 @@
 
 struct QmSpectator
 {
+	~QmSpectator()
+	{
+		ServerBrowser.SetOnDataUpdated({});
+		ServerBrowser.Stop();
+		MapDifficulty.Stop();
+		Resources.Stop();
+		PingCache.Stop();
+		Rcon.Disconnect();
+	}
+
 	mutable std::mutex Mutex;
 	int32_t FrameRate = 0;
 	bool AutoSpectate = true;
@@ -61,8 +67,16 @@ struct QmSpectator
 	CQmRconSession Rcon;
 	CQmServerBrowserService ServerBrowser;
 	CQmFriendsService Friends;
+	qm_spectator_api::CQmPingCache PingCache;
+	qm_spectator_api::CQmMapDifficultyCatalog MapDifficulty;
+	qm_spectator_api::CQmResourceService Resources;
 	mutable std::mutex LobbyQueryMutex;
 	qm_spectator_api::SLobbyQuery LobbyQuery;
+	mutable qm_spectator_api::SPingCacheSnapshot FrozenSortPings;
+	mutable bool HasFrozenSortPings = false;
+	mutable bool ForceResort = false;
+	mutable uint64_t LastSortDataRevision = 0;
+	mutable std::string LastSortQuerySignature;
 
 	uint32_t SpectateState = QM_SPECTATOR_SPECTATE_SESSION_STATE_IDLE;
 	uint32_t SpectateFlags = 0;
@@ -71,18 +85,6 @@ struct QmSpectator
 	std::string SpectateFollowName;
 	std::string SpectateFollowClan;
 };
-
-struct QmSpectatorPingRequest
-{
-	std::atomic<QmSpectatorPingState> State{QM_SPECTATOR_PING_STATE_PENDING};
-	std::atomic<int32_t> LatencyMs{-1};
-	std::atomic<bool> Cancel{false};
-	uint32_t TimeoutMs = 1200;
-	std::string Address;
-	std::thread Thread;
-};
-
-static std::once_flag s_NetInitOnce;
 
 template<typename T>
 static bool BeginSnapshot(T *p_snapshot)
@@ -128,260 +130,13 @@ static QmSpectatorStatus CopyJsonToBuffer(const std::string &Json, char *p_out, 
 
 using qm_spectator_api::CopyString;
 
-static bool AddressIsNumericIpv6(const std::string &Address)
+static std::string BuildSortSignature(const qm_spectator_api::SLobbyQuery &Query)
 {
-	return Address.find(':') != std::string::npos &&
-	       Address.find('[') == std::string::npos &&
-	       Address.find(']') == std::string::npos;
-}
-
-static bool ResolveAddress(const std::string &Address, NETADDR *p_address)
-{
-	if(Address.empty() || p_address == nullptr)
-	{
-		return false;
-	}
-
-	if(net_addr_from_str(p_address, Address.c_str()) == 0)
-	{
-		if(p_address->port == 0)
-		{
-			p_address->port = 8303;
-		}
-		return true;
-	}
-
-	if(AddressIsNumericIpv6(Address))
-	{
-		const std::string Bracketed = "[" + Address + "]";
-		if(net_addr_from_str(p_address, Bracketed.c_str()) == 0)
-		{
-			if(p_address->port == 0)
-			{
-				p_address->port = 8303;
-			}
-			return true;
-		}
-	}
-
-	if(net_host_lookup(Address.c_str(), p_address, NETTYPE_IPV4 | NETTYPE_IPV6) == 0)
-	{
-		if(p_address->port == 0)
-		{
-			p_address->port = 8303;
-		}
-		return true;
-	}
-
-	return false;
-}
-
-class CUdpSocket
-{
-public:
-	explicit CUdpSocket(NETSOCKET Socket) :
-		m_Socket(Socket)
-	{
-	}
-
-	~CUdpSocket()
-	{
-		if(m_Socket != nullptr)
-		{
-			net_udp_close(m_Socket);
-		}
-	}
-
-	CUdpSocket(const CUdpSocket &) = delete;
-	CUdpSocket &operator=(const CUdpSocket &) = delete;
-
-	NETSOCKET Get() const
-	{
-		return m_Socket;
-	}
-
-private:
-	NETSOCKET m_Socket;
-};
-
-static bool ParsePingResponse(const unsigned char *p_data, int length, unsigned char token)
-{
-	constexpr int HEADER_SIZE = 6 + SERVERBROWSE_SIZE;
-	if(p_data == nullptr || length <= HEADER_SIZE)
-	{
-		return false;
-	}
-	if(std::memcmp(p_data + 6, SERVERBROWSE_INFO, SERVERBROWSE_SIZE) != 0)
-	{
-		return false;
-	}
-
-	const char *p_begin = reinterpret_cast<const char *>(p_data + HEADER_SIZE);
-	const char *p_end = p_begin + (length - HEADER_SIZE);
-	int received_token = -1;
-	const auto parsed = std::from_chars(p_begin, p_end, received_token);
-	if(parsed.ec != std::errc{} || received_token != token)
-	{
-		return false;
-	}
-	if(parsed.ptr != p_end && *parsed.ptr != '\0')
-	{
-		return false;
-	}
-
-	return true;
-}
-
-static void RunSixupPing(QmSpectatorPingRequest *pRequest, NETADDR Address, NETADDR BindAddress)
-{
-	using namespace std::chrono;
-	CNetClient Client;
-	if(!Client.Open(BindAddress))
-	{
-		pRequest->State.store(QM_SPECTATOR_PING_STATE_FAILED, std::memory_order_release);
-		return;
-	}
-	const auto Start = steady_clock::now();
-	const auto Deadline = Start + milliseconds(pRequest->TimeoutMs);
-	const int Token = Start.time_since_epoch().count() & 0xffffff;
-	Address.type |= NETTYPE_TW7;
-	CPacker Packer;
-	Packer.Reset();
-	Packer.AddRaw(SERVERBROWSE_GETINFO, SERVERBROWSE_SIZE);
-	Packer.AddInt(Token);
-	CNetChunk Request{};
-	Request.m_ClientId = -1;
-	Request.m_Address = Address;
-	Request.m_Flags = NETSENDFLAG_CONNLESS;
-	Request.m_DataSize = Packer.Size();
-	Request.m_pData = Packer.Data();
-	Client.Send(&Request);
-	while(!pRequest->Cancel.load(std::memory_order_acquire) && steady_clock::now() < Deadline)
-	{
-		if(net_socket_read_wait(Client.m_Socket, milliseconds(5)) <= 0)
-			continue;
-		CNetChunk Reply;
-		SECURITY_TOKEN ResponseToken;
-		while(Client.Recv(&Reply, &ResponseToken, true) && steady_clock::now() < Deadline)
-		{
-			if(net_addr_comp(&Reply.m_Address, &Address) != 0 || Reply.m_DataSize <= SERVERBROWSE_SIZE ||
-				std::memcmp(Reply.m_pData, SERVERBROWSE_INFO, SERVERBROWSE_SIZE) != 0)
-				continue;
-			CUnpacker Unpacker;
-			Unpacker.Reset(static_cast<const unsigned char *>(Reply.m_pData) + SERVERBROWSE_SIZE, Reply.m_DataSize - SERVERBROWSE_SIZE);
-			if(Unpacker.GetInt() != Token || Unpacker.Error())
-				continue;
-			pRequest->LatencyMs.store(duration_cast<milliseconds>(steady_clock::now() - Start).count(), std::memory_order_release);
-			pRequest->State.store(QM_SPECTATOR_PING_STATE_READY, std::memory_order_release);
-			Client.Close();
-			return;
-		}
-	}
-	Client.Close();
-	pRequest->State.store(pRequest->Cancel.load(std::memory_order_acquire) ? QM_SPECTATOR_PING_STATE_CANCELLED : QM_SPECTATOR_PING_STATE_TIMEOUT, std::memory_order_release);
-}
-
-static void RunPing(QmSpectatorPingRequest *p_request)
-{
-	if(p_request == nullptr)
-	{
-		return;
-	}
-	if(p_request->Cancel.load(std::memory_order_acquire))
-	{
-		p_request->State.store(QM_SPECTATOR_PING_STATE_CANCELLED, std::memory_order_release);
-		return;
-	}
-
-	std::call_once(s_NetInitOnce, []() { net_init(); });
-
-	const bool Sixup = qm_spectator_api::HasPrefix(p_request->Address, "tw-0.7+udp://");
-	std::string Endpoint = p_request->Address;
-	const size_t Scheme = Endpoint.find("://");
-	if(Scheme != std::string::npos)
-		Endpoint.erase(0, Scheme + 3);
-	NETADDR Address;
-	if(!ResolveAddress(Endpoint, &Address))
-	{
-		p_request->State.store(QM_SPECTATOR_PING_STATE_FAILED, std::memory_order_release);
-		return;
-	}
-
-	NETADDR BindAddress = NETADDR_ZEROED;
-	BindAddress.type = (Address.type & NETTYPE_IPV6) != 0 ? NETTYPE_IPV6 : NETTYPE_IPV4;
-	if(Sixup)
-	{
-		RunSixupPing(p_request, Address, BindAddress);
-		return;
-	}
-	NETSOCKET Socket = net_udp_create(BindAddress);
-	if(Socket == nullptr)
-	{
-		p_request->State.store(QM_SPECTATOR_PING_STATE_FAILED, std::memory_order_release);
-		return;
-	}
-	CUdpSocket SocketGuard(Socket);
-
-	using namespace std::chrono;
-	const auto start = steady_clock::now();
-	const auto token = static_cast<unsigned char>(start.time_since_epoch().count());
-	constexpr int HEADER_SIZE = 6 + SERVERBROWSE_SIZE;
-
-	unsigned char a_request[HEADER_SIZE + 1];
-	std::memset(a_request, 0xff, 6);
-	std::memcpy(a_request + 6, SERVERBROWSE_GETINFO, SERVERBROWSE_SIZE);
-	a_request[HEADER_SIZE] = token;
-
-	if(net_udp_send(Socket, &Address, a_request, sizeof(a_request)) != static_cast<int>(sizeof(a_request)))
-	{
-		p_request->State.store(QM_SPECTATOR_PING_STATE_FAILED, std::memory_order_release);
-		return;
-	}
-
-	const auto timeout = milliseconds(p_request->TimeoutMs);
-	const auto deadline = start + timeout;
-	while(!p_request->Cancel.load(std::memory_order_acquire))
-	{
-		const auto now = steady_clock::now();
-		if(now >= deadline)
-		{
-			break;
-		}
-
-		const auto remaining = duration_cast<nanoseconds>(deadline - now);
-		const auto wait = (std::min)(remaining, duration_cast<nanoseconds>(milliseconds(10)));
-		if(net_socket_read_wait(Socket, wait) <= 0)
-		{
-			continue;
-		}
-
-		while(true)
-		{
-			NETADDR From;
-			unsigned char *p_data = nullptr;
-			const int length = net_udp_recv(Socket, &From, &p_data);
-			if(length <= 0)
-			{
-				break;
-			}
-
-			if(net_addr_comp(&From, &Address) == 0 && ParsePingResponse(p_data, length, token))
-			{
-				p_request->LatencyMs.store(static_cast<int32_t>(duration_cast<milliseconds>(steady_clock::now() - start).count()), std::memory_order_release);
-				p_request->State.store(QM_SPECTATOR_PING_STATE_READY, std::memory_order_release);
-				return;
-			}
-		}
-	}
-
-	if(p_request->Cancel.load(std::memory_order_acquire))
-	{
-		p_request->State.store(QM_SPECTATOR_PING_STATE_CANCELLED, std::memory_order_release);
-	}
-	else
-	{
-		p_request->State.store(QM_SPECTATOR_PING_STATE_TIMEOUT, std::memory_order_release);
-	}
+	return std::to_string(static_cast<uint32_t>(Query.m_ServerSort)) + "|" +
+	       (Query.m_Reverse ? "1|" : "0|") +
+	       (Query.m_OnlyNonEmpty ? "1|" : "0|") +
+	       Query.m_ServerCommunity + "|" +
+	       Query.m_ServerSearch;
 }
 
 extern "C" QmSpectatorStatus qm_spectator_get_version(QmSpectatorVersion *p_out)
@@ -401,13 +156,35 @@ extern "C" QmSpectatorStatus qm_spectator_create(QmSpectator **pp_out)
 	{
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
-	*pp_out = new(std::nothrow) QmSpectator();
-	return *pp_out != nullptr ? QM_SPECTATOR_STATUS_OK : QM_SPECTATOR_STATUS_INTERNAL_ERROR;
+	QmSpectator *pHandle = new(std::nothrow) QmSpectator();
+	if(pHandle == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INTERNAL_ERROR;
+	}
+	pHandle->ServerBrowser.SetOnDataUpdated([pHandle](const std::shared_ptr<const QmServerListData> &pData) {
+		pHandle->PingCache.SetServerTargets(pData);
+	});
+	*pp_out = pHandle;
+	return QM_SPECTATOR_STATUS_OK;
 }
 
 extern "C" void qm_spectator_destroy(QmSpectator *p_self)
 {
 	delete p_self;
+}
+
+extern "C" QmSpectatorStatus qm_spectator_set_cache_dir(QmSpectator *p_self, const char *p_cache_dir)
+{
+	if(p_self == nullptr || p_cache_dir == nullptr || p_cache_dir[0] == '\0')
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	const bool PingOk = p_self->PingCache.OpenCacheDir(p_cache_dir);
+	p_self->ServerBrowser.SetCacheDir(p_cache_dir);
+	p_self->MapDifficulty.OpenCacheDir(p_cache_dir);
+	p_self->Resources.SetCacheDir(p_cache_dir);
+	qm_spectator_api::RememberCaBundlePathForCacheDir(p_cache_dir);
+	return PingOk ? QM_SPECTATOR_STATUS_OK : QM_SPECTATOR_STATUS_INTERNAL_ERROR;
 }
 
 extern "C" QmSpectatorStatus qm_spectator_server_browser_refresh(QmSpectator *p_self)
@@ -416,7 +193,144 @@ extern "C" QmSpectatorStatus qm_spectator_server_browser_refresh(QmSpectator *p_
 	{
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
+	p_self->PingCache.InvalidateFreshness();
+	p_self->MapDifficulty.MaybeRefreshAsync();
 	p_self->ServerBrowser.Refresh();
+	return QM_SPECTATOR_STATUS_OK;
+}
+
+extern "C" QmSpectatorStatus qm_spectator_set_user_root(QmSpectator *p_self, const char *p_user_root)
+{
+	if(p_self == nullptr || p_user_root == nullptr || p_user_root[0] == '\0')
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	p_self->Resources.SetUserRoot(p_user_root);
+	return QM_SPECTATOR_STATUS_OK;
+}
+
+extern "C" QmSpectatorStatus qm_spectator_resource_refresh(QmSpectator *p_self)
+{
+	if(p_self == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	p_self->Resources.RefreshCatalog();
+	return QM_SPECTATOR_STATUS_OK;
+}
+
+extern "C" QmSpectatorStatus qm_spectator_resource_catalog_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length)
+{
+	if(p_self == nullptr || p_length == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return CopyJsonToBuffer(p_self->Resources.CatalogJson(), p_out, capacity, p_length);
+}
+
+extern "C" QmSpectatorStatus qm_spectator_resource_library_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length)
+{
+	if(p_self == nullptr || p_length == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return CopyJsonToBuffer(p_self->Resources.LibraryJson(), p_out, capacity, p_length);
+}
+
+extern "C" QmSpectatorStatus qm_spectator_resource_download(QmSpectator *p_self, const char *p_hash)
+{
+	if(p_self == nullptr || p_hash == nullptr || p_hash[0] == '\0')
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return p_self->Resources.Download(p_hash);
+}
+
+extern "C" QmSpectatorStatus qm_spectator_resource_apply(QmSpectator *p_self, int32_t slot_index, const char *p_id)
+{
+	if(p_self == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return p_self->Resources.Apply(slot_index, p_id);
+}
+
+extern "C" QmSpectatorStatus qm_spectator_resource_clear_active(QmSpectator *p_self, int32_t slot_index)
+{
+	if(p_self == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return p_self->Resources.ClearActive(slot_index);
+}
+
+extern "C" QmSpectatorStatus qm_spectator_resource_clear_pointer(QmSpectator *p_self, int32_t slot_index)
+{
+	if(p_self == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return p_self->Resources.ClearPointer(slot_index);
+}
+
+extern "C" QmSpectatorStatus qm_spectator_resource_delete(QmSpectator *p_self, int32_t slot_index, const char *p_id)
+{
+	if(p_self == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return p_self->Resources.Delete(slot_index, p_id);
+}
+
+extern "C" QmSpectatorStatus qm_spectator_resource_import(QmSpectator *p_self, int32_t slot_index, const char *p_source_path, const char *p_display_name)
+{
+	if(p_self == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return p_self->Resources.Import(slot_index, p_source_path, p_display_name);
+}
+
+extern "C" QmSpectatorStatus qm_spectator_resource_preview_path(const QmSpectator *p_self, const char *p_hash, const char *p_url, char *p_out, uint32_t capacity, uint32_t *p_length)
+{
+	if(p_self == nullptr || p_hash == nullptr || p_url == nullptr || p_length == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	std::string Path;
+	const QmSpectatorStatus Status = p_self->Resources.PreviewPath(p_hash, p_url, &Path);
+	if(Status != QM_SPECTATOR_STATUS_OK)
+	{
+		return Status;
+	}
+	return CopyJsonToBuffer(Path, p_out, capacity, p_length);
+}
+
+extern "C" QmSpectatorStatus qm_spectator_sound_pack_import(QmSpectator *p_self, const char *p_source_path)
+{
+	if(p_self == nullptr || p_source_path == nullptr || p_source_path[0] == '\0')
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return p_self->Resources.ImportSoundPack(p_source_path);
+}
+
+extern "C" QmSpectatorStatus qm_spectator_sound_pack_clear(QmSpectator *p_self)
+{
+	if(p_self == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return p_self->Resources.ClearSoundPack();
+}
+
+extern "C" QmSpectatorStatus qm_spectator_sound_pack_active(const QmSpectator *p_self, int32_t *p_active)
+{
+	if(p_self == nullptr || p_active == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	*p_active = p_self->Resources.SoundPackActive() ? 1 : 0;
 	return QM_SPECTATOR_STATUS_OK;
 }
 
@@ -435,6 +349,95 @@ extern "C" QmSpectatorStatus qm_spectator_server_browser_revision(const QmSpecta
 	return QM_SPECTATOR_STATUS_OK;
 }
 
+extern "C" QmSpectatorStatus qm_spectator_lobby_revision(const QmSpectator *p_self, uint64_t *p_server_revision, uint64_t *p_ping_revision, uint32_t *p_loading)
+{
+	if(p_self == nullptr || p_server_revision == nullptr || p_ping_revision == nullptr || p_loading == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	std::shared_ptr<const CQmServerBrowserService::SData> p_data;
+	bool Loading = false;
+	uint64_t Revision = 0;
+	p_self->ServerBrowser.SnapshotState(&p_data, &Loading, &Revision);
+	*p_server_revision = Revision;
+	*p_ping_revision = p_self->PingCache.Revision();
+	*p_loading = Loading ? 1u : 0u;
+	return QM_SPECTATOR_STATUS_OK;
+}
+
+extern "C" QmSpectatorStatus qm_spectator_server_browser_set_ping_targets(QmSpectator *p_self, const char *const *p_addresses, uint32_t count)
+{
+	if(p_self == nullptr || (count > 0 && p_addresses == nullptr) || count > 2048)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	std::vector<std::string> Targets;
+	Targets.reserve(count);
+	for(uint32_t i = 0; i < count; i++)
+	{
+		if(p_addresses[i] != nullptr && p_addresses[i][0] != '\0' && std::strlen(p_addresses[i]) < 256)
+		{
+			Targets.emplace_back(p_addresses[i]);
+		}
+	}
+	p_self->PingCache.SetPriorityTargets(std::move(Targets));
+	return QM_SPECTATOR_STATUS_OK;
+}
+
+extern "C" QmSpectatorStatus qm_spectator_server_browser_clear_pings(QmSpectator *p_self)
+{
+	if(p_self == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	{
+		const std::lock_guard<std::mutex> Lock(p_self->LobbyQueryMutex);
+		p_self->FrozenSortPings = {};
+		p_self->HasFrozenSortPings = false;
+		p_self->ForceResort = true;
+	}
+	p_self->PingCache.ClearAll();
+	return QM_SPECTATOR_STATUS_OK;
+}
+
+extern "C" QmSpectatorStatus qm_spectator_server_browser_resort(QmSpectator *p_self)
+{
+	if(p_self == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	const qm_spectator_api::SPingCacheSnapshot Latest = p_self->PingCache.Snapshot();
+	const std::lock_guard<std::mutex> Lock(p_self->LobbyQueryMutex);
+	p_self->FrozenSortPings = Latest;
+	p_self->HasFrozenSortPings = true;
+	p_self->ForceResort = false;
+	return QM_SPECTATOR_STATUS_OK;
+}
+
+extern "C" QmSpectatorStatus qm_spectator_server_browser_pings_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length)
+{
+	if(p_self == nullptr || p_length == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	std::shared_ptr<const CQmServerBrowserService::SData> p_data;
+	p_self->ServerBrowser.SnapshotState(&p_data, nullptr, nullptr);
+	const std::string Json = p_self->PingCache.BuildPingsJson(p_data);
+	return CopyJsonToBuffer(Json, p_out, capacity, p_length);
+}
+
+extern "C" QmSpectatorStatus qm_spectator_server_clients_json(const QmSpectator *p_self, const char *p_address, char *p_out, uint32_t capacity, uint32_t *p_length)
+{
+	if(p_self == nullptr || p_address == nullptr || p_address[0] == '\0' || p_length == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	std::shared_ptr<const CQmServerBrowserService::SData> p_data;
+	p_self->ServerBrowser.SnapshotState(&p_data, nullptr, nullptr);
+	const std::string Json = qm_spectator_api::BuildServerClientsJson(p_data.get(), p_address);
+	return CopyJsonToBuffer(Json, p_out, capacity, p_length);
+}
+
 extern "C" QmSpectatorStatus qm_spectator_server_browser_snapshot_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length)
 {
 	if(p_self == nullptr || p_length == nullptr)
@@ -445,7 +448,10 @@ extern "C" QmSpectatorStatus qm_spectator_server_browser_snapshot_json(const QmS
 	bool Loading = false;
 	uint64_t Revision = 0;
 	p_self->ServerBrowser.SnapshotState(&p_data, &Loading, &Revision);
-	const std::string Json = qm_spectator_api::BuildServerSnapshotJson(p_data.get(), Loading, Revision);
+	const qm_spectator_api::SPingCacheSnapshot PingSnap = p_self->PingCache.Snapshot();
+	const auto DifficultySnap = p_self->MapDifficulty.Snapshot();
+	const std::string Json = qm_spectator_api::BuildServerSnapshotJson(
+		p_data.get(), Loading, Revision, &PingSnap, DifficultySnap.get());
 	return CopyJsonToBuffer(Json, p_out, capacity, p_length);
 }
 
@@ -487,24 +493,7 @@ extern "C" QmSpectatorStatus qm_spectator_server_browser_ping_measure(const QmSp
 			{
 				continue;
 			}
-			QmSpectatorPingRequest *pRequest = new(std::nothrow) QmSpectatorPingRequest();
-			if(pRequest == nullptr)
-			{
-				continue;
-			}
-			pRequest->Address = pAddress;
-			pRequest->TimeoutMs = timeout_ms;
-			pRequest->Thread = std::thread(RunPing, pRequest);
-			while(pRequest->State.load(std::memory_order_acquire) == QM_SPECTATOR_PING_STATE_PENDING)
-			{
-				std::this_thread::sleep_for(std::chrono::milliseconds(2));
-			}
-			if(pRequest->State.load(std::memory_order_acquire) == QM_SPECTATOR_PING_STATE_READY)
-			{
-				p_out->latencies_ms[Index] = pRequest->LatencyMs.load(std::memory_order_acquire);
-			}
-			pRequest->Thread.join();
-			delete pRequest;
+			p_out->latencies_ms[Index] = qm_spectator_api::MeasurePingLatency(pAddress, timeout_ms, nullptr);
 		}
 	};
 	const uint32_t Threads = (std::min<uint32_t>)(12, count);
@@ -550,7 +539,18 @@ extern "C" QmSpectatorStatus qm_spectator_lobby_query_set_json(QmSpectator *p_se
 	}
 	const std::lock_guard<std::mutex> Lock(p_self->LobbyQueryMutex);
 	std::string Error;
-	return qm_spectator_api::ParseLobbyQueryJson(p_json, &p_self->LobbyQuery, &Error) ? QM_SPECTATOR_STATUS_OK : QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	qm_spectator_api::SLobbyQuery Next = p_self->LobbyQuery;
+	if(!qm_spectator_api::ParseLobbyQueryJson(p_json, &Next, &Error))
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	const std::string NextSignature = BuildSortSignature(Next);
+	if(NextSignature != p_self->LastSortQuerySignature)
+	{
+		p_self->ForceResort = true;
+	}
+	p_self->LobbyQuery = std::move(Next);
+	return QM_SPECTATOR_STATUS_OK;
 }
 
 extern "C" QmSpectatorStatus qm_spectator_lobby_view_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length)
@@ -563,13 +563,42 @@ extern "C" QmSpectatorStatus qm_spectator_lobby_view_json(const QmSpectator *p_s
 	bool Loading = false;
 	uint64_t Revision = 0;
 	p_self->ServerBrowser.SnapshotState(&p_data, &Loading, &Revision);
+	const qm_spectator_api::SPingCacheSnapshot DisplayPings = p_self->PingCache.Snapshot();
 	qm_spectator_api::SLobbyQuery Query;
+	qm_spectator_api::SPingCacheSnapshot SortPings;
+	bool SortStale = false;
 	{
 		const std::lock_guard<std::mutex> Lock(p_self->LobbyQueryMutex);
 		Query = p_self->LobbyQuery;
+		const uint64_t DataRevision = p_data != nullptr ? p_data->m_Revision : 0;
+		const std::string Signature = BuildSortSignature(Query);
+		const bool InitialColdWaveReady =
+			p_self->FrozenSortPings.Empty() &&
+			Query.m_ServerSort != qm_spectator_api::ELobbyServerSort::Players &&
+			(DisplayPings.m_Endpoints.size() + DisplayPings.m_Hosts.size() >= 12);
+		const bool ShouldResnapshot =
+			p_self->ForceResort ||
+			!p_self->HasFrozenSortPings ||
+			(DataRevision != 0 && DataRevision != p_self->LastSortDataRevision) ||
+			Signature != p_self->LastSortQuerySignature ||
+			InitialColdWaveReady;
+		if(ShouldResnapshot)
+		{
+			p_self->FrozenSortPings = DisplayPings;
+			p_self->HasFrozenSortPings = true;
+			p_self->ForceResort = false;
+			p_self->LastSortDataRevision = DataRevision;
+			p_self->LastSortQuerySignature = Signature;
+		}
+		SortPings = p_self->FrozenSortPings;
+		SortStale = Query.m_ServerSort != qm_spectator_api::ELobbyServerSort::Players &&
+			    p_self->FrozenSortPings.m_Revision != DisplayPings.m_Revision;
 	}
 	const std::vector<qm_spectator_api::SLobbyFriend> Friends = p_self->Friends.CollectFriends(p_data);
-	const std::string Json = qm_spectator_api::BuildLobbyViewJson(p_data.get(), Friends, Loading, Revision, Query);
+	const auto DifficultySnap = p_self->MapDifficulty.Snapshot();
+	const std::string Json = qm_spectator_api::BuildLobbyViewJson(
+		p_data.get(), Friends, Loading, Revision, Query, &SortPings, &DisplayPings,
+		DisplayPings.m_Revision, SortStale, DifficultySnap.get());
 	return CopyJsonToBuffer(Json, p_out, capacity, p_length);
 }
 extern "C" QmSpectatorStatus qm_spectator_spectate_session_snapshot(const QmSpectator *p_self, QmSpectatorSpectateSessionSnapshot *p_out)
@@ -672,7 +701,7 @@ extern "C" QmSpectatorStatus qm_spectator_settings_apply(QmSpectator *p_self, co
 				 InRange(p_settings->skin_source, 0, 4) &&
 				 InRange(p_settings->show_others, 0, 2) &&
 				 InRange(p_settings->show_others_alpha, 0, 100) &&
-				 InRange(p_settings->auto_demo_max, 1, 1000) &&
+				 InRange(p_settings->auto_demo_max, 0, 1000) &&
 				 InRange(p_settings->snd_volume, 0, 100) &&
 				 InRange(p_settings->snd_volume_ambient, 0, 100) &&
 				 InRange(p_settings->snd_volume_effect, 0, 100) &&

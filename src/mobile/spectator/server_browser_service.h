@@ -6,6 +6,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -27,6 +28,8 @@ public:
 
 	void Refresh();
 	void Stop();
+	bool SetCacheDir(const char *pCacheDir);
+	void SetOnDataUpdated(std::function<void(const std::shared_ptr<const SData> &)> Callback);
 
 	std::shared_ptr<const SData> Data() const;
 	bool Loading() const;
@@ -48,6 +51,9 @@ private:
 	uint64_t m_DataRevision = 0;
 	std::shared_ptr<const SData> m_Data;
 	std::string m_LastError;
+	std::string m_CacheFile;
+	std::string m_CaBundlePath;
+	std::function<void(const std::shared_ptr<const SData> &)> m_OnDataUpdated;
 	std::thread m_Thread;
 };
 

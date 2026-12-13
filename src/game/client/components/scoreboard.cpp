@@ -781,7 +781,8 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 			const CGameClient::CClientData &ClientData = GameClient()->m_aClients[pInfo->m_ClientId];
 			CPlayerElement &Player = m_aPlayers[pInfo->m_ClientId];
 
-			if(m_MouseUnlocked)
+			const bool MobileTouch = qm_mobile_spectator::Enabled();
+			if(m_MouseUnlocked || MobileTouch)
 			{
 				const int ButtonResult = Ui()->DoButtonLogic(&Player.m_PlayerButtonId, 0, &Row, BUTTONFLAG_LEFT | BUTTONFLAG_RIGHT);
 				if(ButtonResult != 0)
@@ -792,11 +793,14 @@ void CScoreboard::RenderScoreboard(CUIRect Scoreboard, int Team, int CountStart,
 									     (Client()->DummyConnected() && GameClient()->m_aLocalIds[1] == pInfo->m_ClientId);
 					m_ScoreboardPopupContext.m_IsSpectating = false;
 
-					Ui()->DoPopupMenu(&m_ScoreboardPopupContext, Ui()->MouseX(), Ui()->MouseY(), 110.0f,
-						m_ScoreboardPopupContext.m_IsLocal ? 58.5f : 87.5f, &m_ScoreboardPopupContext, CScoreboardPopupContext::Render);
+					const float PopupWidth = MobileTouch ? 136.0f : 110.0f;
+					const float PopupHeight = MobileTouch ? (m_ScoreboardPopupContext.m_IsLocal ? 64.0f : 96.0f) :
+										(m_ScoreboardPopupContext.m_IsLocal ? 58.5f : 87.5f);
+					Ui()->DoPopupMenu(&m_ScoreboardPopupContext, Ui()->MouseX(), Ui()->MouseY(), PopupWidth, PopupHeight,
+						&m_ScoreboardPopupContext, CScoreboardPopupContext::Render);
 				}
 
-				if(Ui()->HotItem() == &Player.m_PlayerButtonId ||
+				if((m_MouseUnlocked && Ui()->HotItem() == &Player.m_PlayerButtonId) ||
 					(Ui()->IsPopupOpen(&m_ScoreboardPopupContext) && m_ScoreboardPopupContext.m_ClientId == pInfo->m_ClientId))
 				{
 					Row.Draw(ColorRGBA(0.7f, 0.7f, 0.7f, 0.7f), IGraphics::CORNER_ALL, RoundRadius);
@@ -1065,7 +1069,8 @@ void CScoreboard::RenderMobileSpectators(CUIRect Area, int Count, int Columns)
 		}
 		str_append(aName, ClientData.m_aName);
 
-		if(m_MouseUnlocked)
+		const bool MobileTouch = qm_mobile_spectator::Enabled();
+		if(m_MouseUnlocked || MobileTouch)
 		{
 			const auto *pButton = &m_aPlayers[ClientId].m_PlayerButtonId;
 			if(Ui()->DoButtonLogic(pButton, 0, &Entry, BUTTONFLAG_LEFT | BUTTONFLAG_RIGHT) != 0)
@@ -1075,10 +1080,13 @@ void CScoreboard::RenderMobileSpectators(CUIRect Area, int Count, int Columns)
 				m_ScoreboardPopupContext.m_IsLocal = ClientId == GameClient()->m_aLocalIds[0] ||
 								     (Client()->DummyConnected() && ClientId == GameClient()->m_aLocalIds[1]);
 				m_ScoreboardPopupContext.m_IsSpectating = true;
-				Ui()->DoPopupMenu(&m_ScoreboardPopupContext, Ui()->MouseX(), Ui()->MouseY(), 110.0f,
-					m_ScoreboardPopupContext.m_IsLocal ? 30.0f : 60.0f, &m_ScoreboardPopupContext, CScoreboardPopupContext::Render);
+				const float PopupWidth = MobileTouch ? 136.0f : 110.0f;
+				const float PopupHeight = MobileTouch ? (m_ScoreboardPopupContext.m_IsLocal ? 36.0f : 68.0f) :
+									(m_ScoreboardPopupContext.m_IsLocal ? 30.0f : 60.0f);
+				Ui()->DoPopupMenu(&m_ScoreboardPopupContext, Ui()->MouseX(), Ui()->MouseY(), PopupWidth, PopupHeight,
+					&m_ScoreboardPopupContext, CScoreboardPopupContext::Render);
 			}
-			if(Ui()->HotItem() == pButton ||
+			if((m_MouseUnlocked && Ui()->HotItem() == pButton) ||
 				(Ui()->IsPopupOpen(&m_ScoreboardPopupContext) && m_ScoreboardPopupContext.m_ClientId == ClientId))
 				Entry.Draw(TextRender()->DefaultTextSelectionColor(), IGraphics::CORNER_ALL, 2.5f);
 		}
@@ -1120,6 +1128,8 @@ void CScoreboard::OnRender()
 #if defined(CONF_PLATFORM_ANDROID)
 		m_MobileListTouch.Reset();
 #endif
+		Ui()->ClosePopupMenu(&m_ScoreboardPopupContext);
+		Ui()->ClosePopupMenu(&m_MapTitlePopupContext);
 		// lock mouse if scoreboard was opened by being dead or game pause
 		if(m_MouseUnlocked)
 		{
@@ -1522,14 +1532,17 @@ CUi::EPopupMenuFunctionResult CScoreboard::CScoreboardPopupContext::Render(void 
 	{
 		if(pUi->DoButton_PopupMenu(&pPopupContext->m_SpectateButton, Localize("Spectate"), &Container, FontSize, TEXTALIGN_MC, 0.0f, false, true, SpectateButtonColor))
 		{
+			const bool MobileTouch = qm_mobile_spectator::Enabled();
+			pScoreboard->GameClient()->m_MultiViewActivated = false;
 			if(IsSpectating)
 			{
 				pScoreboard->GameClient()->m_Spectator.Spectate(SPEC_FREEVIEW);
-				pScoreboard->Console()->ExecuteLine("say /spec", IConsole::CLIENT_ID_UNSPECIFIED);
+				if(!MobileTouch)
+					pScoreboard->Console()->ExecuteLine("say /spec", IConsole::CLIENT_ID_UNSPECIFIED);
 			}
 			else
 			{
-				if(pScoreboard->GameClient()->m_Snap.m_SpecInfo.m_Active)
+				if(pScoreboard->GameClient()->m_Snap.m_SpecInfo.m_Active || pScoreboard->Client()->State() == IClient::STATE_DEMOPLAYBACK)
 				{
 					pScoreboard->GameClient()->m_Spectator.Spectate(pPopupContext->m_ClientId);
 				}
@@ -1544,6 +1557,11 @@ CUi::EPopupMenuFunctionResult CScoreboard::CScoreboardPopupContext::Render(void 
 
 					pScoreboard->Console()->ExecuteLine(aEscapedCommand, IConsole::CLIENT_ID_UNSPECIFIED);
 				}
+			}
+			if(MobileTouch)
+			{
+				pScoreboard->SetActive(false);
+				return CUi::POPUP_CLOSE_CURRENT;
 			}
 		}
 	}

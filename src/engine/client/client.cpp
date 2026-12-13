@@ -212,7 +212,7 @@ static void ApplyMobileSettings(const QmSpectatorSettingsSnapshot &Settings, EMo
 	g_Config.m_GfxHighDetail = Settings.high_detail != 0;
 	g_Config.m_ClMotdTime = Settings.show_motd != 0 ? 10 : 0;
 	g_Config.m_ClAutoDemoRecord = Settings.auto_demo_record != 0;
-	g_Config.m_ClAutoDemoMax = std::clamp(Settings.auto_demo_max, 1, 1000);
+	g_Config.m_ClAutoDemoMax = std::clamp(Settings.auto_demo_max, 0, 1000);
 	g_Config.m_SndVolume = std::clamp(Settings.snd_volume, 0, 100);
 	g_Config.m_SndMapVolume = std::clamp(Settings.snd_volume_ambient, 0, 100);
 	g_Config.m_SndGameVolume = std::clamp(Settings.snd_volume_effect, 0, 100);
@@ -3499,6 +3499,13 @@ void CClient::Run()
 			}
 			m_ReconnectTime = 0;
 			ApplyMobileSettings(Session.m_Settings, EMobileFrameRateMode::Ios);
+			str_copy(g_Config.m_ClAssetGame, m_pStorage->FileExists("assets/game/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+			str_copy(g_Config.m_ClAssetHud, m_pStorage->FileExists("assets/hud/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+			str_copy(g_Config.m_ClAssetParticles, m_pStorage->FileExists("assets/particles/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+			str_copy(g_Config.m_ClAssetEmoticons, m_pStorage->FileExists("assets/emoticons/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+			str_copy(g_Config.m_ClAssetExtras, m_pStorage->FileExists("assets/extras/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+			str_copy(g_Config.m_ClAssetsEntities, m_pStorage->FileExists("assets/entities/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+			str_copy(g_Config.m_ClBackgroundEntities, m_pStorage->FileExists("maps/mobile_entity_bg.map", IStorage::TYPE_SAVE) ? "mobile_entity_bg" : "");
 			g_Config.m_ClSpectateOnJoin = Session.m_Settings.auto_spectate != 0 || !Session.m_FollowName.empty();
 			str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
 			if(!Session.m_Demo.empty())
@@ -5394,6 +5401,8 @@ int main(int argc, const char **argv)
 #if defined(CONF_PLATFORM_IOS)
 	pClient->SetIosCommandLineMode(argc > 1);
 	g_Config.m_ClShowWelcome = 0;
+	if(g_Config.m_Logfile[0] == '\0')
+		str_copy(g_Config.m_Logfile, "log.txt");
 #endif
 	pConsole->SetUnknownCommandCallback(UnknownArgumentCallback, pClient);
 	pConsole->ParseArguments(argc - 1, &argv[1]);
@@ -5404,6 +5413,8 @@ int main(int argc, const char **argv)
 	g_Config.m_GfxFullscreen = 1;
 	g_Config.m_ClShowWelcome = 0;
 	ApplyMobileSettings(Session.m_Settings, EMobileFrameRateMode::Android);
+	if(g_Config.m_Logfile[0] == '\0')
+		str_copy(g_Config.m_Logfile, "log.txt");
 	g_Config.m_ClSpectateOnJoin = 1;
 	g_Config.m_SndNonactiveMute = 1;
 	g_Config.m_QmMobileCameraMode = 1;
@@ -5413,10 +5424,13 @@ int main(int argc, const char **argv)
 	str_copy(g_Config.m_ClAssetEmoticons, pStorage->FileExists("assets/emoticons/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
 	str_copy(g_Config.m_ClAssetExtras, pStorage->FileExists("assets/extras/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
 	str_copy(g_Config.m_ClAssetsEntities, pStorage->FileExists("assets/entities/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+	str_copy(g_Config.m_ClBackgroundEntities, pStorage->FileExists("maps/mobile_entity_bg.map", IStorage::TYPE_SAVE) ? "mobile_entity_bg" : "");
 	for(const auto &[Option, Value] : Session.m_vGameOptions)
 	{
 		if(Option == EAndroidGameOption::FreeViewSmooth)
 			g_Config.m_QmMobileDragSmooth = std::clamp(Value, 0, 100);
+		else if(Option == EAndroidGameOption::DragSpeed)
+			g_Config.m_QmMobileDragSpeed = std::clamp(Value, 50, 300);
 	}
 	str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
 	if(!Session.m_Demo.empty())
@@ -5428,6 +5442,19 @@ int main(int argc, const char **argv)
 	g_Config.m_GfxFullscreen = 1;
 	g_Config.m_ClShowWelcome = 0;
 	ApplyMobileSettings(Session.m_Settings, EMobileFrameRateMode::HarmonyOs);
+	if(g_Config.m_Logfile[0] == '\0')
+		str_copy(g_Config.m_Logfile, "log.txt");
+	str_copy(g_Config.m_ClAssetGame, pStorage->FileExists("assets/game/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+	str_copy(g_Config.m_ClAssetHud, pStorage->FileExists("assets/hud/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+	str_copy(g_Config.m_ClAssetParticles, pStorage->FileExists("assets/particles/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+	str_copy(g_Config.m_ClAssetEmoticons, pStorage->FileExists("assets/emoticons/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+	str_copy(g_Config.m_ClAssetExtras, pStorage->FileExists("assets/extras/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+	str_copy(g_Config.m_ClAssetsEntities, pStorage->FileExists("assets/entities/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
+	str_copy(g_Config.m_ClBackgroundEntities, pStorage->FileExists("maps/mobile_entity_bg.map", IStorage::TYPE_SAVE) ? "mobile_entity_bg" : "");
+	if(Session.m_DragSmooth >= 0)
+		g_Config.m_QmMobileDragSmooth = std::clamp(Session.m_DragSmooth, 0, 100);
+	if(Session.m_DragSpeed >= 0)
+		g_Config.m_QmMobileDragSpeed = std::clamp(Session.m_DragSpeed, 50, 300);
 	g_Config.m_ClSpectateOnJoin = Session.m_Settings.auto_spectate != 0 || !Session.m_FollowName.empty();
 	str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
 	if(!Session.m_Demo.empty())

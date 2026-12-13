@@ -99,12 +99,13 @@ namespace qm_mobile_spectator
 	// 拖动取景：画面跟着手指走，手指右滑镜头中心左移。
 	// 归一化位移乘上“当前缩放下的可见世界尺寸”才是 1:1：手指划过整屏时画面正好走过
 	// 一整屏的世界距离。乘 Zoom 的反例：拉远（Zoom>1）时画面只走 1/Zoom，手感发飘。
-	inline vec2 DragPan(vec2 NormalizedDelta, vec2 WorldExtent)
+	inline vec2 DragPan(vec2 NormalizedDelta, vec2 WorldExtent, int SpeedPercent = 100)
 	{
 		if(!std::isfinite(WorldExtent.x) || !std::isfinite(WorldExtent.y) || WorldExtent.x <= 0.0f || WorldExtent.y <= 0.0f ||
 			!std::isfinite(NormalizedDelta.x) || !std::isfinite(NormalizedDelta.y))
 			return vec2(0.0f, 0.0f);
-		return -NormalizedDelta * WorldExtent;
+		const float Gain = std::clamp(SpeedPercent, 50, 300) / 100.0f;
+		return -NormalizedDelta * WorldExtent * Gain;
 	}
 
 	struct SLayout

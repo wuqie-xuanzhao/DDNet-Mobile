@@ -6,13 +6,13 @@ import { i18n } from '@kit.LocalizationKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import session from 'libmain.so';
-import { buildLobbyQueryJson, FriendProfile, LobbyClient, LobbyCommunity, LobbyServer, LobbyView,
-  LobbyViewFriend,
-  LobbyViewGroup, loadFriendProfile, loadServers, lookupPlayer, parseLobbyView, replaceFriends } from '../LobbyData';
-import { migrateLegacyHistory,
+import { buildLobbyQueryJson, CountryFilterOption, FriendProfile, LobbyClient, LobbyCommunity, LobbyServer, LobbyView,
+  LobbyViewFriend, LobbyViewGroup, GameLanguageOption, loadCachedServers, loadFriendProfile, loadServers, lookupPlayer, PinnedChip,
+  parseLobbyView, replaceFriends } from '../LobbyData';
+import { formatServerLocation, migrateLegacyHistory,
   parseStoredProfiles, resolveFrameRate, roundRefreshRate } from '../LobbyLogic';
-import { LobbyFriendRow, LobbyFriendSectionHeader } from '../components/LobbyFriendRow';
-import { friendClan, friendColorBody, friendColorFeet, friendRowKey, friendServers, friendSkin } from '../components/LobbyFriendData';
+import { LobbyFriendPage } from '../components/LobbyFriendPage';
+import { LobbyTabBar, LobbyTabBarItem } from '../components/LobbyTabBar';
 import { RconAdmin } from '../components/RconAdmin';
 import { LobbySettingsPage } from '../components/LobbySettingsPage';
 import { LobbyCommunityPage } from '../components/LobbyCommunityPage';
@@ -30,10 +30,10 @@ struct Index {
   @State private communities: LobbyCommunity[] = [];
   @State private communityIndex: number = 0;
   @State private sortByPing: boolean = false;
-  @State private pings: Map<string, number> = new Map<string, number>();
   @State private friendProfiles: FriendProfile[] = [];
   @State private appearance: number = 0;
-  @State private language: number = 0;
+  @State private languageFileSel: string = 'system';
+  @State private languageOptions: GameLanguageOption[] = [];
   @State private frameRates: number[] = [60, 30];
   @State private frameRate: number = 60;
   @State private currentRefreshRate: number = 0;
@@ -61,8 +61,31 @@ struct Index {
   @State private failed: boolean = false;
   @State private loaded: boolean = false;
   @State private occupied: boolean = true;
+  @State private serverCountry: string = '';
+  @State private autoDemoRecord: boolean = true;
+  @State private autoDemoMax: number = 10;
+  // Game options shared with Android (GamePreferences wire ids 1..18,
+  // minus 9/10/16 which travel as explicit session parameters above).
+  @State private gameShowFps: boolean = false;
+  @State private gameNameplates: boolean = true;
+  @State private gameNameplatesClan: boolean = false;
+  @State private gameHookGuide: boolean = true;
+  @State private gameOtherTeams: number = 1;
+  @State private gameShowChat: boolean = true;
+  @State private gameShowKillfeed: boolean = true;
+  @State private gameHighDetail: boolean = true;
+  @State private gameShowMotd: boolean = true;
+  @State private gameMainVolume: number = 30;
+  @State private gameAmbientVolume: number = 100;
+  @State private gameEffectsVolume: number = 100;
+  @State private gameUiVolume: number = 100;
+  @State private gameDragSmooth: number = 60;
+  @State private gameDragSpeed: number = 100;
+  @State private serverMode: string = '';
+  @State private pinnedFiltersCsv: string = '';
   @State private tab: number = 0;
   @State private selectedTab: number = 0;
+  @State private dest: string = '';
   @State private importing: boolean = false;
   @State private profileWarning: string = '';
   @State private viewportWidth: number = 360;
@@ -78,8 +101,8 @@ struct Index {
   private frameRateManual: boolean = false;
   private preferredFrameRate: number = 0;
   private launching: boolean = false;
-  private pingGeneration: number = 0;
-  private measuringPing: boolean = false;
+  private pingPolling: boolean = false;
+  private lastPingRevision: number = 0;
   private loadingProfiles: boolean = false;
   private profilePending: boolean = false;
   private active: boolean = false;
@@ -96,6 +119,29 @@ struct Index {
       this.friends = saved.length > 0 ? saved.split('\n') : [];
       const pins = this.store.getSync('pinnedFriends', '') as string;
       this.pinnedFriends = pins.length > 0 ? pins.split('\n') : [];
+      this.pinnedFiltersCsv = this.store.getSync('pinnedFilters', '') as string;
+      this.autoDemoRecord = this.store.getSync('autoDemo', true) as boolean;
+      const savedAutoDemoMax = this.store.getSync('autoDemoMax', 10) as number;
+      this.autoDemoMax = savedAutoDemoMax >= 0 && savedAutoDemoMax <= 1000 ? savedAutoDemoMax : 10;
+      this.gameShowFps = this.store.getSync('gameFps', false) as boolean;
+      this.gameNameplates = this.store.getSync('gameNameplates', true) as boolean;
+      this.gameNameplatesClan = this.store.getSync('gameClan', false) as boolean;
+      this.gameHookGuide = this.store.getSync('gameHookGuide', true) as boolean;
+      const savedOtherTeams = this.store.getSync('gameOtherTeams', 1) as number;
+      this.gameOtherTeams = savedOtherTeams >= 0 && savedOtherTeams <= 2 ? savedOtherTeams : 1;
+      this.gameShowChat = this.store.getSync('gameChat', true) as boolean;
+      this.gameShowKillfeed = this.store.getSync('gameKillFeed', true) as boolean;
+      this.gameHighDetail = this.store.getSync('gameHighDetail', true) as boolean;
+      this.gameShowMotd = this.store.getSync('gameMotd', true) as boolean;
+      const clampVolume = (value: number, fallback: number): number => value >= 0 && value <= 100 ? value : fallback;
+      this.gameMainVolume = clampVolume(this.store.getSync('gameMainVol', 30) as number, 30);
+      this.gameAmbientVolume = clampVolume(this.store.getSync('gameAmbientVol', 100) as number, 100);
+      this.gameEffectsVolume = clampVolume(this.store.getSync('gameEffectsVol', 100) as number, 100);
+      this.gameUiVolume = clampVolume(this.store.getSync('gameUiVol', 100) as number, 100);
+      const savedDragSmooth = this.store.getSync('gameDragSmooth', 60) as number;
+      this.gameDragSmooth = savedDragSmooth >= 0 && savedDragSmooth <= 100 ? savedDragSmooth : 60;
+      const savedDragSpeed = this.store.getSync('gameDragSpeed', 100) as number;
+      this.gameDragSpeed = savedDragSpeed >= 50 && savedDragSpeed <= 300 ? savedDragSpeed : 100;
       this.sortByPing = this.store.getSync('sortByPing', false) as boolean;
       this.autoSpectate = this.store.getSync('autoSpectate', true) as boolean;
       this.hideHud = this.store.getSync('hideHud', false) as boolean;
@@ -107,7 +153,13 @@ struct Index {
       const savedAppearance = this.store.getSync('appearance', 0) as number;
       this.appearance = savedAppearance === 1 || savedAppearance === 2 ? savedAppearance : 0;
       const savedLanguage = this.store.getSync('language', 0) as number;
-      this.language = savedLanguage >= 0 && savedLanguage <= 5 ? savedLanguage : 0;
+      const legacyLanguage = savedLanguage >= 0 && savedLanguage <= 5 ? savedLanguage : 0;
+      const savedLanguageSel = this.store.getSync('languageFileSel', '') as string;
+      const legacyFiles: string[] = ['system', 'languages/simplified_chinese.txt',
+        'languages/traditional_chinese.txt', 'english', 'languages/japanese.txt', 'languages/korean.txt'];
+      this.languageFileSel = savedLanguageSel === 'english' ? '' :
+        (savedLanguageSel.length > 0 ? savedLanguageSel : legacyFiles[legacyLanguage]);
+      this.loadLanguageOptions(context);
       this.friendProfiles = this.loadStoredProfiles(this.store.getSync('friendProfiles', '[]') as string);
       if (this.friendProfiles.length === 0) {
         this.friendProfiles = migrateLegacyHistory(this.store.getSync('friendLastSeen', '[]') as string);
@@ -126,6 +178,23 @@ struct Index {
       return;
     }
     try {
+      const cacheDir = `${context.filesDir}/lobby-cache`;
+      if (!fileIo.accessSync(cacheDir)) {
+        fileIo.mkdirSync(cacheDir);
+      }
+      session.setCacheDir(cacheDir);
+      session.setUserRoot(`${context.filesDir}/engine/user`);
+      const cached = loadCachedServers();
+      if (cached !== undefined && !this.loaded) {
+        this.communities = cached.communities;
+        this.servers = cached.servers;
+        this.loaded = true;
+        this.refreshView();
+      }
+    } catch (error) {
+      hilog.warn(0, 'DDNet', 'Could not init ping cache dir: %{public}s', String(error));
+    }
+    try {
       const screen = display.getDefaultDisplaySync();
       this.applyViewportSize(screen.width, screen.height);
     } catch (error) {
@@ -138,9 +207,16 @@ struct Index {
     this.refreshServers();
   }
 
+  onBackPress(): boolean {
+    if (this.selectedTab === 4 && this.dest.length > 0) {
+      this.dest = this.dest === 'changelog' ? 'about' : '';
+      return true;
+    }
+    return false;
+  }
+
   aboutToDisappear(): void {
     this.active = false;
-    this.pingGeneration++;
     this.unregisterDisplayRefresh();
     this.unregisterWindowSize();
   }
@@ -160,7 +236,6 @@ struct Index {
 
   onPageHide(): void {
     this.active = false;
-    this.pingGeneration++;
     this.unregisterDisplayRefresh();
   }
 
@@ -298,21 +373,63 @@ struct Index {
     return this.viewportWidth >= 600 && this.viewportWidth > this.viewportHeight * 1.15;
   }
 
+  private loadLanguageOptions(context: common.UIAbilityContext): void {
+    const fallback: GameLanguageOption[] = [
+      { file: 'system', label: '跟随系统' },
+      { file: '', label: 'English' },
+      { file: 'languages/simplified_chinese.txt', label: '简体中文' },
+      { file: 'languages/traditional_chinese.txt', label: '繁體中文' },
+      { file: 'languages/japanese.txt', label: '日本語' },
+      { file: 'languages/korean.txt', label: '한국어' },
+    ];
+    try {
+      const path = `${context.filesDir}/engine/data/languages/index.txt`;
+      const file = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
+      let text = '';
+      try {
+        const stat = fileIo.statSync(path);
+        const buffer = new ArrayBuffer(Math.min(stat.size, 65536));
+        const bytesRead = fileIo.readSync(file.fd, buffer, { offset: 0, length: buffer.byteLength });
+        const decoder = new util.TextDecoder('utf-8');
+        text = decoder.decode(new Uint8Array(buffer, 0, bytesRead));
+      } finally {
+        fileIo.closeSync(file);
+      }
+      const lines = text.split('\n').map((line: string) => line.trim()).filter((line: string) => line.length > 0 && !line.startsWith('#'));
+      if (lines.length >= 4) {
+        const options: GameLanguageOption[] = [
+          { file: 'system', label: '跟随系统' },
+          { file: '', label: 'English' },
+        ];
+        for (let i = 0; i + 3 < lines.length; i += 4) {
+          const label = lines[i + 1].startsWith('== ') ? lines[i + 1].substring(3) : lines[i + 1];
+          options.push({ file: `languages/${lines[i]}.txt`, label });
+        }
+        if (options.length > 2) {
+          this.languageOptions = options;
+          return;
+        }
+      }
+    } catch {
+    }
+    this.languageOptions = fallback;
+  }
+
+  private languageLabel(): string {
+    for (const option of this.languageOptions) {
+      if (option.file === this.languageFileSel) {
+        return option.label;
+      }
+    }
+    return this.languageFileSel === 'system' ? '跟随系统' : 'English';
+  }
+
   private languageFile(): string {
-    if (this.language === 1) {
-      return 'languages/simplified_chinese.txt';
-    }
-    if (this.language === 2) {
-      return 'languages/traditional_chinese.txt';
-    }
-    if (this.language === 3) {
+    if (this.languageFileSel === 'english') {
       return '';
     }
-    if (this.language === 4) {
-      return 'languages/japanese.txt';
-    }
-    if (this.language === 5) {
-      return 'languages/korean.txt';
+    if (this.languageFileSel !== 'system') {
+      return this.languageFileSel;
     }
     try {
       const language = i18n.System.getSystemLanguage().toLowerCase();
@@ -348,7 +465,140 @@ struct Index {
   }
 
   private serverColumns(): string {
-    return this.isExpanded() ? 'repeat(2, 1fr)' : '1fr';
+    if (this.viewportWidth >= 1200) {
+      return 'repeat(3, 1fr)';
+    }
+    return this.viewportWidth >= 600 ? 'repeat(2, 1fr)' : '1fr';
+  }
+
+  private pinnedKeysList(): string[] {
+    return this.pinnedFiltersCsv.split('\n').map((key: string) => key.trim()).filter((key: string) => key.length > 0);
+  }
+
+  private togglePinnedFilter(key: string): void {
+    const next = this.pinnedKeysList();
+    const index = next.indexOf(key);
+    if (index >= 0) {
+      next.splice(index, 1);
+    } else {
+      next.push(key);
+    }
+    this.pinnedFiltersCsv = next.join('\n');
+    this.store?.putSync('pinnedFilters', this.pinnedFiltersCsv);
+  }
+
+  private toggleCountryCodes(codesCsv: string): void {
+    const codes = codesCsv.split(',').map((code: string) => code.trim()).filter((code: string) => code.length > 0);
+    const current = new Set<string>(this.serverCountry.split(',').map((code: string) => code.trim()).filter((code: string) => code.length > 0));
+    if (codes.every((code: string) => current.has(code))) {
+      codes.forEach((code: string) => current.delete(code));
+    } else {
+      codes.forEach((code: string) => current.add(code));
+    }
+    this.serverCountry = Array.from(current).sort().join(',');
+    this.refreshView();
+  }
+
+  private toggleModeType(type: string): void {
+    const current = new Set<string>(this.serverMode.split(',').map((mode: string) => mode.trim()).filter((mode: string) => mode.length > 0));
+    if (current.has(type)) {
+      current.delete(type);
+    } else {
+      current.add(type);
+    }
+    this.serverMode = Array.from(current).join(',');
+    this.refreshView();
+  }
+
+  private handlePinnedChip(key: string): void {
+    if (key.startsWith('community:')) {
+      const id = key.substring('community:'.length);
+      const index = this.communities.findIndex((community: LobbyCommunity) => community.id === id);
+      this.communityIndex = this.communityIndex === index + 1 ? 0 : index + 1;
+      this.refreshView();
+    } else if (key.startsWith('country:')) {
+      this.toggleCountryCodes(key.substring('country:'.length));
+    } else if (key.startsWith('mode:')) {
+      this.toggleModeType(key.substring('mode:'.length));
+    }
+  }
+
+  private countryOptions(): CountryFilterOption[] {
+    const byLabel = new Map<string, Set<string>>();
+    const counts = new Map<string, number>();
+    const unknownCodes = new Set<string>();
+    for (const server of this.servers) {
+      const raw = server.location.trim();
+      const sep = raw.lastIndexOf(':');
+      const code = (sep >= 0 ? raw.substring(sep + 1) : raw).trim().toLowerCase();
+      if (code.length === 0) {
+        unknownCodes.add('__unknown__');
+        continue;
+      }
+      const label = formatServerLocation(code);
+      if (label === code.toUpperCase()) {
+        unknownCodes.add(code);
+        continue;
+      }
+      let set = byLabel.get(label);
+      if (set === undefined) {
+        set = new Set<string>();
+        byLabel.set(label, set);
+      }
+      set.add(code);
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    const options: CountryFilterOption[] = Array.from(byLabel.entries()).map(
+      (entry: [string, Set<string>]): CountryFilterOption => ({
+        label: entry[0],
+        codes: Array.from(entry[1]).sort().join(',')
+      })).sort((a: CountryFilterOption, b: CountryFilterOption) =>
+      (counts.get(b.label) ?? 0) - (counts.get(a.label) ?? 0));
+    if (unknownCodes.size > 0) {
+      options.push({ label: '未知', codes: Array.from(unknownCodes).join(',') });
+    }
+    return options;
+  }
+
+  private modeOptions(): string[] {
+    const counts = new Map<string, number>();
+    const display = new Map<string, string>();
+    for (const server of this.servers) {
+      const trimmed = server.mode.trim();
+      if (trimmed.length === 0) {
+        continue;
+      }
+      const key = trimmed.toLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      display.set(key, trimmed);
+    }
+    return Array.from(counts.entries())
+      .sort((a: [string, number], b: [string, number]) => b[1] - a[1])
+      .slice(0, 8)
+      .map((entry: [string, number]) => display.get(entry[0]) ?? entry[0]);
+  }
+
+  private pinnedChips(): PinnedChip[] {
+    const chips: PinnedChip[] = [];
+    const countrySelected = new Set<string>(this.serverCountry.split(',').map((code: string) => code.trim()).filter((code: string) => code.length > 0));
+    const modeSelected = new Set<string>(this.serverMode.split(',').map((mode: string) => mode.trim()).filter((mode: string) => mode.length > 0));
+    for (const key of this.pinnedKeysList()) {
+      if (key.startsWith('community:')) {
+        const id = key.substring('community:'.length);
+        const community = this.communities.find((item: LobbyCommunity) => item.id === id);
+        if (community !== undefined) {
+          chips.push({ key, label: community.name, selected: this.communityIndex === this.communities.indexOf(community) + 1 });
+        }
+      } else if (key.startsWith('country:')) {
+        const codes = key.substring('country:'.length);
+        const label = this.countryOptions().find((option: CountryFilterOption) => option.codes === codes)?.label ?? codes;
+        chips.push({ key, label, selected: codes.split(',').every((code: string) => countrySelected.has(code.trim())) });
+      } else if (key.startsWith('mode:')) {
+        const type = key.substring('mode:'.length);
+        chips.push({ key, label: type, selected: modeSelected.has(type) });
+      }
+    }
+    return chips;
   }
 
   private currentTitle(): string {
@@ -357,58 +607,22 @@ struct Index {
 
   @Builder
   private tabBarItem(index: number, title: string, symbol: Resource) {
-    Column({ space: 4 }) {
-      SymbolGlyph(symbol)
-        .fontSize(24)
-        .fontColor([this.selectedTab === index ? $r('sys.color.ohos_id_color_emphasize') :
-          $r('sys.color.ohos_id_color_text_secondary')])
-      Text(title)
-        .fontSize(12)
-        .fontColor(this.selectedTab === index ? $r('sys.color.ohos_id_color_emphasize') :
-          $r('sys.color.ohos_id_color_text_secondary'))
-    }
-    .width('100%')
-    .height('100%')
-    .justifyContent(FlexAlign.Center)
-  }
-
-  @Builder
-  private floatingTabItem(index: number, title: string, symbol: Resource) {
-    Column({ space: 3 }) {
-      SymbolGlyph(symbol)
-        .fontSize(22)
-        .fontColor([this.selectedTab === index ? $r('sys.color.ohos_id_color_emphasize') :
-          $r('sys.color.ohos_id_color_text_secondary')])
-      Text(title)
-        .fontSize(10)
-        .fontColor(this.selectedTab === index ? $r('sys.color.ohos_id_color_emphasize') :
-          $r('sys.color.ohos_id_color_text_secondary'))
-    }
-    .layoutWeight(1)
-    .height(50)
-    .borderRadius(18)
-    .justifyContent(FlexAlign.Center)
-    .backgroundColor(this.selectedTab === index ? $r('sys.color.ohos_id_color_component_normal') : Color.Transparent)
-    .onClick(() => {
-      this.tabsController.changeIndex(index);
+    LobbyTabBarItem({
+      index: index,
+      title: title,
+      symbol: symbol,
+      selected: this.selectedTab === index
     })
   }
 
   @Builder
   private floatingTabBar() {
-    Row({ space: 2 }) {
-      this.floatingTabItem(0, '服务器', $r('sys.symbol.ohos_wifi'))
-      this.floatingTabItem(1, '好友', $r('sys.symbol.person_crop_circle_fill_1'))
-      this.floatingTabItem(2, '社区', $r('sys.symbol.list_bullet'))
-      this.floatingTabItem(3, '回放', $r('sys.symbol.play_circle'))
-      this.floatingTabItem(4, '设置', $r('sys.symbol.gearshape'))
-    }
-    .width('92%')
-    .padding(6)
-    .margin({ bottom: 10 })
-    .backgroundColor($r('sys.color.ohos_id_color_card_bg'))
-    .borderRadius(26)
-    .shadow({ radius: 20, color: '#40000000', offsetY: 6 })
+    LobbyTabBar({
+      selectedTab: this.selectedTab,
+      onSelect: (index: number) => {
+        this.tabsController.changeIndex(index);
+      }
+    })
   }
 
   @Builder
@@ -476,9 +690,11 @@ struct Index {
     const queryJson: string = buildLobbyQueryJson({
       serverSearch: this.query,
       serverCommunity: selected,
+      serverCountry: this.serverCountry,
+      serverMode: this.serverMode,
       onlyNonEmpty: this.occupied,
+      includeClients: false,
       serverSort: this.sortByPing ? 'ping' : 'players',
-      pings: this.pings,
       friendSearch: this.friendQuery,
       friendFilter,
       presenceKnown: this.loaded,
@@ -490,11 +706,9 @@ struct Index {
     }
     try {
       const raw: string = session.lobbyView() as string;
-      // revision 短路：大厅视图 revision 只覆盖服务器状态，查询条件变化
-      // 不会令其递增，故短路键须含本次 queryJson；键相等才跳过整表解析与
-      // 列表重组。只取头部 revision 避免为判断而全表 JSON.parse。
       const header = /^\{"revision":(\d+),"loading":(true|false)/.exec(raw);
-      const viewKey = header !== null ? `${header[1]}|${queryJson}|${this.friends.join('\n')}|${this.pinnedFriends.join('\n')}` : '';
+      const rev = session.lobbyRevision();
+      const viewKey = header !== null ? `${header[1]}|${rev.pingRevision}|${queryJson}|${this.friends.join('\n')}|${this.pinnedFriends.join('\n')}` : '';
       if (viewKey.length > 0 && viewKey === this.lastViewKey) {
         return;
       }
@@ -521,40 +735,33 @@ struct Index {
   }
 
   private updatePings(): void {
-    this.pingGeneration++;
-    if (!this.measuringPing && this.active) {
-      void this.measurePings();
+    const friendServers = new Set<string>();
+    this.friendServerAddresses.forEach((addresses: string[]) => {
+      addresses.forEach((address: string) => friendServers.add(address));
+    });
+    const targets = this.tab === 0 ? this.displayedServers.slice(0, 80).map((s: LobbyServer) => s.pingAddress) :
+      this.servers.filter((server: LobbyServer) => friendServers.has(server.pingAddress)).map((s: LobbyServer) => s.pingAddress);
+    if (targets.length > 0) {
+      session.setPingTargets(Array.from(new Set<string>(targets)));
+    }
+    if (!this.pingPolling && this.active) {
+      void this.pollLobbyPings();
     }
   }
 
-  private async measurePings(): Promise<void> {
-    this.measuringPing = true;
+  private async pollLobbyPings(): Promise<void> {
+    this.pingPolling = true;
     try {
       while (this.active && (this.tab === 0 || this.tab === 1)) {
-        const generation = this.pingGeneration;
-        const friendServers = new Set<string>();
-        this.friendServerAddresses.forEach((addresses: string[]) => {
-          addresses.forEach((address: string) => friendServers.add(address));
-        });
-        const targets = this.tab === 0 ? this.displayedServers.slice(0, 80) :
-          this.servers.filter((server: LobbyServer) => friendServers.has(server.pingAddress));
-        const pending = Array.from(new Set<string>(targets.map((server: LobbyServer) => server.pingAddress)))
-          .filter((address: string) => !this.pings.has(address));
-        const batch = pending.slice(0, 12);
-        if (batch.length === 0) {
-          break;
-        }
-        // 整块交给 C++ 批量测量（内部限并发），不再逐个发 Promise。
-        const results: number[] = await session.pingBatch(batch).catch((): number[] => batch.map((): number => -1));
-        if (this.active && generation === this.pingGeneration) {
-          const updated = new Map<string, number>(this.pings);
-          batch.forEach((address: string, index: number) => { updated.set(address, results[index]); });
-          this.pings = updated;
+        const rev = session.lobbyRevision();
+        if (rev.pingRevision !== this.lastPingRevision) {
+          this.lastPingRevision = rev.pingRevision;
           this.refreshView();
         }
+        await new Promise<void>((resolve) => setTimeout(resolve, 450));
       }
     } finally {
-      this.measuringPing = false;
+      this.pingPolling = false;
     }
   }
 
@@ -927,6 +1134,26 @@ struct Index {
     void this.launchGame(address, followName, '');
   }
 
+  private gameOptionsWire(): number[] {
+    const on = (value: boolean): number => value ? 1 : 0;
+    return [1,
+      1, on(this.gameShowFps),
+      2, on(this.gameNameplates),
+      3, on(this.gameNameplatesClan),
+      4, on(this.gameHookGuide),
+      5, this.gameOtherTeams,
+      6, on(this.gameShowChat),
+      7, on(this.gameShowKillfeed),
+      8, on(this.gameHighDetail),
+      11, this.gameMainVolume,
+      12, this.gameAmbientVolume,
+      13, this.gameEffectsVolume,
+      14, this.gameUiVolume,
+      15, on(this.gameShowMotd),
+      17, this.gameDragSmooth,
+      18, this.gameDragSpeed];
+  }
+
   private async launchGame(server: string, followName: string, demo: string): Promise<void> {
     if (this.launching) {
       return;
@@ -939,7 +1166,9 @@ struct Index {
         abilityName: 'GameAbility',
         parameters: { server, followName, demo, frameRate: this.frameRate, autoSpectate: this.autoSpectate,
           hideHud: this.hideHud, vsync: this.vsync, playerName: this.playerName, playerClan: this.playerClan,
-          skinSource: this.skinSource, skinUrl: this.skinUrl, languageFile: this.languageFile() }
+          skinSource: this.skinSource, skinUrl: this.skinUrl, languageFile: this.languageFile(),
+          autoDemo: this.autoDemoRecord, autoDemoMax: this.autoDemoMax,
+          gameOptions: this.gameOptionsWire() }
       };
       await context.startAbility(want);
     } catch {
@@ -947,19 +1176,6 @@ struct Index {
     } finally {
       this.launching = false;
     }
-  }
-
-  @Builder
-  private empty(message: string) {
-    Column({ space: 10 }) {
-      SymbolGlyph($r('sys.symbol.magnifyingglass'))
-        .fontSize(28)
-        .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
-      Text(message).fontSize(15).fontColor($r('sys.color.ohos_id_color_text_secondary'))
-    }
-    .width('100%')
-    .layoutWeight(1)
-    .justifyContent(FlexAlign.Center)
   }
 
   @Builder
@@ -975,6 +1191,11 @@ struct Index {
       failed: this.failed,
       loaded: this.loaded,
       columnsTemplate: this.serverColumns(),
+      pinnedChips: this.pinnedChips(),
+      countryOptions: this.countryOptions(),
+      modeOptions: this.modeOptions(),
+      selectedCountry: this.serverCountry,
+      selectedMode: this.serverMode,
       contentPadding: this.contentPadding(),
       pageTopPadding: this.pageTopPadding(),
       onRefresh: () => {
@@ -996,6 +1217,20 @@ struct Index {
         this.sortByPing = value;
         void this.storeSetting('sortByPing', value);
         this.refreshView();
+      },
+      onPinnedChip: (key: string) => {
+        this.handlePinnedChip(key);
+      },
+      onCountryChanged: (csv: string) => {
+        this.serverCountry = csv;
+        this.refreshView();
+      },
+      onModeChanged: (csv: string) => {
+        this.serverMode = csv;
+        this.refreshView();
+      },
+      onTogglePin: (key: string) => {
+        this.togglePinnedFilter(key);
       },
       onAdmin: (address: string) => {
         this.paths.pushPath({ name: 'admin', param: address });
@@ -1067,96 +1302,40 @@ struct Index {
 
   @Builder
   private friendPage() {
-    Column({ space: 12 }) {
-      Row({ space: 8 }) {
-        Search({ value: this.friendQuery, placeholder: '搜索好友' })
-          .layoutWeight(1)
-          .height(44)
-          .backgroundColor($r('sys.color.ohos_id_color_card_bg'))
-          .onChange((value: string) => { this.friendQuery = value; this.refreshView(); })
-        Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.NORMAL }) {
-          SymbolGlyph($r('sys.symbol.square_and_arrow_down'))
-            .fontSize(20)
-            .fontColor([$r('sys.color.ohos_id_color_text_primary')])
-        }
-        .width(44)
-        .height(44)
-        .enabled(!this.importing)
-        .accessibilityText('导入好友')
-        .onClick(() => { void this.importFriends(); })
+    LobbyFriendPage({
+      friendQuery: $friendQuery,
+      name: $name,
+      friendPresence: $friendPresence,
+      importing: this.importing,
+      loaded: this.loaded,
+      friends: this.friends,
+      friendGroups: this.friendGroups,
+      friendProfiles: this.friendProfiles,
+      servers: this.servers,
+      profileWarning: this.profileWarning,
+      contentPadding: this.contentPadding(),
+      onQueryChanged: () => {
+        this.refreshView();
+      },
+      onAddFriend: () => {
+        void this.addFriend();
+      },
+      onImportFriends: () => {
+        void this.importFriends();
+      },
+      onRetryProfiles: () => {
+        this.retryProfiles();
+      },
+      onJoin: (address: string, followName: string) => {
+        this.joinServer(address, followName);
+      },
+      onTogglePin: (name: string) => {
+        void this.toggleFriendPin(name);
+      },
+      onRemoveFriend: (name: string) => {
+        void this.saveFriends(this.friends.filter((item: string) => item !== name));
       }
-      .width('100%')
-      Row({ space: 8 }) {
-        TextInput({ text: this.name, placeholder: '输入玩家名' })
-          .layoutWeight(1)
-          .height(44)
-          .backgroundColor($r('sys.color.ohos_id_color_card_bg'))
-          .onChange((value: string) => { this.name = value; })
-          .onSubmit(() => { void this.addFriend(); })
-        Button('添加')
-          .height(44)
-          .enabled(this.name.trim().length > 0)
-          .onClick(() => { void this.addFriend(); })
-      }
-      if (this.loaded && this.friends.length > 0) {
-        Row({ space: 8 }) {
-          ForEach(['全部', '在线', '离线'], (label: string, index: number) => {
-            Button(label, { buttonStyle: this.friendPresence === index
-              ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.NORMAL })
-              .height(36)
-              .layoutWeight(1)
-              .onClick(() => { this.friendPresence = index; this.refreshView(); })
-          }, (label: string) => label)
-        }.width('100%')
-      }
-      if (this.profileWarning.length > 0) {
-        Row({ space: 8 }) {
-          Text(this.profileWarning)
-            .fontSize(12)
-            .fontColor($r('sys.color.ohos_id_color_alert'))
-            .layoutWeight(1)
-          Button('重试', { buttonStyle: ButtonStyleMode.TEXTUAL })
-            .height(32)
-            .onClick(() => { this.retryProfiles(); })
-        }
-        .width('100%')
-        .padding({ left: 4, right: 4 })
-      }
-      if (this.friends.length === 0) {
-        this.empty('暂无好友')
-      } else if (this.friendGroups.every((group: LobbyViewGroup) => group.friends.length === 0)) {
-        this.empty('没有匹配的好友')
-      } else {
-        List({ space: 8 }) {
-          ForEach(this.friendGroups, (group: LobbyViewGroup) => {
-            if (group.friends.length > 0) {
-              ListItemGroup({ header: () => { LobbyFriendSectionHeader({ title: group.key === 'pinned' ? '置顶' : group.key === 'online' ? '在线' : group.key === 'offline' ? '离线' : '状态未知' }); } }) {
-                ForEach(group.friends, (friend: LobbyViewFriend) => {
-                  LobbyFriendRow({
-                    friend: friend.name,
-                    skinName: friendSkin(this.friendProfiles, friendServers(friend, this.servers), friend.name),
-                    colorBody: friendColorBody(this.friendProfiles, friendServers(friend, this.servers), friend.name),
-                    colorFeet: friendColorFeet(this.friendProfiles, friendServers(friend, this.servers), friend.name),
-                    clan: friendClan(this.friendProfiles, friendServers(friend, this.servers), friend.name),
-                    lastSeen: friend.lastSeen,
-                    servers: friendServers(friend, this.servers),
-                    pinned: friend.pinned,
-                    onJoin: (address: string) => { this.joinServer(address, friend.name); },
-                    onTogglePin: () => { void this.toggleFriendPin(friend.name); },
-                    onRemove: () => { void this.saveFriends(this.friends.filter((name: string) => name !== friend.name)); }
-                  })
-                },
-                (friend: LobbyViewFriend) => friendRowKey(this.friendProfiles, friend, this.servers))
-              }
-            }
-          }, (group: LobbyViewGroup) => group.key)
-        }        .width('100%')
-        .layoutWeight(1)
-        .scrollBar(BarState.Off)
-      }
-    }
-    .height('100%')
-    .padding(this.contentPadding())
+    })
   }
 
   @Builder
@@ -1196,8 +1375,11 @@ struct Index {
   @Builder
   private settingsPage() {
     LobbySettingsPage({
+      dest: $dest,
       appearance: $appearance,
-      language: $language,
+      languageFileSel: $languageFileSel,
+      languages: this.languageOptions,
+      languageLabel: this.languageLabel(),
       skinSource: $skinSource,
       skinUrl: $skinUrl,
       playerName: $playerName,
@@ -1208,6 +1390,23 @@ struct Index {
       vsync: $vsync,
       occupied: $occupied,
       sortByPing: $sortByPing,
+      autoDemoRecord: $autoDemoRecord,
+      autoDemoMax: $autoDemoMax,
+      gameShowFps: $gameShowFps,
+      gameNameplates: $gameNameplates,
+      gameNameplatesClan: $gameNameplatesClan,
+      gameHookGuide: $gameHookGuide,
+      gameOtherTeams: $gameOtherTeams,
+      gameShowChat: $gameShowChat,
+      gameShowKillfeed: $gameShowKillfeed,
+      gameHighDetail: $gameHighDetail,
+      gameShowMotd: $gameShowMotd,
+      gameMainVolume: $gameMainVolume,
+      gameAmbientVolume: $gameAmbientVolume,
+      gameEffectsVolume: $gameEffectsVolume,
+      gameUiVolume: $gameUiVolume,
+      gameDragSmooth: $gameDragSmooth,
+      gameDragSpeed: $gameDragSpeed,
       frameRates: this.frameRates,
       currentRefreshRate: this.currentRefreshRate,
       contentPadding: this.contentPadding(),
@@ -1227,7 +1426,9 @@ struct Index {
         void this.setOccupied(value);
       },
       onClearPings: () => {
-        this.pings = new Map<string, number>();
+        session.clearPings();
+        this.lastPingRevision = 0;
+        this.refreshView();
         this.updatePings();
       }
     })

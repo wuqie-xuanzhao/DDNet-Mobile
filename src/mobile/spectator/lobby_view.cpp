@@ -1,5 +1,6 @@
 #include "lobby_view.h"
 
+#include "ping_cache.h"
 #include "snapshot_json.h"
 #include "spectator_util.h"
 
@@ -83,16 +84,30 @@ namespace
 	}
 
 	// 排序键：无实测数据（未测或无响应）返回最大值，保证始终沉底。
-	int PingSortKey(const std::map<std::string, int> &Pings, const char *pAddress, bool *pHasData)
+	int PingSortKey(const std::map<std::string, int> &Pings, const qm_spectator_api::SPingCacheSnapshot *pPingCache, const char *pAddress, bool *pHasData)
 	{
 		const auto It = Pings.find(pAddress);
-		if(It == Pings.end() || It->second < 0)
+		if(It != Pings.end())
 		{
-			*pHasData = false;
-			return std::numeric_limits<int>::max();
+			if(It->second < 0)
+			{
+				*pHasData = false;
+				return std::numeric_limits<int>::max();
+			}
+			*pHasData = true;
+			return It->second;
 		}
-		*pHasData = true;
-		return It->second;
+		if(pPingCache != nullptr)
+		{
+			const int Cached = pPingCache->Lookup(pAddress);
+			if(Cached >= 0)
+			{
+				*pHasData = true;
+				return Cached;
+			}
+		}
+		*pHasData = false;
+		return std::numeric_limits<int>::max();
 	}
 
 	int CompareIntAscending(int Left, int Right)
@@ -213,12 +228,15 @@ namespace qm_spectator_api
 		SLobbyQuery Next = *pQuery;
 		if(!ReadString(Root, "server_search", &Next.m_ServerSearch) ||
 			!ReadString(Root, "server_community", &Next.m_ServerCommunity) ||
+			!ReadString(Root, "server_country", &Next.m_ServerCountry) ||
+			!ReadString(Root, "server_mode", &Next.m_ServerMode) ||
 			!ReadString(Root, "friend_search", &Next.m_FriendSearch))
 		{
 			*pError = "lobby query field has wrong type";
 			return false;
 		}
 		if(!ReadBool(Root, "only_non_empty", &Next.m_OnlyNonEmpty) ||
+			!ReadBool(Root, "include_clients", &Next.m_IncludeClients) ||
 			!ReadBool(Root, "server_reverse", &Next.m_Reverse) ||
 			!ReadBool(Root, "presence_known", &Next.m_PresenceKnown))
 		{
@@ -344,6 +362,62 @@ namespace qm_spectator_api
 		{
 			return false;
 		}
+		if(!Query.m_ServerMode.empty())
+		{
+			bool ModeMatches = false;
+			size_t ModeStart = 0;
+			const std::string GameType = Server.game_type;
+			while(ModeStart <= Query.m_ServerMode.size())
+			{
+				const size_t ModeComma = Query.m_ServerMode.find(',', ModeStart);
+				const std::string Entry = Trimmed(Query.m_ServerMode.substr(ModeStart, ModeComma - ModeStart));
+				if(!Entry.empty() && Entry == GameType)
+				{
+					ModeMatches = true;
+					break;
+				}
+				if(ModeComma == std::string::npos)
+				{
+					break;
+				}
+				ModeStart = ModeComma + 1;
+			}
+			if(!ModeMatches)
+			{
+				return false;
+			}
+		}
+		if(!Query.m_ServerCountry.empty())
+		{
+			std::string Code = Server.location;
+			const size_t Colon = Code.rfind(':');
+			if(Colon != std::string::npos)
+			{
+				Code = Code.substr(Colon + 1);
+			}
+			Code = LowerAscii(Trimmed(Code));
+			bool CountryMatches = false;
+			size_t Start = 0;
+			while(Start <= Query.m_ServerCountry.size())
+			{
+				const size_t Comma = Query.m_ServerCountry.find(',', Start);
+				const std::string Entry = LowerAscii(Trimmed(Query.m_ServerCountry.substr(Start, Comma == std::string::npos ? std::string::npos : Comma - Start)));
+				if(!Entry.empty() && (Entry == Code || (Entry == "__unknown__" && Code.empty())))
+				{
+					CountryMatches = true;
+					break;
+				}
+				if(Comma == std::string::npos)
+				{
+					break;
+				}
+				Start = Comma + 1;
+			}
+			if(!CountryMatches)
+			{
+				return false;
+			}
+		}
 		const std::string Needle = Trimmed(Query.m_ServerSearch);
 		if(Needle.empty())
 		{
@@ -353,22 +427,26 @@ namespace qm_spectator_api
 		       ContainsNoCase(Server.game_type, Needle);
 	}
 
-	int LobbyPingForDisplay(const std::map<std::string, int> &Pings, const char *pAddress)
+	int LobbyPingForDisplay(const std::map<std::string, int> &Pings, const char *pAddress, const SPingCacheSnapshot *pPingCache)
 	{
 		const auto It = Pings.find(pAddress);
-		if(It == Pings.end())
+		if(It != Pings.end())
 		{
-			return -2;
+			return It->second < 0 ? -1 : It->second;
 		}
-		return It->second < 0 ? -1 : It->second;
+		if(pPingCache != nullptr)
+		{
+			return pPingCache->Lookup(pAddress);
+		}
+		return -2;
 	}
 
-	int LobbyServerCompare(const QmSpectatorServerInfo &Left, const QmSpectatorServerInfo &Right, const SLobbyQuery &Query)
+	int LobbyServerCompare(const QmSpectatorServerInfo &Left, const QmSpectatorServerInfo &Right, const SLobbyQuery &Query, const SPingCacheSnapshot *pPingCache)
 	{
 		bool LeftHasPing = false;
 		bool RightHasPing = false;
-		const int LeftPing = PingSortKey(Query.m_Pings, Left.address, &LeftHasPing);
-		const int RightPing = PingSortKey(Query.m_Pings, Right.address, &RightHasPing);
+		const int LeftPing = PingSortKey(Query.m_Pings, pPingCache, Left.address, &LeftHasPing);
+		const int RightPing = PingSortKey(Query.m_Pings, pPingCache, Right.address, &RightHasPing);
 		// 无实测数据一律沉底，不受反向影响。
 		if(LeftHasPing != RightHasPing)
 		{
@@ -431,7 +509,7 @@ namespace qm_spectator_api
 		return Friend.m_Online == WantOnline;
 	}
 
-	std::vector<SLobbyFriendGroup> BuildLobbyFriendGroups(const std::vector<SLobbyFriend> &Friends, const SLobbyQuery &Query)
+	std::vector<SLobbyFriendGroup> BuildLobbyFriendGroups(const std::vector<SLobbyFriend> &Friends, const SLobbyQuery &Query, const SPingCacheSnapshot *pPingCache)
 	{
 		std::vector<SLobbyFriend> Pinned;
 		std::vector<SLobbyFriend> Online;
@@ -444,11 +522,11 @@ namespace qm_spectator_api
 			}
 			SLobbyFriend Copy = Friend;
 			std::stable_sort(Copy.m_Servers.begin(), Copy.m_Servers.end(),
-				[&Query](const SLobbyFriendServer &Left, const SLobbyFriendServer &Right) {
+				[&Query, pPingCache](const SLobbyFriendServer &Left, const SLobbyFriendServer &Right) {
 					bool LeftHasPing = false;
 					bool RightHasPing = false;
-					const int LeftPing = PingSortKey(Query.m_Pings, Left.m_Address.c_str(), &LeftHasPing);
-					const int RightPing = PingSortKey(Query.m_Pings, Right.m_Address.c_str(), &RightHasPing);
+					const int LeftPing = PingSortKey(Query.m_Pings, pPingCache, Left.m_Address.c_str(), &LeftHasPing);
+					const int RightPing = PingSortKey(Query.m_Pings, pPingCache, Right.m_Address.c_str(), &RightHasPing);
 					if(LeftHasPing != RightHasPing)
 					{
 						return LeftHasPing;
@@ -523,7 +601,9 @@ namespace qm_spectator_api
 {
 
 	std::string BuildLobbyViewJson(const QmServerListData *pData, const std::vector<SLobbyFriend> &Friends,
-		bool Loading, uint64_t Revision, const SLobbyQuery &Query)
+		bool Loading, uint64_t Revision, const SLobbyQuery &Query,
+		const SPingCacheSnapshot *pSortCache, const SPingCacheSnapshot *pDisplayCache,
+		uint64_t PingRevision, bool SortStale, const SQmMapDifficultySnapshot *pDifficulty)
 	{
 		std::vector<const QmSpectatorServerInfo *> Servers;
 		if(pData != nullptr)
@@ -537,11 +617,11 @@ namespace qm_spectator_api
 				}
 			}
 		}
-		std::stable_sort(Servers.begin(), Servers.end(), [&Query](const QmSpectatorServerInfo *pLeft, const QmSpectatorServerInfo *pRight) {
-			return LobbyServerCompare(*pLeft, *pRight, Query) < 0;
+		std::stable_sort(Servers.begin(), Servers.end(), [&Query, pSortCache](const QmSpectatorServerInfo *pLeft, const QmSpectatorServerInfo *pRight) {
+			return LobbyServerCompare(*pLeft, *pRight, Query, pSortCache) < 0;
 		});
 
-		const std::vector<SLobbyFriendGroup> Groups = BuildLobbyFriendGroups(Friends, Query);
+		const std::vector<SLobbyFriendGroup> Groups = BuildLobbyFriendGroups(Friends, Query, pDisplayCache);
 		uint32_t OnlineCount = 0;
 		for(const SLobbyFriend &Friend : Friends)
 		{
@@ -552,11 +632,15 @@ namespace qm_spectator_api
 		}
 
 		std::string Out;
-		Out.reserve(Servers.size() * 320 + Friends.size() * 192 + 256);
+		Out.reserve(Servers.size() * (Query.m_IncludeClients ? 320 : 192) + Friends.size() * 192 + 256);
 		Out.append("{\"revision\":");
 		AppendUnsigned(&Out, Revision);
 		Out.append(",\"loading\":");
 		Out.append(Loading ? "true" : "false");
+		Out.append(",\"ping_revision\":");
+		AppendUnsigned(&Out, PingRevision);
+		Out.append(",\"ping_sort_stale\":");
+		Out.append(SortStale ? "true" : "false");
 		Out.append(",\"friend_online_count\":");
 		AppendUnsigned(&Out, OnlineCount);
 		Out.append(",\"servers\":[");
@@ -586,46 +670,28 @@ namespace qm_spectator_api
 			Out.append(",\"max_players\":");
 			AppendUnsigned(&Out, Server.max_players);
 			Out.append(",\"ping_ms\":");
-			AppendNumber(&Out, LobbyPingForDisplay(Query.m_Pings, Server.address));
+			AppendNumber(&Out, LobbyPingForDisplay(Query.m_Pings, Server.address, pDisplayCache));
 			Out.append(",\"flags\":");
 			AppendUnsigned(&Out, Server.flags);
-			Out.append(",\"clients\":[");
-			for(uint32_t ClientIndex = 0; ClientIndex < Server.client_count; ClientIndex++)
+			if(pDifficulty != nullptr && std::strcmp(Server.community, "ddnet") == 0)
 			{
-				if(Server.clients == nullptr)
+				const std::string Diff = ResolveMapDifficultyLabel(*pDifficulty, Server.map_name, Server.name);
+				if(!Diff.empty())
 				{
-					break;
+					Out.append(",\"map_difficulty\":");
+					AppendStringField(&Out, Diff.c_str());
 				}
-				const QmSpectatorServerClient &Client = Server.clients[ClientIndex];
-				if(ClientIndex != 0)
-				{
-					Out.push_back(',');
-				}
-				Out.append("{\"name\":");
-				AppendStringField(&Out, Client.name);
-				Out.append(",\"clan\":");
-				AppendStringField(&Out, Client.clan);
-				Out.append(",\"skin\":");
-				AppendStringField(&Out, Client.skin_name);
-				Out.append(",\"country\":");
-				AppendNumber(&Out, Client.country);
-				Out.append(",\"score\":");
-				AppendNumber(&Out, Client.score);
-				Out.append(",\"afk\":");
-				Out.append((Client.flags & QM_SPECTATOR_SERVER_CLIENT_FLAG_AFK) != 0 ? "true" : "false");
-				if(Client.has_color_body != 0)
-				{
-					Out.append(",\"color_body\":");
-					AppendUnsigned(&Out, Client.color_body);
-				}
-				if(Client.has_color_feet != 0)
-				{
-					Out.append(",\"color_feet\":");
-					AppendUnsigned(&Out, Client.color_feet);
-				}
-				Out.push_back('}');
 			}
-			Out.append("]}");
+			if(Query.m_IncludeClients)
+			{
+				Out.append(",\"clients\":");
+				AppendServerClientsJson(&Out, Server);
+			}
+			else
+			{
+				Out.append(",\"clients\":[]");
+			}
+			Out.push_back('}');
 		}
 		Out.append("],\"friend_groups\":[");
 		for(size_t GroupIndex = 0; GroupIndex < Groups.size(); GroupIndex++)
@@ -675,8 +741,25 @@ namespace qm_spectator_api
 					AppendStringField(&Out, Entry.m_ClientName.c_str());
 					Out.append(",\"client_clan\":");
 					AppendStringField(&Out, Entry.m_ClientClan.c_str());
+					if(!Entry.m_ClientSkin.empty())
+					{
+						Out.append(",\"client_skin\":");
+						AppendStringField(&Out, Entry.m_ClientSkin.c_str());
+					}
+					Out.append(",\"client_country\":");
+					AppendNumber(&Out, Entry.m_ClientCountry);
+					if(Entry.m_HasColorBody)
+					{
+						Out.append(",\"client_color_body\":");
+						AppendUnsigned(&Out, Entry.m_ColorBody);
+					}
+					if(Entry.m_HasColorFeet)
+					{
+						Out.append(",\"client_color_feet\":");
+						AppendUnsigned(&Out, Entry.m_ColorFeet);
+					}
 					Out.append(",\"ping_ms\":");
-					AppendNumber(&Out, LobbyPingForDisplay(Query.m_Pings, Entry.m_Address.c_str()));
+					AppendNumber(&Out, LobbyPingForDisplay(Query.m_Pings, Entry.m_Address.c_str(), pDisplayCache));
 					Out.push_back('}');
 				}
 				Out.append("]}");

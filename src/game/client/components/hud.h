@@ -100,6 +100,7 @@ class CHud : public CComponent
 
 	void RenderScoreHud();
 	int m_LastLocalClientId = -1;
+	float m_LastScoreHudStartY = -1.0f;
 
 	void RenderSpectatorHud();
 	void RenderWarmupTimer();

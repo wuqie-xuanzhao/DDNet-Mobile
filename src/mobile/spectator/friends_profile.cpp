@@ -29,7 +29,7 @@ QmSpectatorStatus qm_spectator_friends_fetch_profile(const char *p_name, QmSpect
 	}
 
 	std::string Body, Error;
-	if(!qm_spectator_api::FetchJson(Url.c_str(), 2 * 1024 * 1024, 15000, nullptr, &Body, &Error))
+	if(!qm_spectator_api::FetchJson(Url.c_str(), 2 * 1024 * 1024, 15000, nullptr, nullptr, &Body, &Error))
 	{
 		return QM_SPECTATOR_STATUS_NETWORK_ERROR;
 	}

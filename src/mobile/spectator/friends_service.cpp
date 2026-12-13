@@ -295,6 +295,12 @@ std::vector<qm_spectator_api::SLobbyFriend> CQmFriendsService::CollectFriends(co
 					Found.m_Address = Server.m_Info.address;
 					Found.m_ClientName = Client.m_Name;
 					Found.m_ClientClan = Client.m_Clan;
+					Found.m_ClientSkin = Client.m_SkinName;
+					Found.m_ClientCountry = Client.m_Country;
+					Found.m_HasColorBody = Client.m_CustomSkinColors;
+					Found.m_ColorBody = static_cast<uint32_t>(Client.m_CustomSkinColorBody);
+					Found.m_HasColorFeet = Client.m_CustomSkinColors;
+					Found.m_ColorFeet = static_cast<uint32_t>(Client.m_CustomSkinColorFeet);
 					Entry.m_Servers.push_back(std::move(Found));
 					break;
 				}

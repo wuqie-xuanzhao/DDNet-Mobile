@@ -16,6 +16,7 @@
 #import <UIKit/UIKit.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <cstring>
 #include <utility>
@@ -27,12 +28,16 @@ extern "C" void DDNetShowSpectatorOverlay(void);
 extern "C" void DDNetHideSpectatorOverlay(void);
 
 static CIosSession gs_PendingSession;
+// Latest drag wire values (ids 17/18); copied into the pending session.
+static int32_t gs_DragSmooth = -1;
+static int32_t gs_DragSpeed = -1;
 static SDL_Window *gs_pGameWindow;
 static UIWindow *gs_pLobbyWindow;
 
 static QmSpectator *gs_pLobbySpectator = nullptr;
 
-static QmSpectatorStatus ApplyLobbySettings(QmSpectator *pHandle, int32_t FrameRate, bool AutoSpectate, bool HideHud, bool Vsync)
+static QmSpectatorStatus ApplyLobbySettings(QmSpectator *pHandle, int32_t FrameRate, bool AutoSpectate, bool HideHud, bool Vsync,
+	const char *pLanguageFile, bool AutoDemoRecord, int32_t AutoDemoMax)
 {
 	QmSpectatorSettingsSnapshot Snapshot{};
 	Snapshot.struct_size = sizeof(Snapshot);
@@ -45,6 +50,9 @@ static QmSpectatorStatus ApplyLobbySettings(QmSpectator *pHandle, int32_t FrameR
 	Snapshot.auto_spectate = AutoSpectate ? 1u : 0u;
 	Snapshot.hide_hud = HideHud ? 1u : 0u;
 	Snapshot.vsync = Vsync ? 1u : 0u;
+	Snapshot.auto_demo_record = AutoDemoRecord ? 1u : 0u;
+	Snapshot.auto_demo_max = AutoDemoMax;
+	std::snprintf(Snapshot.language_file, sizeof(Snapshot.language_file), "%s", pLanguageFile != nullptr ? pLanguageFile : "");
 	return qm_spectator_settings_apply(pHandle, &Snapshot);
 }
 
@@ -64,7 +72,36 @@ static void SeedLobbySettings(QmSpectator *pHandle)
 	NSUserDefaults *pDefaults = [NSUserDefaults standardUserDefaults];
 	NSNumber *pAuto = [pDefaults objectForKey:@"autoSpectate"];
 	const bool AutoSpectate = pAuto != nil ? [pAuto boolValue] : true;
-	ApplyLobbySettings(pHandle, LegacyFrameRate(), AutoSpectate, [pDefaults boolForKey:@"hideHud"], [pDefaults boolForKey:@"vsync"]);
+	NSString *pLanguage = [pDefaults stringForKey:@"languageFile"];
+	if(pLanguage == nil)
+	{
+		// Follow-system fallback (mirrors lobbyLanguageFile in LobbyApp.swift)
+		// until the user makes an explicit language pick.
+		NSString *pPreferred = [NSLocale preferredLanguages].firstObject ?: @"";
+		NSString *pLower = [pPreferred lowercaseString];
+		if([pLower hasPrefix:@"zh"])
+		{
+			pLanguage = ([pPreferred containsString:@"Hant"] || [pPreferred containsString:@"TW"] || [pPreferred containsString:@"HK"] || [pPreferred containsString:@"MO"]) ? @"languages/traditional_chinese.txt" : @"languages/simplified_chinese.txt";
+		}
+		else if([pLower hasPrefix:@"ja"])
+		{
+			pLanguage = @"languages/japanese.txt";
+		}
+		else if([pLower hasPrefix:@"ko"])
+		{
+			pLanguage = @"languages/korean.txt";
+		}
+		else
+		{
+			pLanguage = @"";
+		}
+	}
+	NSNumber *pAutoDemo = [pDefaults objectForKey:@"autoDemoRecord"];
+	const bool AutoDemoRecord = pAutoDemo != nil ? [pAutoDemo boolValue] : true;
+	NSNumber *pAutoDemoMax = [pDefaults objectForKey:@"autoDemoMax"];
+	const int32_t AutoDemoMax = pAutoDemoMax != nil ? static_cast<int32_t>([pAutoDemoMax integerValue]) : 10;
+	ApplyLobbySettings(pHandle, LegacyFrameRate(), AutoSpectate, [pDefaults boolForKey:@"hideHud"], [pDefaults boolForKey:@"vsync"],
+		pLanguage != nil ? pLanguage.UTF8String : "", AutoDemoRecord, AutoDemoMax);
 }
 
 static QmSpectator *LobbySpectator()
@@ -83,6 +120,19 @@ static QmSpectator *LobbySpectator()
 			return nullptr;
 		}
 		SeedLobbySettings(pHandle);
+		NSString *pCaches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+		if(pCaches != nil)
+		{
+			NSString *pDir = [pCaches stringByAppendingPathComponent:@"lobby-cache"];
+			[[NSFileManager defaultManager] createDirectoryAtPath:pDir withIntermediateDirectories:YES attributes:nil error:nil];
+			qm_spectator_set_cache_dir(pHandle, pDir.UTF8String);
+			NSString *pDocuments = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+			if(pDocuments != nil)
+			{
+				// Engine save dir on iOS is $HOME/Documents (fs_storage_path).
+				qm_spectator_set_user_root(pHandle, pDocuments.UTF8String);
+			}
+		}
 		gs_pLobbySpectator = pHandle;
 	}
 	return gs_pLobbySpectator;
@@ -126,12 +176,37 @@ extern "C" int DDNetLobbyFetchFriendProfile(const char *pName, char *pLastSeen, 
 	return QM_SPECTATOR_STATUS_OK;
 }
 
-extern "C" int DDNetLobbySettingsApply(int FrameRate, int AutoSpectate, int HideHud, int Vsync)
+extern "C" int DDNetLobbySettingsApply(int FrameRate, int AutoSpectate, int HideHud, int Vsync,
+	const char *pLanguageFile, int AutoDemoRecord, int AutoDemoMax)
 {
 	QmSpectator *pHandle = LobbySpectator();
 	if(pHandle == nullptr)
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	return ApplyLobbySettings(pHandle, FrameRate, AutoSpectate != 0, HideHud != 0, Vsync != 0);
+	return ApplyLobbySettings(pHandle, FrameRate, AutoSpectate != 0, HideHud != 0, Vsync != 0,
+		pLanguageFile, AutoDemoRecord != 0, AutoDemoMax);
+}
+
+extern "C" int DDNetLobbyGameOptionsApply(const int *pWords, int NumWords)
+{
+	if(pWords == nullptr || NumWords < 3 || NumWords > 37 || NumWords % 2 == 0 || pWords[0] != 1)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	QmSpectatorSettingsSnapshot Snapshot{};
+	Snapshot.struct_size = sizeof(Snapshot);
+	const QmSpectatorStatus Status = qm_spectator_settings_snapshot(pHandle, &Snapshot);
+	if(Status != QM_SPECTATOR_STATUS_OK)
+	{
+		return Status;
+	}
+	qm_spectator_api::ApplyGameOptionsWire(Snapshot, reinterpret_cast<const int32_t *>(pWords), static_cast<size_t>(NumWords));
+	qm_spectator_api::ReadDragOptionsWire(reinterpret_cast<const int32_t *>(pWords), static_cast<size_t>(NumWords), &gs_DragSmooth, &gs_DragSpeed);
+	return qm_spectator_settings_apply(pHandle, &Snapshot);
 }
 
 extern "C" int DDNetLobbySettingsSnapshot(int *pFrameRate, int *pAutoSpectate, int *pHideHud, int *pVsync, uint64_t *pRevision)
@@ -157,20 +232,51 @@ extern "C" int DDNetLobbySettingsSnapshot(int *pFrameRate, int *pAutoSpectate, i
 	return QM_SPECTATOR_STATUS_OK;
 }
 
-// 批量测量：阻塞调用，Swift 侧在 global queue 上调用。结果与输入同序，-1 表示无响应。
-extern "C" int DDNetLobbyPingBatch(const char *const *pAddresses, int Count, int TimeoutMs, int *pLatencies)
+extern "C" int DDNetLobbySetPingTargets(const char *const *pAddresses, int Count)
 {
 	QmSpectator *pHandle = LobbySpectator();
-	if(pHandle == nullptr || pAddresses == nullptr || Count <= 0 || pLatencies == nullptr)
+	if(pHandle == nullptr || Count < 0 || (Count > 0 && pAddresses == nullptr))
 	{
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
-	QmSpectatorPingResultsSnapshot Snapshot{};
-	Snapshot.struct_size = sizeof(Snapshot);
-	Snapshot.latencies_ms = reinterpret_cast<int32_t *>(pLatencies);
-	Snapshot.capacity = static_cast<uint32_t>(Count);
-	return qm_spectator_server_browser_ping_measure(pHandle, pAddresses,
-		static_cast<uint32_t>(Count), TimeoutMs > 0 ? static_cast<uint32_t>(TimeoutMs) : 0, &Snapshot);
+	return qm_spectator_server_browser_set_ping_targets(pHandle, pAddresses, static_cast<uint32_t>(Count));
+}
+
+extern "C" int DDNetLobbyClearPings(void)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return qm_spectator_server_browser_clear_pings(pHandle);
+}
+
+extern "C" int DDNetLobbyResort(void)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return qm_spectator_server_browser_resort(pHandle);
+}
+
+extern "C" int DDNetLobbyFullRevision(uint64_t *pServerRevision, uint64_t *pPingRevision, int *pLoading)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr || pServerRevision == nullptr || pPingRevision == nullptr || pLoading == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	uint32_t Loading = 0;
+	const QmSpectatorStatus Status = qm_spectator_lobby_revision(pHandle, pServerRevision, pPingRevision, &Loading);
+	if(Status != QM_SPECTATOR_STATUS_OK)
+	{
+		return Status;
+	}
+	*pLoading = static_cast<int>(Loading);
+	return QM_SPECTATOR_STATUS_OK;
 }
 
 using FLobbyJson = QmSpectatorStatus (*)(const QmSpectator *, char *, uint32_t, uint32_t *);
@@ -203,6 +309,20 @@ extern "C" int DDNetLobbyServerSnapshot(char *pOut, int Capacity, int *pLength)
 	return LobbyJson(qm_spectator_server_browser_snapshot_json, pOut, Capacity, pLength);
 }
 
+extern "C" int DDNetLobbyServerClients(const char *pAddress, char *pOut, int Capacity, int *pLength)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr || pAddress == nullptr || pLength == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	uint32_t Length = 0;
+	const QmSpectatorStatus Status = qm_spectator_server_clients_json(
+		pHandle, pAddress, pOut, Capacity > 0 ? static_cast<uint32_t>(Capacity) : 0, &Length);
+	*pLength = static_cast<int>(Length);
+	return Status;
+}
+
 extern "C" int DDNetLobbyFriendsReplace(const char *pJson)
 {
 	return qm_spectator_friends_replace(LobbySpectator(), pJson);
@@ -221,6 +341,122 @@ extern "C" int DDNetLobbyQuerySet(const char *pJson)
 extern "C" int DDNetLobbyView(char *pOut, int Capacity, int *pLength)
 {
 	return LobbyJson(qm_spectator_lobby_view_json, pOut, Capacity, pLength);
+}
+
+extern "C" int DDNetLobbySetUserRoot(const char *pUserRoot)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr || pUserRoot == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return qm_spectator_set_user_root(pHandle, pUserRoot);
+}
+
+extern "C" int DDNetLobbyResourceRefresh(void)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return qm_spectator_resource_refresh(pHandle);
+}
+
+extern "C" int DDNetLobbyResourceCatalog(char *pOut, int Capacity, int *pLength)
+{
+	return LobbyJson(qm_spectator_resource_catalog_json, pOut, Capacity, pLength);
+}
+
+extern "C" int DDNetLobbyResourceLibrary(char *pOut, int Capacity, int *pLength)
+{
+	return LobbyJson(qm_spectator_resource_library_json, pOut, Capacity, pLength);
+}
+
+extern "C" int DDNetLobbyResourceDownload(const char *pHash)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr || pHash == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return qm_spectator_resource_download(pHandle, pHash);
+}
+
+extern "C" int DDNetLobbyResourceApply(int SlotIndex, const char *pId)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr || pId == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return qm_spectator_resource_apply(pHandle, SlotIndex, pId);
+}
+
+extern "C" int DDNetLobbyResourceClearActive(int SlotIndex)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return qm_spectator_resource_clear_active(pHandle, SlotIndex);
+}
+
+extern "C" int DDNetLobbyResourceDelete(int SlotIndex, const char *pId)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr || pId == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return qm_spectator_resource_delete(pHandle, SlotIndex, pId);
+}
+
+extern "C" int DDNetLobbySoundPackImport(const char *pSourcePath)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr || pSourcePath == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return qm_spectator_sound_pack_import(pHandle, pSourcePath);
+}
+
+extern "C" int DDNetLobbySoundPackClear(void)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return qm_spectator_sound_pack_clear(pHandle);
+}
+
+extern "C" int DDNetLobbySoundPackActive(int *pActive)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr || pActive == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	int32_t Active = 0;
+	const QmSpectatorStatus Status = qm_spectator_sound_pack_active(pHandle, &Active);
+	if(Status == QM_SPECTATOR_STATUS_OK)
+	{
+		*pActive = Active;
+	}
+	return Status;
+}
+
+extern "C" int DDNetLobbyResourceImport(int SlotIndex, const char *pSourcePath, const char *pDisplayName)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr || pSourcePath == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return qm_spectator_resource_import(pHandle, SlotIndex, pSourcePath, pDisplayName != nullptr ? pDisplayName : "");
 }
 
 extern "C" int DDNetLobbyServerRevision(uint64_t *pRevision, int *pLoading)
@@ -251,7 +487,7 @@ static bool QueueIosSession(const char *pServer, const char *pFollowName, const 
 	if((*pServer == '\0') == (*pDemo == '\0') || (!*pServer && *pFollowName) ||
 		std::strlen(pServer) >= 256 || std::strlen(pFollowName) >= MAX_NAME_LENGTH || std::strlen(pFollowClan) >= MAX_CLAN_LENGTH || std::strlen(pDemo) >= IO_MAX_PATH_LENGTH ||
 		std::strlen(pPlayerName) >= MAX_NAME_LENGTH || std::strlen(pPlayerClan) >= MAX_CLAN_LENGTH ||
-		SkinSource < 0 || SkinSource > 3 || std::strlen(pSkinUrl) >= 100)
+		SkinSource < 0 || SkinSource > 4 || std::strlen(pSkinUrl) >= 100)
 		return false;
 	QmSpectator *pHandle = LobbySpectator();
 	if(pHandle == nullptr)
@@ -279,6 +515,8 @@ static bool QueueIosSession(const char *pServer, const char *pFollowName, const 
 	qm_spectator_api::CopyString(gs_PendingSession.m_Settings.player_clan, std::string(pPlayerClan));
 	qm_spectator_api::CopyString(gs_PendingSession.m_Settings.skin_url, std::string(pSkinUrl));
 	gs_PendingSession.m_Settings.skin_source = SkinSource;
+	gs_PendingSession.m_DragSmooth = gs_DragSmooth;
+	gs_PendingSession.m_DragSpeed = gs_DragSpeed;
 	return true;
 }
 

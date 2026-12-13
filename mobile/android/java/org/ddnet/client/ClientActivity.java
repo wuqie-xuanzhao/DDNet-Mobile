@@ -38,6 +38,9 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 	};
 	private final Handler handler = new Handler(Looper.getMainLooper());
 	private float maxRefreshRate = 0f;
+	private float lastVotedRate = -1f;
+	private Surface lastVotedSurface = null;
+	private float lastWindowPreferredRate = -1f;
 	// 开垂直同步、或设了渲染帧率上限时，向系统申请对应刷新率档位；
 	// 两者都关则撤销申请（0），由系统按省电策略选档。浮层里改开关不需要
 	// 回调这边，定时同步一次即可跟上。
@@ -118,8 +121,10 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 		}
 		try {
 			Surface surface = mSurface.getHolder().getSurface();
-			if(surface != null && surface.isValid()) {
+			if(surface != null && surface.isValid() && (surface != lastVotedSurface || rate != lastVotedRate)) {
 				surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+				lastVotedSurface = surface;
+				lastVotedRate = rate;
 			}
 		} catch(Exception ignored) {
 		}
@@ -168,6 +173,8 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 	public static native void nativeSetPanelOpacity(int percent);
 	public static native int nativeDragSmooth();
 	public static native void nativeSetDragSmooth(int percent);
+	public static native int nativeDragSpeed();
+	public static native void nativeSetDragSpeed(int percent);
 	public static native int nativeRenderFps();
 	public static native void nativeSetRenderFps(int fps);
 	private static native void nativeSetWindowInsets(float left, float top, float right, float bottom);
@@ -286,14 +293,24 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 			if(isFinishing() || isDestroyed() || endingSession || spectatorOverlay != null || mLayout == null) {
 				return;
 			}
+			updateWindowPreferredRefreshRate(maxSupportedRefreshRate());
 			spectatorOverlay = new SpectatorOverlay(this, mLayout, this::closeSpectatorOverlay);
 		});
+	}
+
+	private void updateWindowPreferredRefreshRate(float rate) {
+		if(isFinishing() || isDestroyed() || rate == lastWindowPreferredRate) return;
+		lastWindowPreferredRate = rate;
+		WindowManager.LayoutParams layout = getWindow().getAttributes();
+		layout.preferredRefreshRate = rate;
+		getWindow().setAttributes(layout);
 	}
 
 	private void closeSpectatorOverlay() {
 		if(spectatorOverlay == null) return;
 		spectatorOverlay.close();
 		spectatorOverlay = null;
+		updateWindowPreferredRefreshRate(0f);
 		if(mSurface != null) mSurface.requestFocus();
 	}
 

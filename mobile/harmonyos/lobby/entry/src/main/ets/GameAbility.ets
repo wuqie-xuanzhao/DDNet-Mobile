@@ -21,6 +21,9 @@ export default class GameAbility extends UIAbility {
     const skinSource = want.parameters?.['skinSource'];
     const skinUrl = want.parameters?.['skinUrl'];
     const languageFile = want.parameters?.['languageFile'];
+    const autoDemo = want.parameters?.['autoDemo'];
+    const autoDemoMax = want.parameters?.['autoDemoMax'];
+    const gameOptions = want.parameters?.['gameOptions'];
     const requestedFrameRate = typeof frameRate === 'number' ? frameRate : 60;
 
     try {
@@ -33,7 +36,9 @@ export default class GameAbility extends UIAbility {
         typeof languageFile === 'string' ? languageFile : '',
         requestedFrameRate,
         typeof skinSource === 'number' ? skinSource : 0,
-        autoSpectate !== false, hideHud === true, vsync === true);
+        autoSpectate !== false, hideHud === true, vsync === true,
+        autoDemo !== false, typeof autoDemoMax === 'number' ? autoDemoMax : 10,
+        Array.isArray(gameOptions) ? gameOptions.filter((value: object): boolean => typeof value === 'number') as number[] : []);
       sdl.provideArkTSObjects(this, abilityAccessCtrl.createAtManager(), i18n.System,
         pointer.setPointerVisibleSync, inputMethod.getController());
     } catch (error) {

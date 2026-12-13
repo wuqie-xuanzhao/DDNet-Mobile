@@ -190,11 +190,12 @@ void CHud::RenderScoreHud()
 	// render small score hud
 	if(!(GameClient()->m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_GAMEOVER))
 	{
-		float StartY = 229.0f; // the height of this display is 56, so EndY is 285
+		float StartY = qm_mobile_spectator::Enabled() && !g_Config.m_ClSpectateHideTouchControls ? 152.0f : 229.0f; // avoid overlapping mobile bottom-right controls
 
 		const float ScoreSingleBoxHeight = 18.0f;
 
-		bool ForceScoreInfoInit = !m_aScoreInfo[0].m_Initialized || !m_aScoreInfo[1].m_Initialized;
+		bool ForceScoreInfoInit = !m_aScoreInfo[0].m_Initialized || !m_aScoreInfo[1].m_Initialized || m_LastScoreHudStartY != StartY;
+		m_LastScoreHudStartY = StartY;
 		m_aScoreInfo[0].m_Initialized = m_aScoreInfo[1].m_Initialized = true;
 
 		if(GameClient()->IsTeamPlay() && GameClient()->m_Snap.m_pGameDataObj)
@@ -1501,7 +1502,7 @@ void CHud::RenderMovementInformation()
 	const float BoxWidth = 62.0f;
 
 	float StartX = m_Width - BoxWidth;
-	float StartY = 285.0f - BoxHeight - 4.0f; // 4 units distance to the next display;
+	float StartY = (qm_mobile_spectator::Enabled() && !g_Config.m_ClSpectateHideTouchControls ? 208.0f : 285.0f) - BoxHeight - 4.0f; // 4 units distance to the next display;
 	if(g_Config.m_ClShowhudScore)
 	{
 		StartY -= 56.0f;
@@ -1732,7 +1733,7 @@ void CHud::OnRender()
 			RenderGameTimer();
 		RenderPauseNotification();
 		RenderSuddenDeath();
-		if(g_Config.m_ClShowhudScore && !qm_mobile_spectator::Enabled())
+		if(g_Config.m_ClShowhudScore)
 			RenderScoreHud();
 		RenderDummyActions();
 		RenderWarmupTimer();

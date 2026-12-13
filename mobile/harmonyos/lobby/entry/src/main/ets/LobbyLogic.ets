@@ -79,6 +79,57 @@ export function summarizeFilters(occupied: boolean, communityName: string | unde
     sortByPing ? '按 Ping 排序' : '按人数排序'].join(' · ');
 }
 
+const COUNTRY_LABELS = new Map<string, string>([
+  ['cn', '中国'], ['hk', '香港'], ['tw', '台湾'], ['mo', '澳门'], ['jp', '日本'], ['kr', '韩国'], ['sg', '新加坡'],
+  ['de', '德国'], ['fr', '法国'], ['nl', '荷兰'], ['fi', '芬兰'], ['pl', '波兰'], ['ru', '俄罗斯'], ['tr', '土耳其'],
+  ['gb', '英国'], ['uk', '英国'], ['us', '美国'], ['ca', '加拿大'], ['br', '巴西'], ['cl', '智利'], ['ar', '阿根廷'],
+  ['au', '澳大利亚'], ['za', '南非'], ['ua', '乌克兰'], ['se', '瑞典'], ['es', '西班牙'], ['it', '意大利'],
+  ['cz', '捷克'], ['at', '奥地利'], ['ch', '瑞士'], ['be', '比利时'], ['dk', '丹麦'], ['no', '挪威'],
+]);
+
+export function countryLabelForCode(code: string): string {
+  const normalized = code.trim().toLowerCase();
+  if (normalized.length === 0) {
+    return '';
+  }
+  const known = COUNTRY_LABELS.get(normalized);
+  if (known !== undefined) {
+    return known;
+  }
+  return normalized.toUpperCase();
+}
+
+export function formatServerLocation(location: string): string {
+  const trimmed = location.trim();
+  if (trimmed.length === 0) {
+    return '';
+  }
+  const sep = trimmed.lastIndexOf(':');
+  const rawCode = (sep >= 0 ? trimmed.substring(sep + 1) : trimmed).trim().toLowerCase();
+  if (rawCode.length === 0) {
+    return '';
+  }
+  if (rawCode === 'eu') {
+    return '欧洲';
+  }
+  if (rawCode === 'as') {
+    return '亚洲';
+  }
+  if (rawCode === 'na') {
+    return '北美洲';
+  }
+  if (rawCode === 'sa') {
+    return '南美洲';
+  }
+  if (rawCode === 'af') {
+    return '非洲';
+  }
+  if (rawCode === 'oc') {
+    return '大洋洲';
+  }
+  return countryLabelForCode(rawCode);
+}
+
 export function buildFriendRowKey(friend: string, profile: FriendProfile | undefined, servers: LobbyServer[],
   pinned: boolean): string {
   const pingKey = servers.map((server: LobbyServer) => `${server.address}:${server.pingMs}`).join(',');

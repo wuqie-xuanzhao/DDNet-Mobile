@@ -1,4 +1,4 @@
-import { LobbyCommunity, LobbyServer } from '../LobbyData';
+import { CountryFilterOption, LobbyCommunity, LobbyServer, PinnedChip } from '../LobbyData';
 import { formatPingMs, summarizeFilters } from '../LobbyLogic';
 import { LobbyFilterSheet } from './LobbyFilterSheet';
 
@@ -15,6 +15,11 @@ export struct LobbyServerPage {
   @Prop failed: boolean = false;
   @Prop loaded: boolean = false;
   @Prop columnsTemplate: string = '1fr';
+  @Prop pinnedChips: PinnedChip[] = [];
+  @Prop countryOptions: CountryFilterOption[] = [];
+  @Prop modeOptions: string[] = [];
+  @Prop selectedCountry: string = '';
+  @Prop selectedMode: string = '';
   @Prop contentPadding: number = 0;
   @Prop pageTopPadding: number = 0;
   onRefresh: () => void = () => {
@@ -28,6 +33,14 @@ export struct LobbyServerPage {
   onSortChanged: (value: boolean) => void = () => {
   };
   onAdmin: (address: string) => void = () => {
+  };
+  onPinnedChip: (key: string) => void = () => {
+  };
+  onCountryChanged: (csv: string) => void = () => {
+  };
+  onModeChanged: (csv: string) => void = () => {
+  };
+  onTogglePin: (key: string) => void = () => {
   };
   onOpen: (server: LobbyServer) => void = () => {
   };
@@ -62,6 +75,11 @@ export struct LobbyServerPage {
       communityIndex: $communityIndex,
       sortByPing: $sortByPing,
       communities: this.communities,
+      countries: this.countryOptions,
+      modes: this.modeOptions,
+      countryCsv: this.selectedCountry,
+      modeCsv: this.selectedMode,
+      pinnedKeys: this.pinnedChips.map((chip: PinnedChip) => chip.key),
       onOccupiedChanged: (value: boolean) => {
         this.onOccupiedChanged(value);
       },
@@ -70,6 +88,15 @@ export struct LobbyServerPage {
       },
       onSortChanged: (value: boolean) => {
         this.onSortChanged(value);
+      },
+      onCountryChanged: (csv: string) => {
+        this.onCountryChanged(csv);
+      },
+      onModeChanged: (csv: string) => {
+        this.onModeChanged(csv);
+      },
+      onTogglePin: (key: string) => {
+        this.onTogglePin(key);
       },
       onDone: () => {
         this.filterSheetOpen = false;
@@ -127,6 +154,33 @@ export struct LobbyServerPage {
           .fontColor($r('sys.color.ohos_id_color_text_secondary'))
       }
       .width('100%')
+      if (this.pinnedChips.length > 0) {
+        Scroll() {
+          Row({ space: 8 }) {
+            ForEach(this.pinnedChips, (chip: PinnedChip) => {
+              Row({ space: 4 }) {
+                SymbolGlyph($r('sys.symbol.star_fill'))
+                  .fontSize(12)
+                  .fontColor([$r('sys.color.ohos_id_color_emphasize')])
+                Text(chip.label)
+                  .fontSize(12)
+                  .fontColor(chip.selected ? $r('sys.color.ohos_id_color_text_primary_contrary') : $r('sys.color.ohos_id_color_text_primary'))
+                  .maxLines(1)
+              }
+              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+              .backgroundColor(chip.selected ? $r('sys.color.ohos_id_color_emphasize') : $r('sys.color.ohos_id_color_component_normal'))
+              .borderRadius(16)
+              .onClick(() => {
+                this.onPinnedChip(chip.key);
+              })
+            }, (chip: PinnedChip) => chip.key)
+          }
+          .padding({ left: 2, right: 2 })
+        }
+        .width('100%')
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+      }
       if (this.failed && this.servers.length > 0) {
         Row({ space: 6 }) {
           SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
@@ -162,7 +216,9 @@ export struct LobbyServerPage {
                         .fontColor($r('sys.color.ohos_id_color_text_primary'))
                         .maxLines(2)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      Text(`${server.map} · ${server.mode}`)
+                      Text(server.mapDifficulty.length > 0 ?
+                        `${server.map} · ${server.mapDifficulty} · ${server.mode}` :
+                        `${server.map} · ${server.mode}`)
                         .fontSize(12)
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -243,7 +299,8 @@ export struct LobbyServerPage {
     .height('100%')
     .padding({ left: this.contentPadding, right: this.contentPadding, top: this.pageTopPadding })
     .bindSheet($$this.filterSheetOpen, this.filterSheet(), {
-      height: SheetSize.MEDIUM,
+      detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+      preferType: SheetType.BOTTOM,
       dragBar: true,
       title: { title: '筛选与排序' }
     })

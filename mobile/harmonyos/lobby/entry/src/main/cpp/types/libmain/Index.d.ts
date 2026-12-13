@@ -1,7 +1,17 @@
 export const prepareSession: (directory: string, server: string, followName: string, demo: string,
   playerName: string, playerClan: string, skinUrl: string, languageFile: string,
-  frameRate: number, skinSource: number, autoSpectate: boolean, hideHud: boolean, vsync: boolean) => void;
-export const pingBatch: (addresses: string[]) => Promise<number[]>;
+  frameRate: number, skinSource: number, autoSpectate: boolean, hideHud: boolean, vsync: boolean,
+  autoDemo: boolean, autoDemoMax: number, gameOptions: number[]) => void;
+export const setCacheDir: (cacheDir: string) => number;
+export const setPingTargets: (addresses: string[]) => number;
+export const clearPings: () => number;
+export const resortServers: () => number;
+export interface LobbyRevisionInfo {
+  serverRevision: number;
+  pingRevision: number;
+  loading: boolean;
+}
+export const lobbyRevision: () => LobbyRevisionInfo;
 export const getAbiVersion: () => number;
 export const lookupPlayer: (name: string) => Promise<string>;
 
@@ -89,6 +99,20 @@ export const demoClose: () => void;
 export const gameStatus: () => GameStatusSnapshot;
 export const serverBrowserRefresh: () => number;
 export const serverBrowserSnapshot: () => string;
+export const serverClients: (address: string) => string;
 export const lobbyView: () => string;
 export const setLobbyQuery: (json: string) => number;
 export const friendsReplace: (json: string) => number;
+export const setUserRoot: (userRoot: string) => number;
+export const resourceRefresh: () => number;
+export const resourceCatalog: () => string;
+export const resourceLibrary: () => string;
+export const resourceDownload: (hash: string) => number;
+export const resourceApply: (slot: number, id: string) => number;
+export const resourceClearActive: (slot: number) => number;
+export const resourceDelete: (slot: number, id: string) => number;
+export const resourceImport: (slot: number, path: string, name: string) => number;
+export const resourcePreviewPath: (hash: string, url: string) => string;
+export const soundPackImport: (path: string) => number;
+export const soundPackClear: () => number;
+export const soundPackActive: () => number;

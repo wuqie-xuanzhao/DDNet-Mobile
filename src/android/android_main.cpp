@@ -386,35 +386,7 @@ extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nat
 // （vector 仍保留原始项，给 FreeViewSmooth 等平台专属项用）。
 static void ApplyGameOptionsToSettings(QmSpectatorSettingsSnapshot &Settings, const jint *pWords, jsize NumWords)
 {
-	for(jsize i = 1; i + 1 < NumWords; i += 2)
-	{
-		const EAndroidGameOption Option = static_cast<EAndroidGameOption>(pWords[i]);
-		const int Value = pWords[i + 1];
-		switch(Option)
-		{
-		case EAndroidGameOption::Fps: Settings.show_fps = Value != 0 ? 1 : 0; break;
-		case EAndroidGameOption::Nameplates: Settings.nameplates = Value != 0 ? 1 : 0; break;
-		case EAndroidGameOption::Clan: Settings.nameplates_clan = Value != 0 ? 1 : 0; break;
-		case EAndroidGameOption::HookGuide: Settings.show_guide = Value != 0 ? 1 : 0; break;
-		case EAndroidGameOption::OtherTeams:
-			Settings.show_others = Value == 0 ? 2 : 1;
-			Settings.show_others_alpha = Value == 0 ? 0 : Value == 1 ? 100 :
-										   40;
-			break;
-		case EAndroidGameOption::Chat: Settings.show_chat = Value != 0 ? 1 : 0; break;
-		case EAndroidGameOption::KillFeed: Settings.show_killfeed = Value != 0 ? 1 : 0; break;
-		case EAndroidGameOption::HighDetail: Settings.high_detail = Value != 0 ? 1 : 0; break;
-		case EAndroidGameOption::AutoDemo: Settings.auto_demo_record = Value != 0 ? 1 : 0; break;
-		case EAndroidGameOption::AutoDemoLimit: Settings.auto_demo_max = std::clamp(Value, 1, 1000); break;
-		case EAndroidGameOption::MainVolume: Settings.snd_volume = std::clamp(Value, 0, 100); break;
-		case EAndroidGameOption::AmbientVolume: Settings.snd_volume_ambient = std::clamp(Value, 0, 100); break;
-		case EAndroidGameOption::EffectsVolume: Settings.snd_volume_effect = std::clamp(Value, 0, 100); break;
-		case EAndroidGameOption::UiVolume: Settings.snd_volume_ui = std::clamp(Value, 0, 100); break;
-		case EAndroidGameOption::ShowMotd: Settings.show_motd = Value != 0 ? 1 : 0; break;
-		case EAndroidGameOption::RenderFps: Settings.frame_rate = std::clamp(Value, 0, 1000); break;
-		default: break;
-		}
-	}
+	qm_spectator_api::ApplyGameOptionsWire(Settings, reinterpret_cast<const int32_t *>(pWords), static_cast<size_t>(NumWords));
 }
 
 extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeConfigureSession)(
@@ -475,18 +447,25 @@ static QmSpectatorStatus ApplySettings(QmSpectator *pHandle, int32_t FrameRate, 
 	return qm_spectator_settings_apply(pHandle, &Snapshot);
 }
 
-extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeValidateSound)(JNIEnv *pEnv, jobject Object, jbyteArray Data)
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSoundPackImport)(JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Path)
 {
-	if(!Data)
-		return -1;
-	const jsize Size = pEnv->GetArrayLength(Data);
-	if(Size <= 0 || Size > 4 * 1024 * 1024)
-		return -1;
-	std::vector<jbyte> vData(Size);
-	pEnv->GetByteArrayRegion(Data, 0, Size, vData.data());
-	if(pEnv->ExceptionCheck())
-		return -1;
-	return CSound::ValidateWV(vData.data(), Size);
+	const std::string SourcePath = CopyUtf8(pEnv, Path, 4096);
+	return qm_spectator_sound_pack_import(SpectatorFromJlong(Handle), SourcePath.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSoundPackClear)(JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	return qm_spectator_sound_pack_clear(SpectatorFromJlong(Handle));
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSoundPackActive)(JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	int32_t Active = 0;
+	if(qm_spectator_sound_pack_active(SpectatorFromJlong(Handle), &Active) != QM_SPECTATOR_STATUS_OK)
+	{
+		return 0;
+	}
+	return Active;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeValidateTexture)(
@@ -661,17 +640,43 @@ extern "C" JNIEXPORT jlongArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME
 	return Result;
 }
 
-extern "C" JNIEXPORT jintArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorPingMeasure)(
-	JNIEnv *pEnv, jobject Object, jlong Handle, jobjectArray Addresses, jint TimeoutMs)
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorSetCacheDir)(
+	JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray CacheDir)
 {
-	if(Addresses == nullptr)
+	const std::string Path = CopyUtf8(pEnv, CacheDir, 4096);
+	return qm_spectator_set_cache_dir(SpectatorFromJlong(Handle), Path.c_str());
+}
+
+extern "C" JNIEXPORT jlongArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorLobbyRevision)(
+	JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	uint64_t ServerRev = 0;
+	uint64_t PingRev = 0;
+	uint32_t Loading = 0;
+	if(qm_spectator_lobby_revision(SpectatorFromJlong(Handle), &ServerRev, &PingRev, &Loading) != QM_SPECTATOR_STATUS_OK)
 	{
 		return nullptr;
 	}
-	const jsize Count = pEnv->GetArrayLength(Addresses);
-	if(Count <= 0 || Count > 256)
+	const jlong Values[3] = {
+		static_cast<jlong>(ServerRev),
+		static_cast<jlong>(PingRev),
+		static_cast<jlong>(Loading),
+	};
+	jlongArray Result = pEnv->NewLongArray(3);
+	if(Result != nullptr)
 	{
-		return nullptr;
+		pEnv->SetLongArrayRegion(Result, 0, 3, Values);
+	}
+	return Result;
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorSetPingTargets)(
+	JNIEnv *pEnv, jobject Object, jlong Handle, jobjectArray Addresses)
+{
+	const jsize Count = Addresses != nullptr ? pEnv->GetArrayLength(Addresses) : 0;
+	if(Count < 0 || Count > 2048)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
 	std::vector<std::string> AddressStrings(static_cast<size_t>(Count));
 	std::vector<const char *> AddressPointers(static_cast<size_t>(Count));
@@ -685,29 +690,20 @@ extern "C" JNIEXPORT jintArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_
 		}
 		AddressPointers[static_cast<size_t>(i)] = AddressStrings[static_cast<size_t>(i)].c_str();
 	}
-	std::vector<int32_t> Latencies(static_cast<size_t>(Count), -1);
-	QmSpectatorPingResultsSnapshot Snapshot{};
-	Snapshot.struct_size = sizeof(Snapshot);
-	Snapshot.latencies_ms = Latencies.data();
-	Snapshot.capacity = static_cast<uint32_t>(Count);
-	const QmSpectatorStatus Status = qm_spectator_server_browser_ping_measure(
-		SpectatorFromJlong(Handle), AddressPointers.data(), static_cast<uint32_t>(Count),
-		TimeoutMs > 0 ? static_cast<uint32_t>(TimeoutMs) : 0, &Snapshot);
-	if(Status != QM_SPECTATOR_STATUS_OK)
-	{
-		return nullptr;
-	}
-	jintArray Result = pEnv->NewIntArray(Count);
-	if(Result != nullptr)
-	{
-		std::vector<jint> Values(static_cast<size_t>(Count));
-		for(jsize i = 0; i < Count; i++)
-		{
-			Values[static_cast<size_t>(i)] = Latencies[static_cast<size_t>(i)];
-		}
-		pEnv->SetIntArrayRegion(Result, 0, Count, Values.data());
-	}
-	return Result;
+	return qm_spectator_server_browser_set_ping_targets(
+		SpectatorFromJlong(Handle), AddressPointers.data(), static_cast<uint32_t>(Count));
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorClearPings)(
+	JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	return qm_spectator_server_browser_clear_pings(SpectatorFromJlong(Handle));
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorResortServers)(
+	JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	return qm_spectator_server_browser_resort(SpectatorFromJlong(Handle));
 }
 
 extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeServerBrowserRefresh)(JNIEnv *pEnv, jobject Object, jlong Handle)
@@ -733,18 +729,22 @@ static jbyteArray SpectatorJson(JNIEnv *pEnv, const QmSpectator *pHandle, FJsonS
 	{
 		return nullptr;
 	}
-	uint32_t Length = 0;
-	if(Function(pHandle, nullptr, 0, &Length) != QM_SPECTATOR_STATUS_OK || Length == 0)
+	// 两次调用之间快照可能变大（刷新完成/Ping 更新），失败时按新长度重试，避免偶发空结果。
+	for(int Attempt = 0; Attempt < 4; Attempt++)
 	{
-		return nullptr;
+		uint32_t Length = 0;
+		if(Function(pHandle, nullptr, 0, &Length) != QM_SPECTATOR_STATUS_OK || Length == 0)
+		{
+			return nullptr;
+		}
+		std::string Json(Length, '\0');
+		if(Function(pHandle, Json.data(), Length, &Length) == QM_SPECTATOR_STATUS_OK)
+		{
+			Json.resize(Length);
+			return BytesFromString(pEnv, Json);
+		}
 	}
-	std::string Json(Length, '\0');
-	if(Function(pHandle, Json.data(), Length, &Length) != QM_SPECTATOR_STATUS_OK)
-	{
-		return nullptr;
-	}
-	Json.resize(Length);
-	return BytesFromString(pEnv, Json);
+	return nullptr;
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeServerBrowserSnapshot)(JNIEnv *pEnv, jobject Object, jlong Handle)
@@ -752,9 +752,116 @@ extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME
 	return SpectatorJson(pEnv, SpectatorFromJlong(Handle), qm_spectator_server_browser_snapshot_json);
 }
 
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorServerClients)(
+	JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Address)
+{
+	const QmSpectator *pHandle = SpectatorFromJlong(Handle);
+	if(pHandle == nullptr || Address == nullptr)
+	{
+		return nullptr;
+	}
+	const std::string Target = CopyUtf8(pEnv, Address, 512);
+	uint32_t Length = 0;
+	if(qm_spectator_server_clients_json(pHandle, Target.c_str(), nullptr, 0, &Length) != QM_SPECTATOR_STATUS_OK || Length == 0)
+	{
+		return nullptr;
+	}
+	std::string Json(Length, '\0');
+	if(qm_spectator_server_clients_json(pHandle, Target.c_str(), Json.data(), Length, &Length) != QM_SPECTATOR_STATUS_OK)
+	{
+		return nullptr;
+	}
+	Json.resize(Length);
+	return BytesFromString(pEnv, Json);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeServerBrowserPings)(JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	return SpectatorJson(pEnv, SpectatorFromJlong(Handle), qm_spectator_server_browser_pings_json);
+}
+
 extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorLobbyView)(JNIEnv *pEnv, jobject Object, jlong Handle)
 {
 	return SpectatorJson(pEnv, SpectatorFromJlong(Handle), qm_spectator_lobby_view_json);
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorSetUserRoot)(JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray UserRoot)
+{
+	const std::string Path = CopyUtf8(pEnv, UserRoot, 4096);
+	return qm_spectator_set_user_root(SpectatorFromJlong(Handle), Path.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeResourceRefresh)(JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	return qm_spectator_resource_refresh(SpectatorFromJlong(Handle));
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeResourceCatalog)(JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	return SpectatorJson(pEnv, SpectatorFromJlong(Handle), qm_spectator_resource_catalog_json);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeResourceLibrary)(JNIEnv *pEnv, jobject Object, jlong Handle)
+{
+	return SpectatorJson(pEnv, SpectatorFromJlong(Handle), qm_spectator_resource_library_json);
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeResourceDownload)(JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Hash)
+{
+	const std::string Value = CopyUtf8(pEnv, Hash, 128);
+	return qm_spectator_resource_download(SpectatorFromJlong(Handle), Value.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeResourceApply)(JNIEnv *pEnv, jobject Object, jlong Handle, jint Slot, jbyteArray Id)
+{
+	const std::string Value = CopyUtf8(pEnv, Id, 256);
+	return qm_spectator_resource_apply(SpectatorFromJlong(Handle), Slot, Value.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeResourceClearActive)(JNIEnv *pEnv, jobject Object, jlong Handle, jint Slot)
+{
+	return qm_spectator_resource_clear_active(SpectatorFromJlong(Handle), Slot);
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeResourceClearPointer)(JNIEnv *pEnv, jobject Object, jlong Handle, jint Slot)
+{
+	return qm_spectator_resource_clear_pointer(SpectatorFromJlong(Handle), Slot);
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeResourceDelete)(JNIEnv *pEnv, jobject Object, jlong Handle, jint Slot, jbyteArray Id)
+{
+	const std::string Value = CopyUtf8(pEnv, Id, 256);
+	return qm_spectator_resource_delete(SpectatorFromJlong(Handle), Slot, Value.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeResourceImport)(JNIEnv *pEnv, jobject Object, jlong Handle, jint Slot, jbyteArray Path, jbyteArray Name)
+{
+	const std::string SourcePath = CopyUtf8(pEnv, Path, 4096);
+	const std::string DisplayName = CopyUtf8(pEnv, Name, 512);
+	return qm_spectator_resource_import(SpectatorFromJlong(Handle), Slot, SourcePath.c_str(), DisplayName.c_str());
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeResourcePreviewPath)(JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Hash, jbyteArray Url)
+{
+	const QmSpectator *pHandle = SpectatorFromJlong(Handle);
+	if(pHandle == nullptr)
+	{
+		return nullptr;
+	}
+	const std::string HashValue = CopyUtf8(pEnv, Hash, 128);
+	const std::string UrlValue = CopyUtf8(pEnv, Url, 4096);
+	uint32_t Length = 0;
+	if(qm_spectator_resource_preview_path(pHandle, HashValue.c_str(), UrlValue.c_str(), nullptr, 0, &Length) != QM_SPECTATOR_STATUS_OK || Length == 0)
+	{
+		return nullptr;
+	}
+	std::string Path(Length, '\0');
+	if(qm_spectator_resource_preview_path(pHandle, HashValue.c_str(), UrlValue.c_str(), Path.data(), Length, &Length) != QM_SPECTATOR_STATUS_OK)
+	{
+		return nullptr;
+	}
+	Path.resize(Length);
+	return BytesFromString(pEnv, Path);
 }
 
 extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorLobbyQuerySet)(JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Json)
@@ -934,6 +1041,18 @@ extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nat
 	JNIEnv *pEnv, jclass Class, jint Percent)
 {
 	QmMobileSetDragSmooth(Percent);
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeDragSpeed)(
+	JNIEnv *pEnv, jclass Class)
+{
+	return QmMobileDragSpeed();
+}
+
+extern "C" JNIEXPORT void JNICALL DDNET_CLIENT_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSetDragSpeed)(
+	JNIEnv *pEnv, jclass Class, jint Percent)
+{
+	QmMobileSetDragSpeed(Percent);
 }
 
 // 第一行是服务器地址，其余是服务器信息全文（信息本身多行）。

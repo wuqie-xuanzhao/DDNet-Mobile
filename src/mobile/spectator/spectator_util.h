@@ -8,14 +8,99 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <utility>
 
 namespace qm_spectator_api
 {
-	bool FetchJson(const char *pUrl, size_t Limit, long TimeoutMs, const std::atomic<bool> *pCancel, std::string *pBody, std::string *pError);
-	bool FetchServerList(const std::atomic<bool> *pCancel, std::string *pBody, std::string *pError);
+	bool FetchJson(const char *pUrl, size_t Limit, long TimeoutMs, const std::atomic<bool> *pCancel, const char *pCaBundlePath, std::string *pBody, std::string *pError);
+	bool FetchServerList(const std::atomic<bool> *pCancel, const char *pCaBundlePath, std::string *pBody, std::string *pError);
+
+	// The HarmonyOS/iOS curl builds ship without a default CA bundle, so
+	// lobby HTTPS needs the engine data cacert.pem. Shells install engine
+	// data next to the lobby cache dir (<files>/engine/data) on HarmonyOS;
+	// return that path when present, empty otherwise (platform defaults
+	// such as Android's system CAPATH then apply).
+	inline std::string CaBundlePathForCacheDir(const std::string &CacheDir)
+	{
+		std::string Parent = CacheDir;
+		while(Parent.size() > 1 && (Parent.back() == '/' || Parent.back() == '\\'))
+		{
+			Parent.pop_back();
+		}
+		const size_t Slash = Parent.find_last_of("/\\");
+		if(Slash == std::string::npos)
+		{
+			return "";
+		}
+		const std::string Candidate = Parent.substr(0, Slash) + "/engine/data/cacert.pem";
+		return std::ifstream(Candidate, std::ios::binary).good() ? Candidate : "";
+	}
+
+	// Handle-less fetches (friends lookup/profile) share the bundle path
+	// remembered from the last qm_spectator_set_cache_dir call.
+	inline std::string &GlobalCaBundlePath()
+	{
+		static std::string Path;
+		return Path;
+	}
+
+	inline void RememberCaBundlePathForCacheDir(const std::string &CacheDir)
+	{
+		std::string Path = CaBundlePathForCacheDir(CacheDir);
+		if(!Path.empty())
+		{
+			GlobalCaBundlePath() = Path;
+		}
+	}
+
+	inline bool ReadFileBounded(const std::string &Path, size_t MaxBytes, std::string *pOut)
+	{
+		if(pOut == nullptr || Path.empty())
+		{
+			return false;
+		}
+		std::ifstream File(Path, std::ios::binary | std::ios::ate);
+		if(!File.is_open())
+		{
+			return false;
+		}
+		const std::streamoff Size = File.tellg();
+		if(Size <= 0 || static_cast<size_t>(Size) > MaxBytes)
+		{
+			return false;
+		}
+		pOut->resize(static_cast<size_t>(Size));
+		File.seekg(0);
+		return File.read(pOut->data(), Size).good();
+	}
+
+	inline bool WriteFileAtomic(const std::string &Path, const std::string &Data)
+	{
+		if(Path.empty())
+		{
+			return false;
+		}
+		const std::string Tmp = Path + ".tmp";
+		{
+			std::ofstream File(Tmp, std::ios::binary | std::ios::trunc);
+			if(!File.is_open() || !File.write(Data.data(), static_cast<std::streamsize>(Data.size())).good())
+			{
+				std::remove(Tmp.c_str());
+				return false;
+			}
+		}
+		std::remove(Path.c_str());
+		if(std::rename(Tmp.c_str(), Path.c_str()) != 0)
+		{
+			std::remove(Tmp.c_str());
+			return false;
+		}
+		return true;
+	}
 
 	template<size_t N>
 	void CopyString(char (&Out)[N], const std::string &Value)
@@ -114,6 +199,81 @@ namespace qm_spectator_api
 
 		*pOut = std::move(Value);
 		return true;
+	}
+
+	// GameOptions wire ([version=1, id, value, ...]; ids mirror
+	// EAndroidGameOption in android_main.h and GamePreferences.kt on
+	// Android) -> settings snapshot fields. Single mapping shared by every
+	// shell so the observable settings are identical across platforms.
+	// Ids 17/18 (free-view drag) have no snapshot field; see
+	// ReadDragOptionsWire. Shells with explicit session parameters for
+	// auto-demo / render fps should apply those after the wire so the
+	// explicit values (including demo limit 0 = unlimited) win.
+	inline void ApplyGameOptionsWire(QmSpectatorSettingsSnapshot &Settings, const int32_t *pWords, size_t NumWords)
+	{
+		if(pWords == nullptr || NumWords < 1 || NumWords % 2 == 0 || pWords[0] != 1)
+		{
+			return;
+		}
+		for(size_t i = 1; i + 1 < NumWords; i += 2)
+		{
+			const int32_t Id = pWords[i];
+			const int32_t Value = pWords[i + 1];
+			switch(Id)
+			{
+			case 1: Settings.show_fps = Value != 0 ? 1 : 0; break;
+			case 2: Settings.nameplates = Value != 0 ? 1 : 0; break;
+			case 3: Settings.nameplates_clan = Value != 0 ? 1 : 0; break;
+			case 4: Settings.show_guide = Value != 0 ? 1 : 0; break;
+			case 5:
+				Settings.show_others = Value == 0 ? 2 : 1;
+				Settings.show_others_alpha = Value == 0 ? 0 : Value == 1 ? 100 :
+											   40;
+				break;
+			case 6: Settings.show_chat = Value != 0 ? 1 : 0; break;
+			case 7: Settings.show_killfeed = Value != 0 ? 1 : 0; break;
+			case 8: Settings.high_detail = Value != 0 ? 1 : 0; break;
+			case 9: Settings.auto_demo_record = Value != 0 ? 1 : 0; break;
+			case 10: Settings.auto_demo_max = std::clamp(Value, 1, 1000); break;
+			case 11: Settings.snd_volume = std::clamp(Value, 0, 100); break;
+			case 12: Settings.snd_volume_ambient = std::clamp(Value, 0, 100); break;
+			case 13: Settings.snd_volume_effect = std::clamp(Value, 0, 100); break;
+			case 14: Settings.snd_volume_ui = std::clamp(Value, 0, 100); break;
+			case 15: Settings.show_motd = Value != 0 ? 1 : 0; break;
+			case 16: Settings.frame_rate = std::clamp(Value, 0, 1000); break;
+			default: break;
+			}
+		}
+	}
+
+	// Wire ids 17 (drag smooth 0..100) and 18 (drag speed 50..300) live in
+	// engine config, not the snapshot; shells read them into their session
+	// struct (-1 = unset, keep the engine default).
+	inline void ReadDragOptionsWire(const int32_t *pWords, size_t NumWords, int32_t *pSmooth, int32_t *pSpeed)
+	{
+		if(pSmooth != nullptr)
+		{
+			*pSmooth = -1;
+		}
+		if(pSpeed != nullptr)
+		{
+			*pSpeed = -1;
+		}
+		if(pWords == nullptr || NumWords < 1 || NumWords % 2 == 0 || pWords[0] != 1)
+		{
+			return;
+		}
+		for(size_t i = 1; i + 1 < NumWords; i += 2)
+		{
+			if(pWords[i] == 17 && pSmooth != nullptr)
+			{
+				*pSmooth = std::clamp(pWords[i + 1], 0, 100);
+			}
+			else if(pWords[i] == 18 && pSpeed != nullptr)
+			{
+				*pSpeed = std::clamp(pWords[i + 1], 50, 300);
+			}
+		}
 	}
 
 } // namespace qm_spectator_api

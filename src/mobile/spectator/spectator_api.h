@@ -235,6 +235,9 @@ typedef struct QmSpectatorRconPlayersSnapshot
 QmSpectatorStatus qm_spectator_get_version(QmSpectatorVersion *p_out);
 QmSpectatorStatus qm_spectator_create(QmSpectator **pp_out);
 void qm_spectator_destroy(QmSpectator *p_self);
+/* Configures SQLite persistence directory (<cache_dir>/ddnet-cache.sqlite3) for
+ * desktop-compatible cross-session ping caching across Android, HarmonyOS and iOS. */
+QmSpectatorStatus qm_spectator_set_cache_dir(QmSpectator *p_self, const char *p_cache_dir);
 
 /* ServerBrowser */
 QmSpectatorStatus qm_spectator_server_browser_refresh(QmSpectator *p_self);
@@ -251,6 +254,18 @@ typedef struct QmSpectatorPingResultsSnapshot
 } QmSpectatorPingResultsSnapshot;
 
 QmSpectatorStatus qm_spectator_server_browser_revision(const QmSpectator *p_self, uint64_t *p_revision, uint32_t *p_loading);
+/* Combined lightweight revision probe covering server list, C++ Ping cache, and loading flag. */
+QmSpectatorStatus qm_spectator_lobby_revision(const QmSpectator *p_self, uint64_t *p_server_revision, uint64_t *p_ping_revision, uint32_t *p_loading);
+/* Updates priority endpoints (visible rows, bookmarks, friend servers) for C++ SWR ping scheduling. */
+QmSpectatorStatus qm_spectator_server_browser_set_ping_targets(QmSpectator *p_self, const char *const *p_addresses, uint32_t count);
+/* Clears both SQLite and in-memory Ping caches and triggers fresh measurement. */
+QmSpectatorStatus qm_spectator_server_browser_clear_pings(QmSpectator *p_self);
+/* Snapshots the latest C++ Ping cache for server sorting in lobby_view_json. */
+QmSpectatorStatus qm_spectator_server_browser_resort(QmSpectator *p_self);
+/* Returns compact {"revision":N,"pings":{"ip:port":ms}} from C++ Ping cache. */
+QmSpectatorStatus qm_spectator_server_browser_pings_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
+/* Returns {"found":true|false,"clients":[...]} for one server on demand so lobby_view can skip clients[]. */
+QmSpectatorStatus qm_spectator_server_clients_json(const QmSpectator *p_self, const char *p_address, char *p_out, uint32_t capacity, uint32_t *p_length);
 /* Serializes the same snapshot as compact UTF-8 JSON for native shells.
  * Pass capacity 0 and a null buffer to query the required length. */
 QmSpectatorStatus qm_spectator_server_browser_snapshot_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
@@ -302,6 +317,26 @@ QmSpectatorStatus qm_spectator_settings_snapshot(const QmSpectator *p_self, QmSp
  * reject the whole call without changes. Bumps revision once per call.
  * The revision field of the input is ignored. */
 QmSpectatorStatus qm_spectator_settings_apply(QmSpectator *p_self, const QmSpectatorSettingsSnapshot *p_settings);
+
+/* ResourceWorkshop: ddrace.cn texture catalog + on-disk local library
+ * under the engine save directory. Catalog refresh and downloads run on a
+ * C++ worker thread; shells poll the JSON snapshots. Slot indices follow
+ * TextureSlotInfo order (game, entities, entity_bg, hud, particles,
+ * emoticons, extras). */
+QmSpectatorStatus qm_spectator_set_user_root(QmSpectator *p_self, const char *p_user_root);
+QmSpectatorStatus qm_spectator_resource_refresh(QmSpectator *p_self);
+QmSpectatorStatus qm_spectator_resource_catalog_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
+QmSpectatorStatus qm_spectator_resource_library_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
+QmSpectatorStatus qm_spectator_resource_download(QmSpectator *p_self, const char *p_hash);
+QmSpectatorStatus qm_spectator_resource_apply(QmSpectator *p_self, int32_t slot_index, const char *p_id);
+QmSpectatorStatus qm_spectator_resource_clear_active(QmSpectator *p_self, int32_t slot_index);
+QmSpectatorStatus qm_spectator_resource_clear_pointer(QmSpectator *p_self, int32_t slot_index);
+QmSpectatorStatus qm_spectator_resource_delete(QmSpectator *p_self, int32_t slot_index, const char *p_id);
+QmSpectatorStatus qm_spectator_resource_import(QmSpectator *p_self, int32_t slot_index, const char *p_source_path, const char *p_display_name);
+QmSpectatorStatus qm_spectator_resource_preview_path(const QmSpectator *p_self, const char *p_hash, const char *p_url, char *p_out, uint32_t capacity, uint32_t *p_length);
+QmSpectatorStatus qm_spectator_sound_pack_import(QmSpectator *p_self, const char *p_source_path);
+QmSpectatorStatus qm_spectator_sound_pack_clear(QmSpectator *p_self);
+QmSpectatorStatus qm_spectator_sound_pack_active(const QmSpectator *p_self, int32_t *p_active);
 
 /* RconSession */
 /* Connect (with optional credentials) starts the session thread; when a

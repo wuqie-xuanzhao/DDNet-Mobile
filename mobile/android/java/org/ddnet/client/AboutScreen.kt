@@ -2,32 +2,57 @@ package org.ddnet.client
 
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Xml
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.core.graphics.drawable.toBitmap
 import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
@@ -47,9 +72,72 @@ private const val CHANNEL_STABLE = "stable"
 private const val CHANNEL_PREVIEW = "preview"
 private val RELEASE_VERSION = Regex("v?([0-9]+(?:\\.[0-9]+){1,3})(?:-([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?")
 
+internal enum class UpdateMirrorChannel(
+	val storageKey: String,
+	val label: String,
+	val description: String,
+	val prefix: String,
+) {
+	DIRECT("direct", "GitHub 直连", "官方源，适合直连或系统代理", ""),
+	GH_PROXY("gh_proxy", "gh-proxy.org 镜像", "Kazumi 常用 GitHub 加速通道", "https://gh-proxy.org"),
+	GH_FAST("ghfast", "ghfast.top 镜像", "备用 GitHub 文件加速通道", "https://ghfast.top"),
+	CUSTOM("custom", "自定义镜像", "手动填写 HTTPS 下载加速前缀", ""),
+	;
+
+	companion object {
+		fun fromStorage(key: String?, legacyCustomMirror: String): UpdateMirrorChannel {
+			val matched = entries.firstOrNull { it.storageKey == key }
+			if(matched != null) return matched
+			val legacy = legacyCustomMirror.trim().trimEnd('/')
+			return entries.firstOrNull { it.prefix.isNotEmpty() && it.prefix == legacy }
+				?: if(legacy.isNotEmpty()) CUSTOM else DIRECT
+		}
+	}
+}
+
+internal fun isValidHttpsMirrorPrefix(raw: String): Boolean {
+	val trimmed = raw.trim()
+	if(trimmed.isEmpty()) return true
+	val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+	return uri.scheme == "https" && !uri.host.isNullOrBlank() &&
+		uri.userInfo == null && uri.query == null && uri.fragment == null
+}
+
+internal fun resolveUpdateMirrorPrefix(channel: UpdateMirrorChannel, customPrefix: String): String? = when(channel) {
+	UpdateMirrorChannel.DIRECT -> null
+	UpdateMirrorChannel.GH_PROXY, UpdateMirrorChannel.GH_FAST -> channel.prefix
+	UpdateMirrorChannel.CUSTOM -> customPrefix.trim().trimEnd('/').takeIf {
+		it.isNotEmpty() && isValidHttpsMirrorPrefix(it)
+	}
+}
+
+internal fun rewriteWithMirror(rawUrl: String, mirrorPrefix: String?): String {
+	val prefix = mirrorPrefix?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: return rawUrl
+	val host = runCatching { URI(rawUrl).host?.lowercase() }.getOrNull()
+	return if(host == "github.com" || host == "raw.githubusercontent.com") "$prefix/$rawUrl" else rawUrl
+}
+
+internal fun resolveMirrorChannelDisplay(channel: UpdateMirrorChannel, customPrefix: String): String = when(channel) {
+	UpdateMirrorChannel.CUSTOM -> customPrefix.trim().ifBlank { "自定义（未填写）" }
+	else -> channel.label
+}
+
+private fun loadMirrorConfig(prefs: SharedPreferences): Pair<UpdateMirrorChannel, String> {
+	val custom = prefs.getString("mirror", "").orEmpty()
+	val channel = UpdateMirrorChannel.fromStorage(prefs.getString("mirror_channel", null), custom)
+	return channel to custom
+}
+
 class UpdateFileProvider : FileProvider()
 
-internal data class AndroidRelease(val version: String, val apk: String, val sums: String, val mirror: String?, val prerelease: Boolean)
+internal data class AndroidRelease(
+	val version: String,
+	val apk: String,
+	val sums: String,
+	val mirror: String?,
+	val prerelease: Boolean,
+	val notes: String = "",
+)
 
 private object UpdateDownload {
 	private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -63,14 +151,22 @@ private object UpdateDownload {
 	var status by mutableStateOf("")
 		private set
 
-	fun start(context: Context, release: AndroidRelease, source: String, fallbackSource: String?, versionCode: Long) {
+	fun start(
+		context: Context,
+		release: AndroidRelease,
+		source: String,
+		fallbackSource: String?,
+		mirrorPrefix: String?,
+		autoProxy: Boolean,
+		versionCode: Long,
+	) {
 		if(busy) return
 		busy = true
 		apk = null
 		status = ""
 		job = scope.launch {
 			try {
-				apk = downloadAndroidRelease(context, release, source, fallbackSource, versionCode) { progress = it }
+				apk = downloadAndroidRelease(context, release, source, fallbackSource, mirrorPrefix, autoProxy, versionCode) { progress = it }
 				status = "下载并校验完成"
 			} catch(exception: CancellationException) {
 				status = "已取消下载"
@@ -95,14 +191,30 @@ private object UpdateDownload {
 }
 
 @Composable
-internal fun AboutScreen(onBack: () -> Unit) {
+internal fun AboutScreen(
+	onBack: () -> Unit,
+	onPreviewUpdateDialog: ((AndroidRelease) -> Unit)? = null,
+	active: Boolean = true,
+) {
 	val context = LocalContext.current
+	val isDebuggable = remember(context) {
+		(context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+	}
 	val scope = rememberCoroutineScope()
 	val app = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0) }
+	val appIcon = remember(context) {
+		runCatching { context.packageManager.getApplicationIcon(context.packageName).toBitmap(192, 192).asImageBitmap() }.getOrNull()
+	}
 	val preferences = remember(context) { context.getSharedPreferences("app_updates", Context.MODE_PRIVATE) }
-	var mirrorBase by remember { mutableStateOf(preferences.getString("mirror", "").orEmpty()) }
+	val initialMirror = remember(preferences) { loadMirrorConfig(preferences) }
+	var mirrorChannel by remember { mutableStateOf(initialMirror.first) }
+	var customMirror by remember { mutableStateOf(initialMirror.second) }
+	var autoProxy by remember { mutableStateOf(preferences.getBoolean("auto_proxy", true)) }
+	var proxySummary by remember { mutableStateOf("正在检测系统代理…") }
 	var channel by remember { mutableStateOf(preferences.getString("channel", CHANNEL_STABLE).orEmpty().ifBlank { CHANNEL_STABLE }) }
-	var mirrorDraft by rememberSaveable { mutableStateOf<String?>(null) }
+	var mirrorDialogChannel by rememberSaveable { mutableStateOf<UpdateMirrorChannel?>(null) }
+	var mirrorDraft by rememberSaveable { mutableStateOf("") }
+	val activeMirrorPrefix = resolveUpdateMirrorPrefix(mirrorChannel, customMirror)
 	var release by remember { mutableStateOf<AndroidRelease?>(null) }
 	var checking by remember { mutableStateOf(false) }
 	val busy = checking || UpdateDownload.busy
@@ -112,10 +224,17 @@ internal fun AboutScreen(onBack: () -> Unit) {
 	var thirdPartyOpen by remember { mutableStateOf(false) }
 	var changelog by remember { mutableStateOf<List<ReleaseNote>?>(null) }
 	var changelogError by remember { mutableStateOf("") }
-	LaunchedEffect(changelogOpen) {
-		if(changelogOpen && changelog == null && changelogError.isEmpty()) {
+	LaunchedEffect(autoProxy) {
+		proxySummary = withContext(Dispatchers.IO) {
+			if(!autoProxy) "已关闭（强制直连）" else detectSystemProxySummary(context.applicationContext)
+		}
+	}
+	var changelogReloadToken by remember { mutableIntStateOf(0) }
+	LaunchedEffect(changelogOpen, changelogReloadToken) {
+		if(changelogOpen && (changelog == null || changelogReloadToken > 0)) {
+			changelogError = ""
 			try {
-				changelog = withContext(Dispatchers.IO) { loadReleaseNotes() }
+				changelog = withContext(Dispatchers.IO) { loadReleaseNotes(context.applicationContext, autoProxy) }
 			} catch(exception: Exception) {
 				changelogError = exception.message ?: "加载更新日志失败"
 			}
@@ -142,141 +261,308 @@ internal fun AboutScreen(onBack: () -> Unit) {
 	}
 	fun refresh() = run {
 		release = null
-		val found = withContext(Dispatchers.IO) { findAndroidRelease(channel) }
+		val found = withContext(Dispatchers.IO) {
+			findAndroidRelease(channel, activeMirrorPrefix, context.applicationContext, autoProxy)
+		}
 		if(found != null && compareReleaseVersions(found.version, app.versionName.orEmpty()) > 0) release = found
 		else status = if(found == null) "尚未发布可更新版本" else "当前已是最新版本"
 	}
-	BackHandler(onBack = onBack)
+	BackHandler(enabled = active && !changelogOpen, onBack = onBack)
+	BackHandler(enabled = active && changelogOpen) { changelogOpen = false }
 	LaunchedEffect(Unit) {
 		if(!UpdateDownload.busy) refresh()
 	}
 	LaunchedEffect(UpdateDownload.busy) {
 		if(!UpdateDownload.busy && release == null && UpdateDownload.apk == null && UpdateDownload.status.isNotEmpty()) refresh()
 	}
-	mirrorDraft?.let { draft ->
-		val uri = Uri.parse(draft.trim())
-		val valid = draft.isBlank() || (uri.scheme == "https" && !uri.host.isNullOrBlank() &&
-			uri.userInfo == null && uri.query == null && uri.fragment == null)
+	mirrorDialogChannel?.let { selectedChannel ->
+		val valid = selectedChannel != UpdateMirrorChannel.CUSTOM || isValidHttpsMirrorPrefix(mirrorDraft)
 		AlertDialog(
-			onDismissRequest = { mirrorDraft = null },
+			onDismissRequest = { mirrorDialogChannel = null },
 			title = { Text("更新镜像") },
 			text = {
-				OutlinedTextField(draft, { mirrorDraft = it.take(512) }, label = { Text("HTTPS 下载代理前缀") },
-					singleLine = true, isError = !valid, supportingText = { Text("留空后从 GitHub 下载") })
+				Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+					for(option in UpdateMirrorChannel.entries) {
+						Row(
+							modifier = Modifier
+								.fillMaxWidth()
+								.clickable { mirrorDialogChannel = option }
+								.padding(vertical = 4.dp),
+							verticalAlignment = Alignment.CenterVertically,
+							horizontalArrangement = Arrangement.spacedBy(8.dp),
+						) {
+							RadioButton(
+								selected = selectedChannel == option,
+								onClick = { mirrorDialogChannel = option },
+							)
+							Column(Modifier.weight(1f)) {
+								Text(option.label, style = MaterialTheme.typography.bodyLarge)
+								Text(option.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+							}
+						}
+					}
+					if(selectedChannel == UpdateMirrorChannel.CUSTOM) {
+						OutlinedTextField(
+							value = mirrorDraft,
+							onValueChange = { mirrorDraft = it.take(512) },
+							label = { Text("HTTPS 下载代理前缀") },
+							singleLine = true,
+							isError = !valid,
+							supportingText = { Text("例如 https://gh-proxy.org；留空视为禁用") },
+							modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+						)
+					}
+				}
 			},
-			confirmButton = { TextButton(enabled = valid, onClick = {
-				mirrorBase = draft.trim().trimEnd('/')
-				preferences.edit().putString("mirror", mirrorBase).apply()
-				mirrorDraft = null
-			}) { Text("保存") } },
-			dismissButton = { TextButton(onClick = { mirrorDraft = null }) { Text("取消") } },
+			confirmButton = {
+				TextButton(enabled = valid, onClick = {
+					val trimmed = mirrorDraft.trim().trimEnd('/')
+					val resolvedChannel = if(selectedChannel == UpdateMirrorChannel.CUSTOM && trimmed.isEmpty()) {
+						UpdateMirrorChannel.DIRECT
+					} else selectedChannel
+					mirrorChannel = resolvedChannel
+					if(selectedChannel == UpdateMirrorChannel.CUSTOM) {
+						customMirror = trimmed
+					}
+					preferences.edit()
+						.putString("mirror_channel", resolvedChannel.storageKey)
+						.putString("mirror", customMirror)
+						.apply()
+					mirrorDialogChannel = null
+					if(resolvedChannel != UpdateMirrorChannel.DIRECT) refresh()
+				}) { Text("保存") }
+			},
+			dismissButton = { TextButton(onClick = { mirrorDialogChannel = null }) { Text("取消") } },
 		)
 	}
-	Column(Modifier.fillMaxSize()) {
-		BackTitleHeader("关于", onBack)
-		Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-			Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-				Text("版本 ${app.versionName}", style = MaterialTheme.typography.titleMedium)
-				Text("作者 DYL · DDraceNetwork 观战、回放与服务器管理", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+	@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+	val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
+	@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+	val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+	AnimatedContent(
+		targetState = changelogOpen,
+		transitionSpec = {
+			if(targetState) {
+				(slideInHorizontally(spatialSpec) { it / 4 } + fadeIn(effectsSpec)) togetherWith
+					(slideOutHorizontally(spatialSpec) { -it / 4 } + fadeOut(effectsSpec))
+			} else {
+				(slideInHorizontally(spatialSpec) { -it / 4 } + fadeIn(effectsSpec)) togetherWith
+					(slideOutHorizontally(spatialSpec) { it / 4 } + fadeOut(effectsSpec))
 			}
-			SectionCard("更新") {
-			Text("更新通道", style = MaterialTheme.typography.bodyMedium)
-			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-				for((value, label) in listOf(CHANNEL_STABLE to "正式版", CHANNEL_PREVIEW to "预览版")) {
-					FilterChip(
-						selected = channel == value,
-						onClick = {
-							if(channel != value) {
+		},
+		label = "aboutChangelogNav",
+		modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
+	) { showChangelog ->
+		Box(Modifier.fillMaxSize()) {
+		if(showChangelog) {
+			SwipeBackContainer(enabled = active, onBack = { changelogOpen = false }) {
+				ChangelogScreen(
+					notes = changelog,
+					error = changelogError,
+					onRetry = {
+						changelog = null
+						changelogReloadToken++
+					},
+					onBack = { changelogOpen = false },
+				)
+			}
+		} else {
+			SwipeBackContainer(enabled = active, onBack = onBack) {
+				Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+					BackTitleHeader("关于", onBack)
+				Column(
+					Modifier
+						.fillMaxSize()
+						.verticalScroll(rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) })
+						.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+					verticalArrangement = Arrangement.spacedBy(12.dp),
+				) {
+					Surface(
+						shape = MaterialTheme.shapes.large,
+						color = MaterialTheme.colorScheme.surfaceContainerLow,
+						modifier = Modifier.fillMaxWidth(),
+					) {
+						Column(
+							Modifier.fillMaxWidth().padding(20.dp),
+							horizontalAlignment = Alignment.CenterHorizontally,
+							verticalArrangement = Arrangement.spacedBy(6.dp),
+						) {
+							appIcon?.let { icon ->
+								Image(
+									bitmap = icon,
+									contentDescription = null,
+									modifier = Modifier.size(76.dp).clip(MaterialTheme.shapes.extraLarge),
+								)
+							}
+							Text("DDNet Mobile", style = MaterialTheme.typography.headlineSmall)
+							Surface(
+								shape = CircleShape,
+								color = MaterialTheme.colorScheme.primaryContainer,
+								contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+							) {
+								Text(
+									text = "v${app.versionName}",
+									modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
+									style = MaterialTheme.typography.labelLarge,
+								)
+							}
+							Text(
+								text = "作者 DYL · DDraceNetwork 观战、回放与服务器管理",
+								style = MaterialTheme.typography.bodySmall,
+								color = MaterialTheme.colorScheme.onSurfaceVariant,
+								textAlign = TextAlign.Center,
+							)
+						}
+					}
+					SectionCard("更新") {
+						SettingChoices(
+							title = "更新通道",
+							values = listOf("正式版", "预览版"),
+							selected = if(channel == CHANNEL_PREVIEW) 1 else 0,
+						) { index ->
+							val value = if(index == 1) CHANNEL_PREVIEW else CHANNEL_STABLE
+							if(!busy && channel != value) {
 								UpdateDownload.clear()
 								channel = value
 								preferences.edit().putString("channel", value).apply()
 								refresh()
 							}
-						},
-						label = { Text(label) },
-						enabled = !busy,
-					)
-				}
-			}
-			AboutRow(
-				title = "检查更新",
-				trailing = when {
-					UpdateDownload.busy -> "下载中…"
-					checking -> "检查中…"
-					release != null -> "可更新至 ${release?.version}"
-					else -> "已是最新"
-				},
-				enabled = !busy,
-			) { refresh() }
-			AboutRow("更新镜像", mirrorBase.ifBlank { "GitHub 直连" }, enabled = !busy) { mirrorDraft = mirrorBase }
-			AboutRow("更新日志", "") { changelogOpen = true }
-			}
-			val update = release
-			if(update != null) {
-				Text("可更新至 ${update.version}${if(update.prerelease) "（预览版）" else ""}")
-				val mirror = mirrorBase.takeIf(String::isNotBlank)?.let { "$it/${update.apk}" } ?: update.mirror
-				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-					for((label, source) in listOfNotNull("GitHub" to update.apk, mirror?.let { "镜像" to it })) {
-						OutlinedButton(enabled = !busy, onClick = {
-							val fallback = if(source == update.apk) mirror else update.apk
-							UpdateDownload.start(context.applicationContext, update, source, fallback, PackageInfoCompat.getLongVersionCode(app))
-						}) { Text(label) }
-					}
-				}
-			}
-			val verifiedApk = UpdateDownload.apk
-			if(verifiedApk != null) Button(enabled = !busy, onClick = {
-				run {
-					if(Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
-						context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
-						status = "授权后返回此页，点击安装更新"
-					} else {
-						val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", verifiedApk)
-						context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-							.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-					}
-				}
-			}) { Text("安装更新") }
-			if(busy) {
-				val fraction = UpdateDownload.progress
-				if(fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-				else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-			}
-			if(UpdateDownload.busy) TextButton(onClick = UpdateDownload::cancel) { Text("取消下载") }
-			if(UpdateDownload.status.isNotBlank()) Text(UpdateDownload.status)
-			if(status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
-			SectionCard("项目") {
-				AboutRow("源代码", "GitHub") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(REPO_URL))) }
-				AboutRow("开源许可证", "") { licenseOpen = true }
-				AboutRow("第三方许可证", "") { thirdPartyOpen = true }
-			}
-		}
-	}
-	if(changelogOpen) {
-		AlertDialog(
-			onDismissRequest = { changelogOpen = false },
-			title = { Text("更新日志") },
-			text = {
-				Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-					val notes = changelog
-					when {
-						notes != null -> notes.forEach { note ->
-							Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-								Text(note.version, style = MaterialTheme.typography.titleSmall)
-								if(note.date.isNotEmpty()) Text(note.date, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-								Text(note.body, style = MaterialTheme.typography.bodySmall)
+						}
+						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+						AboutRow(
+							title = "检查更新",
+							trailing = when {
+								UpdateDownload.busy -> "下载中…"
+								checking -> "检查中…"
+								release != null -> "可更新至 ${release?.version}"
+								else -> "已是最新"
+							},
+							enabled = !busy,
+						) { refresh() }
+						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+						AboutRow(
+							title = "更新镜像",
+							trailing = resolveMirrorChannelDisplay(mirrorChannel, customMirror),
+							enabled = !busy,
+						) {
+							mirrorDraft = customMirror
+							mirrorDialogChannel = mirrorChannel
+						}
+						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+						SettingSwitch(
+							title = "自动识别系统代理",
+							subtitle = proxySummary,
+							checked = autoProxy,
+						) { enabled ->
+							autoProxy = enabled
+							preferences.edit().putBoolean("auto_proxy", enabled).apply()
+						}
+						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+						AboutRow("更新日志", changelog?.firstOrNull()?.version ?: "") { changelogOpen = true }
+						if(isDebuggable && onPreviewUpdateDialog != null) {
+							HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+							AboutRow("预览更新弹窗（Debug）", "模拟新版本提醒") {
+								onPreviewUpdateDialog(
+									release ?: AndroidRelease(
+										version = "v${app.versionName ?: "1.0.0"}-preview.test",
+										apk = "$RELEASE_PAGE/download/preview/$APK_NAME",
+										sums = "$RELEASE_PAGE/download/preview/SHA256SUMS.txt",
+										mirror = null,
+										prerelease = channel == CHANNEL_PREVIEW,
+										notes = "### 更新亮点\n- M3 Expressive 视觉与动效统一\n- 修复观战信息滚动掉帧与设置页返回跳动\n\n| 平台 | 构建产物 | 说明 |\n| --- | --- | --- |\n| Android | `DDNet-mobile.apk` | 通用安装包 |\n| HarmonyOS | `DDNet-mobile-harmony.hap` | NEXT 原生壳 |",
+									),
+								)
 							}
 						}
-						changelogError.isNotEmpty() -> Text(changelogError, color = MaterialTheme.colorScheme.error)
-						else -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-							CircularProgressIndicator(Modifier.size(18.dp))
-							Text("正在加载更新日志…")
+					}
+					val update = release
+					val verifiedApk = UpdateDownload.apk
+					if(update != null || verifiedApk != null || busy || UpdateDownload.status.isNotBlank()) {
+						Surface(
+							shape = MaterialTheme.shapes.large,
+							color = if(update != null || verifiedApk != null) MaterialTheme.colorScheme.primaryContainer
+							else MaterialTheme.colorScheme.surfaceContainerLow,
+							modifier = Modifier.fillMaxWidth(),
+						) {
+							Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+								if(update != null) {
+									Text(
+										text = "可更新至 ${update.version}${if(update.prerelease) "（预览版）" else ""}",
+										style = MaterialTheme.typography.titleMedium,
+									)
+									val mirrorUrl = activeMirrorPrefix?.let { rewriteWithMirror(update.apk, it) } ?: update.mirror
+									val sources = if(mirrorUrl != null && activeMirrorPrefix != null) {
+										listOf("镜像" to mirrorUrl, "GitHub" to update.apk)
+									} else {
+										listOfNotNull("GitHub" to update.apk, mirrorUrl?.let { "镜像" to it })
+									}
+									Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+										for((label, source) in sources) {
+											FilledTonalButton(enabled = !busy, onClick = {
+												val fallback = if(source == update.apk) mirrorUrl else update.apk
+												UpdateDownload.start(
+													context.applicationContext,
+													update,
+													source,
+													fallback,
+													activeMirrorPrefix,
+													autoProxy,
+													PackageInfoCompat.getLongVersionCode(app),
+												)
+											}) { Text(label) }
+										}
+									}
+								}
+								if(verifiedApk != null) {
+									Button(enabled = !busy, onClick = {
+										run {
+											if(Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
+												context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
+												status = "授权后返回此页，点击安装更新"
+											} else {
+												val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", verifiedApk)
+												context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+													.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+											}
+										}
+									}) { Text("安装更新") }
+								}
+								if(busy) {
+									val fraction = UpdateDownload.progress
+									if(fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+									else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+								}
+								if(UpdateDownload.busy) TextButton(onClick = UpdateDownload::cancel) { Text("取消下载") }
+								if(UpdateDownload.status.isNotBlank()) Text(UpdateDownload.status, style = MaterialTheme.typography.bodySmall)
+							}
 						}
 					}
+					if(status.isNotBlank()) {
+						StatusNoticeBanner(message = status, onDismiss = { status = "" })
+					}
+					SectionCard("项目") {
+						AboutRow("源代码", "GitHub") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(REPO_URL))) }
+						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+						AboutRow("开源许可证", "") { licenseOpen = true }
+						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+						AboutRow("第三方许可证", "") { thirdPartyOpen = true }
+					}
 				}
-			},
-			confirmButton = { TextButton(onClick = { changelogOpen = false }) { Text("关闭") } },
-		)
+			}
+		}
+		}
+		if(transition.isRunning) {
+			Box(
+				Modifier.fillMaxSize().pointerInput(Unit) {
+					awaitPointerEventScope {
+						while(true) {
+							awaitPointerEvent().changes.forEach { it.consume() }
+						}
+					}
+				},
+			)
+		}
+		}
 	}
 	if(licenseOpen) {
 		AlertDialog(
@@ -317,23 +603,29 @@ private val ThirdPartyLicenses = listOf(
 	"AndroidX Compose 与 Material 3" to "Apache-2.0",
 	"Kotlin 标准库与协程" to "Apache-2.0",
 	"ddnet-libs 预编译依赖" to "随上游各自许可证，见源代码仓库",
+	"MiSans 字体（小米）" to "免费商用授权 · https://hyperos.mi.com/font/",
 )
 
-private data class ReleaseNote(val version: String, val date: String, val body: String)
-
-private fun loadReleaseNotes(): List<ReleaseNote> {
-	val text = releaseTextOrNull(RELEASES_LIST, 1024 * 1024) ?: error("无法获取更新日志")
+private fun loadReleaseNotes(context: Context? = null, autoProxy: Boolean = true): List<ReleaseNote> {
+	val text = releaseTextOrNull(RELEASES_LIST, 1024 * 1024, context, autoProxy) ?: error("无法获取更新日志")
 	val array = JSONArray(text)
 	return (0 until array.length()).mapNotNull { index ->
 		val item = runCatching { array.getJSONObject(index) }.getOrNull() ?: return@mapNotNull null
+		if(item.optBoolean("draft")) return@mapNotNull null
 		val tag = item.optString("tag_name").ifBlank { return@mapNotNull null }
-		ReleaseNote(tag, item.optString("published_at").take(10), item.optString("body").ifBlank { "暂无更新说明" })
+		ReleaseNote(
+			version = tag,
+			date = item.optString("published_at").take(10),
+			body = item.optString("body").ifBlank { "暂无更新说明" },
+			prerelease = item.optBoolean("prerelease"),
+		)
 	}
 }
 
 @Composable
 private fun AboutRow(title: String, trailing: String, enabled: Boolean = true, onClick: () -> Unit) {
 	ListItem(
+		colors = transparentListItemColors(),
 		headlineContent = { Text(title) },
 		supportingContent = { if(trailing.isNotEmpty()) Text(trailing, maxLines = 1) },
 		modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
@@ -341,18 +633,79 @@ private fun AboutRow(title: String, trailing: String, enabled: Boolean = true, o
 	)
 }
 
-private fun releaseConnection(raw: String): HttpURLConnection {
+internal fun resolveSystemProxy(context: Context?, targetUrl: String, autoProxy: Boolean = true): Proxy {
+	if(!autoProxy) return Proxy.NO_PROXY
+	val uri = runCatching { URI(targetUrl) }.getOrNull() ?: return Proxy.NO_PROXY
+	val selectorProxy = runCatching {
+		ProxySelector.getDefault()?.select(uri)?.firstOrNull { it.type() != Proxy.Type.DIRECT }
+	}.getOrNull()
+	if(selectorProxy != null) return selectorProxy
+	val host = uri.host?.lowercase().orEmpty()
+	if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && context != null) {
+		val info = runCatching {
+			val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+			cm?.defaultProxy
+		}.getOrNull()
+		if(info != null) {
+			val proxyHost = info.host?.trim().orEmpty()
+			val proxyPort = info.port
+			val excluded = info.exclusionList.orEmpty().any { pattern ->
+				val p = pattern.trim().lowercase()
+				p.isNotEmpty() && (host == p || host.endsWith(".$p"))
+			}
+			if(proxyHost.isNotEmpty() && proxyPort in 1..65535 && !excluded) {
+				return Proxy(Proxy.Type.HTTP, InetSocketAddress(proxyHost, proxyPort))
+			}
+		}
+	}
+	for((hostKey, portKey, type) in listOf(
+		Triple("https.proxyHost", "https.proxyPort", Proxy.Type.HTTP),
+		Triple("http.proxyHost", "http.proxyPort", Proxy.Type.HTTP),
+		Triple("socksProxyHost", "socksProxyPort", Proxy.Type.SOCKS),
+	)) {
+		val propHost = System.getProperty(hostKey)?.trim().orEmpty()
+		val propPort = System.getProperty(portKey)?.toIntOrNull()
+		if(propHost.isNotEmpty() && propPort != null && propPort in 1..65535) {
+			return Proxy(type, InetSocketAddress(propHost, propPort))
+		}
+	}
+	return Proxy.NO_PROXY
+}
+
+private fun detectSystemProxySummary(context: Context): String {
+	val proxy = resolveSystemProxy(context, REPO_URL, autoProxy = true)
+	val addr = proxy.address() as? InetSocketAddress
+	if(addr != null && proxy.type() != Proxy.Type.DIRECT) {
+		return "已识别系统代理 ${addr.hostString}:${addr.port}"
+	}
+	if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+		val pac = runCatching {
+			val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+			cm?.defaultProxy?.pacFileUrl
+		}.getOrNull()
+		if(pac != null && pac != Uri.EMPTY) return "已配置系统 PAC 代理"
+	}
+	return "未检测到系统代理（直连）"
+}
+
+private fun releaseConnection(raw: String, context: Context? = null, autoProxy: Boolean = true): HttpURLConnection {
 	val url = URL(raw)
 	require(url.protocol == "https" && url.userInfo == null) { "更新源必须使用 HTTPS" }
-	return (url.openConnection() as HttpURLConnection).apply {
+	val proxy = resolveSystemProxy(context, raw, autoProxy)
+	return (url.openConnection(proxy) as HttpURLConnection).apply {
 		connectTimeout = 10000
 		readTimeout = 15000
 		setRequestProperty("User-Agent", "DDNet-Mobile")
 	}
 }
 
-private fun releaseTextOrNull(url: String, limit: Int): String? {
-	val connection = releaseConnection(url)
+private fun releaseTextOrNull(
+	url: String,
+	limit: Int,
+	context: Context? = null,
+	autoProxy: Boolean = true,
+): String? {
+	val connection = releaseConnection(url, context, autoProxy)
 	try {
 		if(connection.responseCode == HttpURLConnection.HTTP_NOT_FOUND) return null
 		if(connection.responseCode != 200) throw ReleaseHttpError(connection.responseCode)
@@ -374,15 +727,30 @@ private fun releaseTextOrNull(url: String, limit: Int): String? {
 
 private class ReleaseHttpError(val code: Int) : java.io.IOException("更新源返回 HTTP $code")
 
-private fun findAndroidRelease(channel: String): AndroidRelease? = try {
-	findAndroidReleaseApi(channel)
-} catch(error: ReleaseHttpError) {
-	if(error.code !in listOf(403, 429)) throw error
-	findAndroidReleaseFeed(channel)
+private fun findAndroidRelease(
+	channel: String,
+	mirrorPrefix: String? = null,
+	context: Context? = null,
+	autoProxy: Boolean = true,
+): AndroidRelease? {
+	val apiError = try {
+		return findAndroidReleaseApi(channel, context, autoProxy)
+	} catch(error: Exception) {
+		error
+	}
+	val canFallbackFeed = mirrorPrefix != null || (apiError is ReleaseHttpError && apiError.code in listOf(403, 429))
+	if(!canFallbackFeed) throw apiError
+	return findAndroidReleaseFeed(channel, mirrorPrefix, context, autoProxy)
 }
 
-private fun findAndroidReleaseFeed(channel: String): AndroidRelease? {
-	val feed = releaseTextOrNull("$RELEASE_PAGE.atom", 512 * 1024) ?: return null
+private fun findAndroidReleaseFeed(
+	channel: String,
+	mirrorPrefix: String? = null,
+	context: Context? = null,
+	autoProxy: Boolean = true,
+): AndroidRelease? {
+	val feedUrl = rewriteWithMirror("$RELEASE_PAGE.atom", mirrorPrefix)
+	val feed = releaseTextOrNull(feedUrl, 512 * 1024, context, autoProxy) ?: return null
 	val parser = Xml.newPullParser().apply { setInput(feed.reader()) }
 	val prefix = "$RELEASE_PAGE/tag/"
 	val tags = mutableSetOf<String>()
@@ -397,16 +765,28 @@ private fun findAndroidReleaseFeed(channel: String): AndroidRelease? {
 	for(tag in tags.sortedWith { left, right -> compareReleaseVersions(right, left) }) {
 		val base = "$RELEASE_PAGE/download/$tag"
 		val sums = "$base/SHA256SUMS.txt"
-		if(releaseTextOrNull(sums, 65536)?.let(::apkChecksum) == null) continue
+		val sumsUrl = rewriteWithMirror(sums, mirrorPrefix)
+		val checksumText = runCatching { releaseTextOrNull(sumsUrl, 65536, context, autoProxy) }.getOrNull()
+			?: if(sumsUrl != sums) runCatching { releaseTextOrNull(sums, 65536, context, autoProxy) }.getOrNull() else null
+		if(checksumText?.let(::apkChecksum) == null) continue
 		return AndroidRelease(tag, "$base/$APK_NAME", sums, null, '-' in tag)
 	}
 	return null
 }
 
-private fun findAndroidReleaseApi(channel: String): AndroidRelease? {
+private fun findAndroidReleaseApi(
+	channel: String,
+	context: Context? = null,
+	autoProxy: Boolean = true,
+): AndroidRelease? {
+	val text = releaseTextOrNull(if(channel == CHANNEL_PREVIEW) RELEASES_LIST else RELEASES_LATEST, 512 * 1024, context, autoProxy)
+		?: return null
+	return parseAndroidReleaseFromJson(text, channel)
+}
+
+internal fun parseAndroidReleaseFromJson(jsonText: String, channel: String): AndroidRelease? {
 	val json = if(channel == CHANNEL_PREVIEW) {
-		val text = releaseTextOrNull(RELEASES_LIST, 512 * 1024) ?: return null
-		val releases = JSONArray(text)
+		val releases = JSONArray(jsonText)
 		(0 until releases.length()).mapNotNull { index ->
 			runCatching { releases.getJSONObject(index) }.getOrNull()
 		}.filter { !it.optBoolean("draft") && RELEASE_VERSION.matches(it.optString("tag_name")) }
@@ -420,8 +800,7 @@ private fun findAndroidReleaseApi(channel: String): AndroidRelease? {
 			.maxWithOrNull { left, right -> compareReleaseVersions(left.optString("tag_name"), right.optString("tag_name")) }
 			?: return null
 	} else {
-		val text = releaseTextOrNull(RELEASES_LATEST, 512 * 1024) ?: return null
-		JSONObject(text)
+		JSONObject(jsonText)
 	}
 	val assets = json.getJSONArray("assets")
 	val byName = (0 until assets.length()).map { assets.getJSONObject(it) }.associateBy { it.getString("name") }
@@ -431,9 +810,32 @@ private fun findAndroidReleaseApi(channel: String): AndroidRelease? {
 	require(RELEASE_VERSION.matches(version)) { "无法识别发布版本 $version" }
 	val mirror = apk.optString("mirror_download_url").ifBlank { json.optString("mirror_download_url") }
 		.takeIf { it.startsWith("https://") }
-	return AndroidRelease(version, apk.getString("browser_download_url"), sums.getString("browser_download_url"), mirror,
-		json.optBoolean("prerelease"))
+	val notes = json.optString("body").trim()
+	return AndroidRelease(
+		version = version,
+		apk = apk.getString("browser_download_url"),
+		sums = sums.getString("browser_download_url"),
+		mirror = mirror,
+		prerelease = json.optBoolean("prerelease"),
+		notes = notes,
+	)
 }
+
+internal const val STARTUP_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000L
+
+internal fun shouldRunStartupUpdateCheck(
+	lastCheckedMs: Long,
+	nowMs: Long,
+	intervalMs: Long = STARTUP_CHECK_INTERVAL_MS,
+): Boolean = nowMs - lastCheckedMs !in 0L until intervalMs
+
+internal fun isUpdateEligible(
+	currentVersion: String,
+	candidateVersion: String,
+	ignoredVersion: String? = null,
+): Boolean = candidateVersion.isNotBlank() &&
+	candidateVersion != ignoredVersion &&
+	compareReleaseVersions(candidateVersion, currentVersion) > 0
 
 internal fun apkChecksum(text: String): String? =
 	text.lineSequence().map { it.trim().split(Regex("\\s+"), limit = 2) }
@@ -478,23 +880,44 @@ internal fun compareReleaseVersions(a: String, b: String): Int {
 internal suspend fun checkStartupRelease(context: Context): AndroidRelease? = withContext(Dispatchers.IO) {
 	val prefs = context.getSharedPreferences("app_updates", Context.MODE_PRIVATE)
 	val now = System.currentTimeMillis()
-	if(now - prefs.getLong("startup_check", 0L) in 0L until 24L * 60 * 60 * 1000) return@withContext null
+	if(!shouldRunStartupUpdateCheck(prefs.getLong("startup_check", 0L), now)) return@withContext null
 	val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
 	val channel = prefs.getString("channel", CHANNEL_STABLE).orEmpty().ifBlank { CHANNEL_STABLE }
+	val (mirrorChannel, customMirror) = loadMirrorConfig(prefs)
+	val mirrorPrefix = resolveUpdateMirrorPrefix(mirrorChannel, customMirror)
+	val autoProxy = prefs.getBoolean("auto_proxy", true)
+	val ignored = prefs.getString("ignored_version", null)
 	val release = try {
-		findAndroidRelease(channel)
+		findAndroidRelease(channel, mirrorPrefix, context.applicationContext, autoProxy)
 	} catch(exception: Exception) {
 		return@withContext null
 	}
 	prefs.edit().putLong("startup_check", now).apply()
 	if(release == null) return@withContext null
-	release.takeIf { compareReleaseVersions(it.version, version) > 0 }
+	release.takeIf { isUpdateEligible(version, it.version, ignored) }
+}
+
+internal fun ignoreStartupRelease(context: Context, version: String) {
+	context.getSharedPreferences("app_updates", Context.MODE_PRIVATE)
+		.edit()
+		.putString("ignored_version", version)
+		.apply()
 }
 
 private suspend fun downloadAndroidRelease(
-	context: Context, update: AndroidRelease, source: String, fallbackSource: String?, versionCode: Long, onProgress: (Float) -> Unit,
+	context: Context,
+	update: AndroidRelease,
+	source: String,
+	fallbackSource: String?,
+	mirrorPrefix: String?,
+	autoProxy: Boolean,
+	versionCode: Long,
+	onProgress: (Float) -> Unit,
 ): File = withContext(Dispatchers.IO) {
-	val expected = releaseTextOrNull(update.sums, 65536)?.let(::apkChecksum)
+	val preferredSums = rewriteWithMirror(update.sums, mirrorPrefix)
+	val sumsText = runCatching { releaseTextOrNull(preferredSums, 65536, context, autoProxy) }.getOrNull()
+		?: if(preferredSums != update.sums) releaseTextOrNull(update.sums, 65536, context, autoProxy) else null
+	val expected = sumsText?.let(::apkChecksum)
 		?: error("发布校验文件里没有 APK 的 SHA-256")
 	val dir = context.cacheDir.resolve("updates")
 	check(dir.isDirectory || dir.mkdirs()) { "无法创建更新目录" }
@@ -523,7 +946,7 @@ private suspend fun downloadAndroidRelease(
 	}
 	suspend fun downloadOnce(downloadSource: String) {
 		val temporary = File.createTempFile("download-", ".tmp", dir)
-		val connection = releaseConnection(downloadSource)
+		val connection = releaseConnection(downloadSource, context, autoProxy)
 		try {
 			check(connection.responseCode == 200) { "下载失败，HTTP ${connection.responseCode}" }
 			val limit = 512L * 1024 * 1024

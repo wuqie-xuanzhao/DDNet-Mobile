@@ -3115,6 +3115,8 @@ if(CLIENT)
     enable_language(Swift)
     add_library(ios-lobby STATIC
       mobile/ios/lobby/LobbyApp.swift
+      mobile/ios/lobby/LobbyModels.swift
+      mobile/ios/lobby/LobbyPages.swift
       mobile/ios/lobby/SpectatorOverlay.swift
       mobile/ios/lobby/RconView.swift
       mobile/ios/lobby/TeeAvatar.swift
@@ -3132,6 +3134,8 @@ if(CLIENT)
     configure_file("${PROJECT_SOURCE_DIR}/mobile/ios/resources/Info.plist.in" "${IOS_INFO_PLIST}")
     target_sources(game-client PRIVATE "${PROJECT_SOURCE_DIR}/mobile/ios/resources/Assets.xcassets")
     set_source_files_properties("${PROJECT_SOURCE_DIR}/mobile/ios/resources/Assets.xcassets" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(game-client PRIVATE "${PROJECT_SOURCE_DIR}/mobile/ios/resources/ddnet_license.txt")
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/mobile/ios/resources/ddnet_license.txt" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     set_target_properties(game-client PROPERTIES
       LINKER_LANGUAGE CXX
       MACOSX_BUNDLE_INFO_PLIST "${IOS_INFO_PLIST}"
@@ -3626,11 +3630,16 @@ if((GTEST_FOUND OR DOWNLOAD_GTEST) AND SERVER)
     src/mobile/spectator/friends_profile_parse.cpp
     src/mobile/spectator/friends_service.cpp
     src/mobile/spectator/lobby_view.cpp
+    src/mobile/spectator/map_difficulty.cpp
+    src/mobile/spectator/ping_cache.cpp
     src/mobile/spectator/rcon_session.cpp
     src/mobile/spectator/rcon_status.cpp
+    src/mobile/spectator/resource_library.cpp
+    src/mobile/spectator/resource_snapshot.cpp
     src/mobile/spectator/server_browser_service.cpp
     src/mobile/spectator/server_list_parser.cpp
     src/mobile/spectator/snapshot_json.cpp
+    src/mobile/spectator/sound_pack.cpp
     src/mobile/spectator/spectator_api.cpp
     # tidy-alphabetical-end
   )
@@ -3648,8 +3657,8 @@ if((GTEST_FOUND OR DOWNLOAD_GTEST) AND SERVER)
     # tidy-alphabetical-end
     ${DEPS}
   )
-  target_link_libraries(${TARGET_TESTRUNNER} ${PNG_LIBRARIES} ${GTEST_LIBRARIES} ${LIBS_SERVER} ${CURL_LIBRARIES})
-  target_include_directories(${TARGET_TESTRUNNER} SYSTEM PRIVATE ${GTEST_INCLUDE_DIRS})
+  target_link_libraries(${TARGET_TESTRUNNER} ${PNG_LIBRARIES} ${WAVPACK_LIBRARIES} ${GTEST_LIBRARIES} ${LIBS_SERVER} ${CURL_LIBRARIES})
+  target_include_directories(${TARGET_TESTRUNNER} SYSTEM PRIVATE ${GTEST_INCLUDE_DIRS} ${WAVPACK_INCLUDE_DIRS})
 
   list(APPEND TARGETS_OWN ${TARGET_TESTRUNNER})
   list(APPEND TARGETS_LINK ${TARGET_TESTRUNNER})

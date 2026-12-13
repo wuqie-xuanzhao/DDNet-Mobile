@@ -3,29 +3,63 @@ package org.ddnet.client
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.io.File
+import java.text.DateFormat
+import java.util.Date
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlin.coroutines.coroutineContext
-import java.io.File
+import kotlinx.coroutines.withContext
 
 private fun demoFolder(context: Context): File? =
 	context.getExternalFilesDir(null)?.resolve("user/demos")
@@ -37,7 +71,12 @@ private enum class DemoFolder(val path: String, val label: String) {
 }
 
 @Composable
-fun DemoScreen(externalImportError: String?, onPlay: (File) -> Unit) {
+fun DemoScreen(
+	externalImportError: String?,
+	active: Boolean = true,
+	onNotice: (String) -> Unit = {},
+	onPlay: (File) -> Unit,
+) {
 	val context = LocalContext.current
 	val scope = rememberCoroutineScope()
 	var files by remember { mutableStateOf<Map<DemoFolder, List<File>>?>(null) }
@@ -45,6 +84,7 @@ fun DemoScreen(externalImportError: String?, onPlay: (File) -> Unit) {
 	var message by rememberSaveable { mutableStateOf(externalImportError.orEmpty()) }
 	var exporting by rememberSaveable { mutableStateOf<String?>(null) }
 	var working by remember { mutableStateOf(false) }
+	var deleteTarget by remember { mutableStateOf<File?>(null) }
 
 	suspend fun refresh() {
 		readError = null
@@ -84,7 +124,8 @@ fun DemoScreen(externalImportError: String?, onPlay: (File) -> Unit) {
 		if(uri != null) transfer {
 			withContext(Dispatchers.IO) { importDemoFile(context, uri) }
 			refresh()
-			message = "已导入回放"
+			message = ""
+			onNotice("已导入回放")
 		}
 	}
 	val exportDemo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
@@ -98,37 +139,82 @@ fun DemoScreen(externalImportError: String?, onPlay: (File) -> Unit) {
 					output.use { input.copyTo(it) }
 				}
 			}
-			message = "已导出回放"
+			message = ""
+			onNotice("已导出回放")
 		}
 	}
 
-	LaunchedEffect(Unit) { refresh() }
-	Column(Modifier.fillMaxSize()) {
+	LaunchedEffect(active) {
+		if(active) refresh()
+	}
+	Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
 		val currentFiles = files
-		ScreenHeader("回放", currentFiles?.let { "${it.values.sumOf { recordings -> recordings.size }} 个回放" }) {
+		val totalCount = currentFiles?.values?.sumOf { it.size }
+		val totalBytes = currentFiles?.values?.flatten()?.sumOf { it.length() } ?: 0L
+		ScreenHeader("回放", totalCount?.let { count ->
+			if(totalBytes > 0) "$count 个回放 · 占用 ${Formatter.formatShortFileSize(context, totalBytes)}" else "$count 个回放"
+		}) {
 			IconButton(onClick = { importDemo.launch(arrayOf("*/*")) }, enabled = !working) {
 				Icon(Icons.Filled.Add, contentDescription = "导入 Demo")
 			}
 		}
 		if(working) LinearProgressIndicator(Modifier.fillMaxWidth())
-		if(message.isNotEmpty()) Text(message, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall)
+		if(message.isNotEmpty()) {
+			StatusNoticeBanner(
+				message = message,
+				isError = true,
+				onDismiss = { message = "" },
+				modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+			)
+		}
+		deleteTarget?.let { target ->
+			AlertDialog(
+				onDismissRequest = { deleteTarget = null },
+				title = { Text("删除回放？") },
+				text = { Text("将删除「${target.nameWithoutExtension}」，此操作无法恢复。") },
+				confirmButton = {
+					Button(onClick = {
+						deleteTarget = null
+						transfer {
+							withContext(Dispatchers.IO) { target.delete() }
+							refresh()
+							message = ""
+							onNotice("已删除回放")
+						}
+					}) { Text("确认删除") }
+				},
+				dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } },
+			)
+		}
 		val failure = readError
 		if(failure != null) {
-			TextButton(onClick = { scope.launch { refresh() } }) { Text("重试") }
-			EmptyState(failure, "检查存储是否可用后重试")
+			ErrorState(failure) { scope.launch { refresh() } }
 			return@Column
 		}
 		if(currentFiles == null) {
-			if(!working) LinearProgressIndicator(Modifier.fillMaxWidth())
+			LoadingState("正在读取回放…")
 			return@Column
 		}
 		if(currentFiles.values.all { it.isEmpty() }) {
-			EmptyState("暂无回放", "观战录制或导入的 Demo 会显示在这里。")
+			Box(Modifier.weight(1f).fillMaxWidth()) {
+				EmptyState("暂无回放", "观战录制或导入的 Demo 会显示在这里。", Icons.Filled.PlayArrow)
+				FilledTonalButton(
+					onClick = { importDemo.launch(arrayOf("*/*")) },
+					enabled = !working,
+					modifier = Modifier
+						.align(Alignment.BottomCenter)
+						.padding(bottom = 32.dp),
+				) {
+					Text("导入 Demo")
+				}
+			}
 			return@Column
 		}
+		val dateFormatter = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
 		LazyColumn(
-			contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-			verticalArrangement = Arrangement.spacedBy(4.dp),
+			contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+			verticalArrangement = Arrangement.spacedBy(8.dp),
+			modifier = Modifier.weight(1f),
 		) {
 			for((folder, recordings) in currentFiles) {
 				if(recordings.isEmpty()) continue
@@ -136,20 +222,55 @@ fun DemoScreen(externalImportError: String?, onPlay: (File) -> Unit) {
 					LobbySectionHeader(folder.label, recordings.size)
 				}
 				items(recordings, key = { it.path }) { file ->
-					Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-						ListItem(
-						colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-						headlineContent = { Text(file.nameWithoutExtension, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-						trailingContent = {
-							Row {
-								TextButton(onClick = {
+					val sizeText = remember(file.path, file.length()) {
+						Formatter.formatShortFileSize(context, file.length())
+					}
+					val timeText = remember(file.path, file.lastModified()) {
+						dateFormatter.format(Date(file.lastModified()))
+					}
+					Surface(
+						shape = MaterialTheme.shapes.medium,
+						color = MaterialTheme.colorScheme.surfaceContainerLow,
+						modifier = Modifier.fillMaxWidth(),
+					) {
+						Row(
+							modifier = Modifier.fillMaxWidth().clickable(enabled = !working) { onPlay(file) }.padding(horizontal = 12.dp, vertical = 10.dp),
+							verticalAlignment = Alignment.CenterVertically,
+							horizontalArrangement = Arrangement.spacedBy(4.dp),
+						) {
+							FilledIconButton(
+								onClick = { onPlay(file) },
+								enabled = !working,
+								colors = IconButtonDefaults.filledIconButtonColors(
+									containerColor = MaterialTheme.colorScheme.primaryContainer,
+									contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+								),
+							) {
+								Icon(Icons.Filled.PlayArrow, contentDescription = "播放")
+							}
+							Column(
+								modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+								verticalArrangement = Arrangement.spacedBy(2.dp),
+							) {
+								Text(file.nameWithoutExtension, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+								Text("$sizeText · $timeText", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+							}
+							IconButton(
+								onClick = {
 									exporting = if(folder.path.isEmpty()) file.name else "${folder.path}/${file.name}"
 									exportDemo.launch(file.name)
-								}, enabled = !working) { Text("导出") }
-								TextButton(onClick = { onPlay(file) }, enabled = !working) { Text("播放") }
+								},
+								enabled = !working,
+							) {
+								Icon(Icons.Filled.Share, contentDescription = "导出")
 							}
-						},
-						)
+							IconButton(
+								onClick = { deleteTarget = file },
+								enabled = !working,
+							) {
+								Icon(Icons.Filled.Delete, contentDescription = "删除")
+							}
+						}
 					}
 				}
 			}

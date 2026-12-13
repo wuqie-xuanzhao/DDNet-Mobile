@@ -2,7 +2,6 @@
 
 package org.ddnet.client
 
-import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,6 +15,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -23,10 +24,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -35,12 +34,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal enum class AdminPhase(val label: String) {
@@ -97,102 +93,119 @@ internal fun AdminConnectScreen(
 	Column(
 		Modifier
 			.fillMaxSize()
-			.verticalScroll(rememberScrollState())
 			.imePadding()
-			.padding(horizontal = 16.dp, vertical = 14.dp),
+			.verticalScroll(rememberScrollState())
+			.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
 		verticalArrangement = Arrangement.spacedBy(12.dp),
 	) {
 		if(savedServers.isNotEmpty()) {
-			Text("常用服务器", style = MaterialTheme.typography.titleMedium)
-			savedServers.forEach { server ->
-				ListItem(
-					headlineContent = { Text(server.alias) },
-					supportingContent = { Text(server.address.substringAfter("://")) },
-					trailingContent = {
-						Row {
-							TextButton(onClick = { onLoadServer(server) }, enabled = !sessionRunning && !saving) {
-								Text(if(server.encrypted != null) "登录" else "选用")
+			SectionCard("常用服务器") {
+				savedServers.forEachIndexed { index, server ->
+					if(index > 0) {
+						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+					}
+					ListItem(
+						colors = transparentListItemColors(),
+						headlineContent = { Text(server.alias, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+						supportingContent = { Text(server.address.substringAfter("://"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+						trailingContent = {
+							Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+								FilledTonalButton(
+									onClick = { onLoadServer(server) },
+									enabled = !sessionRunning && !saving,
+									contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+								) {
+									Text(if(server.encrypted != null) "登录" else "选用")
+								}
+								IconButton(
+									onClick = { onDeleteServer(server) },
+									enabled = !sessionRunning && !saving,
+								) {
+									Icon(Icons.Filled.Delete, contentDescription = "移除")
+								}
 							}
-							TextButton(onClick = { onDeleteServer(server) }, enabled = !sessionRunning && !saving) { Text("移除") }
-						}
-					},
-				)
+						},
+					)
+				}
 			}
 		}
 
-		OutlinedTextField(
-			value = address,
-			onValueChange = onAddressChange,
-			modifier = Modifier.fillMaxWidth(),
-			label = { Text("服务器地址") },
-			placeholder = { Text("127.0.0.1:8303") },
-			singleLine = true,
-			enabled = !sessionRunning && !saving,
-			keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-			supportingText = { Text("格式为 IP:端口；省略端口时使用 8303") },
-		)
-		OutlinedTextField(
-			value = password,
-			onValueChange = onPasswordChange,
-			modifier = Modifier.fillMaxWidth(),
-			label = { Text("管理员密码") },
-			singleLine = true,
-			enabled = !sessionRunning && !saving,
-			visualTransformation = PasswordVisualTransformation(),
-			keyboardOptions = KeyboardOptions(
-				keyboardType = KeyboardType.Password,
-				imeAction = ImeAction.Done,
-			),
-			keyboardActions = KeyboardActions(onDone = { if(canConnect) onConnect() }),
-			supportingText = {
-				Text(
-					when {
-						password.isEmpty() && savedPasswordAvailable -> "连接时使用本机保存的密码"
-						password.isEmpty() && phase in setOf(AdminPhase.Disconnected, AdminPhase.Failed, AdminPhase.Timeout) -> "重试时请输入密码"
-						else -> "可为常用服务器加密保存密码"
-					},
-				)
-			},
-		)
-		TextButton(onClick = onSaveServer, enabled = !sessionRunning && !saving && isAddressUsable(address)) {
-			Text("保存服务器")
+		SectionCard("服务器连接") {
+			OutlinedTextField(
+				value = address,
+				onValueChange = onAddressChange,
+				modifier = Modifier.fillMaxWidth(),
+				label = { Text("服务器地址") },
+				placeholder = { Text("127.0.0.1:8303") },
+				singleLine = true,
+				enabled = !sessionRunning && !saving,
+				isError = address.isNotBlank() && !isAddressUsable(address),
+				keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+				supportingText = { Text("格式为 IP:端口；省略端口时默认使用 8303") },
+			)
+			OutlinedTextField(
+				value = password,
+				onValueChange = onPasswordChange,
+				modifier = Modifier.fillMaxWidth(),
+				label = { Text("管理员密码") },
+				singleLine = true,
+				enabled = !sessionRunning && !saving,
+				visualTransformation = PasswordVisualTransformation(),
+				keyboardOptions = KeyboardOptions(
+					keyboardType = KeyboardType.Password,
+					imeAction = ImeAction.Done,
+				),
+				keyboardActions = KeyboardActions(onDone = { if(canConnect) onConnect() }),
+				supportingText = {
+					Text(
+						when {
+							password.isEmpty() && savedPasswordAvailable -> "连接时使用本机保存的密码"
+							password.isEmpty() && phase in setOf(AdminPhase.Disconnected, AdminPhase.Failed, AdminPhase.Timeout) -> "重试时请输入密码"
+							else -> "官方服务器不需要用户名；可为常用服务器加密保存密码"
+						},
+					)
+				},
+			)
+			Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+				OutlinedButton(
+					onClick = onSaveServer,
+					enabled = !sessionRunning && !saving && isAddressUsable(address),
+				) {
+					Text("保存")
+				}
+				Button(
+					onClick = onConnect,
+					enabled = canConnect,
+					modifier = Modifier.weight(1f),
+				) {
+					Text(
+						when {
+							sessionRunning -> "连接中…"
+							phase == AdminPhase.Failed || phase == AdminPhase.Timeout ||
+								phase == AdminPhase.AuthFailed || phase == AdminPhase.Disconnected -> "重试"
+							else -> "连接"
+						},
+					)
+				}
+				if(sessionRunning) {
+					OutlinedButton(onClick = onCancel) { Text("取消") }
+				}
+			}
 		}
 
 		if(phase != AdminPhase.Setup) {
 			AdminConnectionStatusCard(phase = phase, detail = statusDetail, error = errorText)
 		}
 
-		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-			Button(
-				onClick = onConnect,
-				enabled = canConnect,
-				modifier = Modifier.weight(1f),
-			) {
-				Text(
-					when {
-						sessionRunning -> "连接中…"
-						phase == AdminPhase.Failed || phase == AdminPhase.Timeout ||
-							phase == AdminPhase.AuthFailed || phase == AdminPhase.Disconnected -> "重试"
-						else -> "连接"
-					},
-				)
-			}
-			if(sessionRunning) {
-				OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
-					Text("取消")
-				}
-			}
+		SectionCard("连接说明") {
+			Text(
+				text = "1. 连接服务器并等待加入完成。\n" +
+					"2. 自动提交管理员密码（官方服务器不需要用户名）。\n" +
+					"3. 鉴权通过后进入玩家与命令控制台。",
+				style = MaterialTheme.typography.bodySmall,
+				color = MaterialTheme.colorScheme.onSurfaceVariant,
+			)
 		}
-
-		HorizontalDivider(Modifier.padding(vertical = 2.dp))
-		Text("连接流程", style = MaterialTheme.typography.titleMedium)
-		Text(
-			"1. 连接服务器并等待加入完成。\n" +
-				"2. 自动提交管理员密码（官方服务器不需要用户名）。\n" +
-				"3. 鉴权通过后进入玩家与命令控制台。",
-			style = MaterialTheme.typography.bodySmall,
-			color = MaterialTheme.colorScheme.onSurfaceVariant,
-		)
 	}
 }
 
@@ -209,10 +222,10 @@ internal fun AdminConnectionStatusCard(phase: AdminPhase, detail: String, error:
 	}
 	Surface(
 		modifier = Modifier.fillMaxWidth(),
-		shape = MaterialTheme.shapes.medium,
+		shape = MaterialTheme.shapes.large,
 		color = container,
 	) {
-		Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+		Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
 			Row(
 				verticalAlignment = Alignment.CenterVertically,
 				horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -318,17 +331,22 @@ internal fun LiveAdminWorkspace(token: String, address: String, onExit: () -> Un
 	}
 	BackHandler(onBack = onExit)
 	Scaffold(
+		containerColor = MaterialTheme.colorScheme.surface,
 		topBar = {
-			TopAppBar(title = { Text("RCON 管理") }, navigationIcon = {
-				IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回观战菜单") }
-			})
+			TopAppBar(
+				windowInsets = WindowInsets(0),
+				title = { Text("RCON 管理") },
+				navigationIcon = {
+					IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回观战菜单") }
+				},
+			)
 		},
 		snackbarHost = { SnackbarHost(snackbars) },
 	) { padding ->
 		Box(Modifier.fillMaxSize().padding(padding)) {
 			val snapshot = state
 			when {
-				snapshot == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+				snapshot == null -> LoadingState("正在同步管理连接…")
 				!snapshot.connected -> EmptyState("管理连接已断开", "返回大厅管理页重新连接")
 				else -> AdminConsoleScreen(
 					address = address,
@@ -374,6 +392,12 @@ internal fun LiveAdminWorkspace(token: String, address: String, onExit: () -> Un
 	}
 }
 
+private enum class ConsoleTab(val label: String) {
+	Split("分屏"),
+	Players("玩家"),
+	Log("日志"),
+}
+
 @Composable
 internal fun AdminConsoleScreen(
 	address: String,
@@ -395,6 +419,7 @@ internal fun AdminConsoleScreen(
 ) {
 	val connected = phase == AdminPhase.Connected
 	val logListState = rememberLazyListState()
+	var selectedTab by rememberSaveable { mutableStateOf(ConsoleTab.Split) }
 	LaunchedEffect(logLines.lastOrNull()?.id) {
 		if(logLines.isNotEmpty()) logListState.animateScrollToItem(logLines.lastIndex)
 	}
@@ -403,7 +428,7 @@ internal fun AdminConsoleScreen(
 		Modifier
 			.fillMaxSize()
 			.imePadding()
-			.padding(horizontal = 16.dp, vertical = 12.dp),
+			.padding(horizontal = 16.dp, vertical = 8.dp),
 		verticalArrangement = Arrangement.spacedBy(8.dp),
 	) {
 		Surface(
@@ -412,7 +437,7 @@ internal fun AdminConsoleScreen(
 			color = MaterialTheme.colorScheme.primaryContainer,
 		) {
 			Row(
-				Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+				Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
 				verticalAlignment = Alignment.CenterVertically,
 				horizontalArrangement = Arrangement.spacedBy(10.dp),
 			) {
@@ -449,42 +474,117 @@ internal fun AdminConsoleScreen(
 			}
 		}
 
-		Row(verticalAlignment = Alignment.CenterVertically) {
-			Text("在线玩家", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-			TextButton(onClick = onRefresh, enabled = connected) { Text("刷新") }
-		}
-		Surface(
-			modifier = Modifier.fillMaxWidth().weight(1.1f),
-			shape = MaterialTheme.shapes.large,
-			color = MaterialTheme.colorScheme.surfaceContainerLow,
-		) {
-			when {
-				players.isEmpty() && !playersComplete -> {
-					Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-						Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-							CircularProgressIndicator()
-							Text("正在读取在线玩家…", style = MaterialTheme.typography.bodySmall)
-						}
+		BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+			val wideLandscape = maxWidth >= 600.dp
+			val tightHeight = maxHeight < 360.dp
+
+			@Composable
+			fun PlayersPane(modifier: Modifier) {
+				Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+					Row(verticalAlignment = Alignment.CenterVertically) {
+						Text("在线玩家 (${players.size})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+						TextButton(onClick = onRefresh, enabled = connected) { Text("刷新") }
 					}
-				}
-				players.isEmpty() -> {
-					Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-						Text(
-							"服务器当前没有在线玩家。",
-							style = MaterialTheme.typography.bodyMedium,
-							color = MaterialTheme.colorScheme.onSurfaceVariant,
-						)
-					}
-				}
-				else -> {
-					LazyColumn(
-						modifier = Modifier.fillMaxSize(),
-						contentPadding = PaddingValues(8.dp),
-						verticalArrangement = Arrangement.spacedBy(6.dp),
+					Surface(
+						modifier = Modifier.fillMaxWidth().weight(1f),
+						shape = MaterialTheme.shapes.large,
+						color = MaterialTheme.colorScheme.surfaceContainerLow,
 					) {
-						items(players, key = { it.id }) { player ->
-							AdminPlayerRow(player, onClick = { onPlayerClick(player) })
+						when {
+							players.isEmpty() && !playersComplete -> LoadingState("正在读取在线玩家…")
+							players.isEmpty() -> EmptyState("服务器当前没有在线玩家", "")
+							else -> LazyColumn(
+								modifier = Modifier.fillMaxSize(),
+								contentPadding = PaddingValues(8.dp),
+								verticalArrangement = Arrangement.spacedBy(6.dp),
+							) {
+								items(players, key = { it.id }) { player ->
+									AdminPlayerRow(player, onClick = { onPlayerClick(player) })
+								}
+							}
 						}
+					}
+				}
+			}
+
+			@Composable
+			fun LogPane(modifier: Modifier) {
+				Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+					Row(verticalAlignment = Alignment.CenterVertically) {
+						Text("服务器日志", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+						if(allowStatusLogToggle) {
+							TextButton(onClick = onToggleStatusLog) {
+								Text(if(showStatusLog) "隐藏 status" else "显示 status")
+							}
+						}
+						TextButton(onClick = onClearLog) { Text("清空") }
+					}
+					Surface(
+						modifier = Modifier.fillMaxWidth().weight(1f),
+						shape = MaterialTheme.shapes.large,
+						color = MaterialTheme.colorScheme.surfaceContainerLow,
+					) {
+						if(logLines.isEmpty()) {
+							Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+								Text(
+									"暂无 RCON 输出。发送命令或刷新后会显示服务器返回。",
+									modifier = Modifier.padding(16.dp),
+									style = MaterialTheme.typography.bodySmall,
+									color = MaterialTheme.colorScheme.onSurfaceVariant,
+									textAlign = TextAlign.Center,
+								)
+							}
+						} else {
+							LazyColumn(
+								state = logListState,
+								modifier = Modifier.fillMaxSize(),
+								contentPadding = PaddingValues(10.dp),
+								verticalArrangement = Arrangement.spacedBy(3.dp),
+							) {
+								items(logLines, key = { it.id }) { line ->
+									Text(
+										line.text,
+										style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+										color = if(line.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+									)
+								}
+							}
+						}
+					}
+				}
+			}
+
+			if(wideLandscape) {
+				Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+					PlayersPane(Modifier.weight(1f).fillMaxHeight())
+					LogPane(Modifier.weight(1f).fillMaxHeight())
+				}
+			} else {
+				val activeTab = if(tightHeight && selectedTab == ConsoleTab.Split) ConsoleTab.Players else selectedTab
+				Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+					val tabs = if(tightHeight) listOf(ConsoleTab.Players, ConsoleTab.Log) else ConsoleTab.entries
+					SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+						tabs.forEachIndexed { index, tab ->
+							val label = when(tab) {
+								ConsoleTab.Split -> "分屏"
+								ConsoleTab.Players -> "玩家 (${players.size})"
+								ConsoleTab.Log -> "日志 (${logLines.size})"
+							}
+							SegmentedButton(
+								selected = activeTab == tab,
+								onClick = { selectedTab = tab },
+								shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
+								label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+							)
+						}
+					}
+					when(activeTab) {
+						ConsoleTab.Split -> {
+							PlayersPane(Modifier.fillMaxWidth().weight(1.1f))
+							LogPane(Modifier.fillMaxWidth().weight(0.9f))
+						}
+						ConsoleTab.Players -> PlayersPane(Modifier.fillMaxWidth().weight(1f))
+						ConsoleTab.Log -> LogPane(Modifier.fillMaxWidth().weight(1f))
 					}
 				}
 			}
@@ -516,51 +616,12 @@ internal fun AdminConsoleScreen(
 				keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
 				keyboardActions = KeyboardActions(onSend = { onSend() }),
 			)
-			Button(
+			FilledTonalIconButton(
 				onClick = onSend,
 				enabled = connected && command.isNotBlank(),
+				modifier = Modifier.size(48.dp),
 			) {
-				Text("发送")
-			}
-		}
-
-		Row(verticalAlignment = Alignment.CenterVertically) {
-			Text("服务器日志", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-			if(allowStatusLogToggle) TextButton(onClick = onToggleStatusLog) {
-				Text(if(showStatusLog) "隐藏 status 行" else "显示 status 行")
-			}
-			TextButton(onClick = onClearLog) { Text("清空") }
-		}
-		Surface(
-			modifier = Modifier.fillMaxWidth().weight(0.9f),
-			shape = MaterialTheme.shapes.large,
-			color = MaterialTheme.colorScheme.surfaceContainerLow,
-		) {
-			if(logLines.isEmpty()) {
-				Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-					Text(
-						"暂无 RCON 输出。发送命令或点击刷新后会显示服务器返回。",
-						modifier = Modifier.padding(16.dp),
-						style = MaterialTheme.typography.bodySmall,
-						color = MaterialTheme.colorScheme.onSurfaceVariant,
-						textAlign = TextAlign.Center,
-					)
-				}
-			} else {
-				LazyColumn(
-					state = logListState,
-					modifier = Modifier.fillMaxSize(),
-					contentPadding = PaddingValues(10.dp),
-					verticalArrangement = Arrangement.spacedBy(2.dp),
-				) {
-					items(logLines, key = { it.id }) { line ->
-						Text(
-							line.text,
-							style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-							color = if(line.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-						)
-					}
-				}
+				Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送命令")
 			}
 		}
 	}

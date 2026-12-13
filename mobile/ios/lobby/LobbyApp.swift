@@ -2,171 +2,6 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-// Settings, ping and session organisation all go through the C ABI bridges
-// in EngineBridge.h; Swift only renders and forwards user intent.
-// Literals below mirror spectator_api.h (QM_SPECTATOR_ABI_VERSION = 5,
-// PING states 0...4).
-private let lobbyAbiExpectedVersion: Int32 = 5
-
-private func readLobbySettings() -> (frameRate: Int, autoSpectate: Bool, hideHud: Bool, vsync: Bool)? {
-    var frameRate: Int32 = 0
-    var autoSpectate: Int32 = 0
-    var hideHud: Int32 = 0
-    var vsync: Int32 = 0
-    var revision: UInt64 = 0
-    guard DDNetLobbySettingsSnapshot(&frameRate, &autoSpectate, &hideHud, &vsync, &revision) == 0 else { return nil }
-    return (Int(frameRate), autoSpectate != 0, hideHud != 0, vsync != 0)
-}
-
-private func applyLobbySettings(frameRate: Int, autoSpectate: Bool, hideHud: Bool, vsync: Bool) {
-    _ = DDNetLobbySettingsApply(Int32(frameRate), autoSpectate ? 1 : 0, hideHud ? 1 : 0, vsync ? 1 : 0)
-}
-
-// 整块交给 C++ 批量测量（内部限并发 12），结果与输入同序，-1 表示无响应。
-private func lobbyPingBatch(_ addresses: [String]) async -> [Int] {
-    guard !addresses.isEmpty else { return [] }
-    return await withCheckedContinuation { continuation in
-        DispatchQueue.global(qos: .utility).async {
-            // 地址复制成 C 字符串（用完释放），指针数组借给 C ABI 整块测量。
-            let cStrings = addresses.map { strdup($0) }
-            defer { cStrings.forEach { free($0) } }
-            var pointers: [UnsafePointer<CChar>?] = cStrings.map { UnsafePointer($0) }
-            var latencies = [Int32](repeating: -1, count: addresses.count)
-            _ = pointers.withUnsafeMutableBufferPointer { pointerPointer in
-                latencies.withUnsafeMutableBufferPointer { latencyPointer in
-                    DDNetLobbyPingBatch(UnsafePointer(pointerPointer.baseAddress), Int32(addresses.count), 1200, latencyPointer.baseAddress)
-                }
-            }
-            continuation.resume(returning: latencies.map { Int($0) })
-        }
-    }
-}
-
-private func lookupLobbyPlayer(_ name: String) async -> String? {
-    await withCheckedContinuation { continuation in
-        DispatchQueue.global(qos: .utility).async {
-            var buffer = [CChar](repeating: 0, count: 129)
-            let status = buffer.withUnsafeMutableBufferPointer { pointer in
-                name.withCString { DDNetLobbyLookupPlayer($0, pointer.baseAddress, 129) }
-            }
-            let canonical = status == 0 ? String(cString: buffer) : ""
-            continuation.resume(returning: canonical.isEmpty ? nil : canonical)
-        }
-    }
-}
-
-private struct FriendProfileFetch: Sendable {
-    let date: String
-    let skinName: String
-    let clan: String
-    let colorBody: Int?
-    let colorFeet: Int?
-}
-
-// DDStats friend profile through the C ABI; the blocking call runs on a
-// global queue (same pattern as lobbyPingBatch), never
-// on the main thread. Non-OK statuses (incl. NOT_FOUND / NETWORK_ERROR)
-// map to nil so callers keep their retry/merge behaviour.
-private func fetchFriendProfile(_ name: String) async -> FriendProfileFetch? {
-    await withCheckedContinuation { continuation in
-        DispatchQueue.global(qos: .utility).async {
-            var lastSeen = [CChar](repeating: 0, count: 16)
-            var skinName = [CChar](repeating: 0, count: 256)
-            var clan = [CChar](repeating: 0, count: 256)
-            var flags: Int32 = 0
-            var colorBody: Int32 = 0
-            var colorFeet: Int32 = 0
-            let status = lastSeen.withUnsafeMutableBufferPointer { lastSeenPtr in
-                skinName.withUnsafeMutableBufferPointer { skinPtr in
-                    clan.withUnsafeMutableBufferPointer { clanPtr in
-                        name.withCString {
-                            DDNetLobbyFetchFriendProfile($0, lastSeenPtr.baseAddress, 16,
-                                skinPtr.baseAddress, 256, clanPtr.baseAddress, 256,
-                                &flags, &colorBody, &colorFeet)
-                        }
-                    }
-                }
-            }
-            guard status == 0 else {
-                continuation.resume(returning: nil)
-                return
-            }
-            continuation.resume(returning: FriendProfileFetch(
-                date: String(cString: lastSeen),
-                skinName: String(cString: skinName).trimmingCharacters(in: .whitespaces),
-                clan: String(cString: clan).trimmingCharacters(in: .whitespaces),
-                colorBody: flags & 1 != 0 ? Int(colorBody) : nil,
-                colorFeet: flags & 2 != 0 ? Int(colorFeet) : nil))
-        }
-    }
-}
-
-@MainActor
-private func supportedFrameRates() -> [Int] {
-    let maximum = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.maximumFramesPerSecond }.max() ?? 60
-    return Set([30, 60, maximum].filter { $0 <= maximum }).sorted(by: >)
-}
-
-@MainActor
-private final class LobbySession: ObservableObject {
-    @Published var error: String?
-    @Published var abiMismatch = false
-    @Published private(set) var demoRevision = 0
-    private var pending = false
-
-    init() {
-        abiMismatch = DDNetLobbyAbiVersion() != lobbyAbiExpectedVersion
-    }
-
-    func start(server: String = "", followName: String = "", followClan: String = "", demo: URL? = nil) {
-        guard !pending else { return }
-        guard !abiMismatch else {
-            error = "观战组件版本不匹配，请更新应用。"
-            return
-        }
-        // Player name/clan and skin source stay platform-session parameters;
-        // frame rate, auto-spectate, hide-HUD and vsync are read from the ABI
-        // settings snapshot inside the bridge.
-        let defaults = UserDefaults.standard
-        let playerName = String((defaults.string(forKey: "playerName") ?? "").prefix(15))
-        let playerClan = String((defaults.string(forKey: "playerClan") ?? "").prefix(11))
-        let skinSource = Int32(max(0, min(3, defaults.integer(forKey: "skinSource"))))
-        let skinUrl = defaults.string(forKey: "skinUrl") ?? ""
-        let accepted: Bool
-        if let demo {
-            accepted = demo.path.withCString { path in
-                playerName.withCString { name in
-                    playerClan.withCString { clan in
-                        skinUrl.withCString { url in DDNetLobbyStartDemo(path, name, clan, skinSource, url) == 0 }
-                    }
-                }
-            }
-        } else {
-            accepted = server.withCString { server in
-                followName.withCString { followName in
-                    followClan.withCString { followClan in
-                        playerName.withCString { name in
-                            playerClan.withCString { clan in
-                                skinUrl.withCString { url in
-                                    DDNetLobbyStartSpectate(server, followName, followClan, name, clan, skinSource, url) == 0
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        pending = accepted
-        if !accepted { error = "无法启动观战或回放。" }
-    }
-
-    func didReturn(error: String?) {
-        pending = false
-        demoRevision += 1
-        self.error = error
-    }
-}
-
 private struct LobbyRoot: View {
     @AppStorage("appearance") private var appearance = 0
     @ObservedObject var session: LobbySession
@@ -178,6 +13,7 @@ private struct LobbyRoot: View {
             .environmentObject(session)
             .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
             .onAppear {
+                applyLobbyGameOptions()
                 let environment = ProcessInfo.processInfo.environment
                 if !Self.testSessionStarted, let server = environment["QM_TEST_SERVER"], !server.isEmpty {
                     Self.testSessionStarted = true
@@ -240,13 +76,12 @@ struct LobbyTabs: View {
     @State private var selectedCommunity = ""
     @State private var serverSearch = ""
     @State private var communitySummaries: [CommunitySummary] = []
-    @State private var pings: [String: Int] = [:]
 
     var body: some View {
         TabView(selection: $selectedTab) {
             NavigationStack {
                 ServerBrowser(servers: $servers, loaded: $directoryLoaded, community: $selectedCommunity,
-                              pings: $pings, search: $serverSearch, communities: $communitySummaries)
+                              search: $serverSearch, communities: $communitySummaries)
                     .toolbar {
                         Button("设置", systemImage: "gearshape") { settings = true }
                             .labelStyle(.iconOnly)
@@ -256,7 +91,7 @@ struct LobbyTabs: View {
             .tag(Tab.servers)
 
             NavigationStack {
-                FriendList(servers: servers, directoryLoaded: directoryLoaded, pings: $pings, settings: $settings)
+                FriendList(servers: servers, directoryLoaded: directoryLoaded, settings: $settings)
             }
                 .tabItem { Label("好友", systemImage: "person.2") }
                 .tag(Tab.friends)
@@ -285,7 +120,7 @@ struct LobbyTabs: View {
                 .tag(Tab.demos)
         }
         .sheet(isPresented: $settings) {
-            NavigationStack { LobbySettings(clearPings: { pings.removeAll() }) }
+            NavigationStack { LobbySettings(clearPings: { _ = DDNetLobbyClearPings() }) }
         }
         .task {
             guard let tab = ProcessInfo.processInfo.environment["QM_TEST_TAB"] else { return }
@@ -302,173 +137,6 @@ struct LobbyTabs: View {
     }
 }
 
-private struct CommunitySummary: Identifiable {
-    let id: String
-    let name: String
-    let servers: Int
-    let players: Int
-}
-
-private struct LobbySnapshot: Decodable {
-    let revision: UInt64?
-    let loading: Bool
-    let communities: [LobbyCommunity]?
-    let servers: [LobbyServer]?
-}
-
-private struct LobbyCommunity: Decodable {
-    let id: String
-    let name: String
-    let servers: Int
-    let players: Int
-}
-
-private struct LobbyServer: Decodable {
-    let address: String
-    let connectAddress: String
-    let name: String
-    let map: String
-    let gameType: String
-    let community: String
-    let players: Int
-    let maxPlayers: Int
-    let pingMs: Int?
-    let flags: Int?
-    let location: String?
-    let clients: [LobbyClient]?
-}
-
-private struct LobbyClient: Decodable {
-    let name: String
-    let clan: String
-    let skin: String?
-    let colorBody: Int?
-    let colorFeet: Int?
-}
-
-private struct ServerClient: Hashable {
-    let name: String
-    let clan: String
-    let skinName: String
-    let colorBody: Int?
-    let colorFeet: Int?
-}
-
-private struct Server: Identifiable, Hashable {
-    let id: String
-    let name: String
-    let map: String
-    let mode: String
-    let players: Int
-    let capacity: Int
-    let clients: [ServerClient]
-    let community: String
-    let pingAddress: String
-    var pingMs: Int = -2
-    var flags: Int = 0
-    let location: String
-}
-
-private struct LobbyViewFriendServer: Decodable {
-    let address: String
-    let clientName: String
-    let clientClan: String
-    let pingMs: Int?
-}
-
-private struct LobbyViewFriend: Decodable {
-    let name: String
-    let clan: String
-    let pinned: Int
-    let online: Int
-    let lastSeen: String
-    let servers: [LobbyViewFriendServer]?
-}
-
-private struct LobbyFriendGroup: Decodable {
-    let key: String
-    let friends: [LobbyViewFriend]?
-}
-
-private struct LobbyView: Decodable {
-    let revision: UInt64?
-    let loading: Bool?
-    let servers: [LobbyServer]?
-    let friendGroups: [LobbyFriendGroup]?
-    let friendOnlineCount: Int?
-}
-
-private func lobbyServerRevision() -> (revision: UInt64, loading: Bool)? {
-    var revision: UInt64 = 0
-    var loading: Int32 = 0
-    guard DDNetLobbyServerRevision(&revision, &loading) == 0 else { return nil }
-    return (revision, loading != 0)
-}
-
-private func lobbySnapshotData() throws -> Data {
-    var length: Int32 = 0
-    guard DDNetLobbyServerSnapshot(nil, 0, &length) == 0, length > 0 else {
-        throw URLError(.cannotParseResponse)
-    }
-    var buffer = [CChar](repeating: 0, count: Int(length))
-    let status = buffer.withUnsafeMutableBufferPointer { pointer in
-        DDNetLobbyServerSnapshot(pointer.baseAddress, length, &length)
-    }
-    guard status == 0 else { throw URLError(.cannotParseResponse) }
-    return Data(bytes: buffer, count: Int(length))
-}
-
-private func lobbyViewData() throws -> Data {
-    var length: Int32 = 0
-    guard DDNetLobbyView(nil, 0, &length) == 0, length > 0 else {
-        throw URLError(.cannotParseResponse)
-    }
-    var buffer = [CChar](repeating: 0, count: Int(length))
-    let status = buffer.withUnsafeMutableBufferPointer { pointer in
-        DDNetLobbyView(pointer.baseAddress, length, &length)
-    }
-    guard status == 0 else { throw URLError(.cannotParseResponse) }
-    return Data(bytes: buffer, count: Int(length))
-}
-
-private func setLobbyQuery(_ fields: [String: Any]) {
-    guard let data = try? JSONSerialization.data(withJSONObject: fields),
-          let json = String(data: data, encoding: .utf8) else { return }
-    _ = json.withCString { DDNetLobbyQuerySet($0) }
-}
-
-private func replaceLobbyFriends(_ friends: [String], pinned: Set<String>) {
-    let query = friends.map { ["name": $0, "clan": "", "pinned": pinned.contains($0)] as [String: Any] }
-    guard let data = try? JSONSerialization.data(withJSONObject: query),
-          let json = String(data: data, encoding: .utf8) else { return }
-    _ = json.withCString { DDNetLobbyFriendsReplace($0) }
-}
-
-private func fetchLobbyView() -> LobbyView? {
-    guard let data = try? lobbyViewData() else { return nil }
-    let decoder = JSONDecoder()
-    decoder.keyDecodingStrategy = .convertFromSnakeCase
-    return try? decoder.decode(LobbyView.self, from: data)
-}
-
-private func lobbyViewServers(_ view: LobbyView) -> [Server] {
-    (view.servers ?? []).compactMap { entry in
-        let connect = entry.connectAddress.isEmpty ? entry.address : entry.connectAddress
-        guard !entry.name.isEmpty, !entry.address.isEmpty else { return nil }
-        return Server(id: connect, name: entry.name, map: entry.map,
-                      mode: entry.gameType, players: max(0, entry.players),
-                      capacity: max(0, entry.maxPlayers),
-                      clients: (entry.clients ?? []).compactMap { player in
-                          guard !player.name.isEmpty else { return nil }
-                          return ServerClient(name: player.name, clan: player.clan,
-                                              skinName: player.skin ?? "",
-                                              colorBody: player.colorBody,
-                                              colorFeet: player.colorFeet)
-                      }, community: entry.community.isEmpty ? "other" : entry.community,
-                      pingAddress: entry.address, pingMs: entry.pingMs ?? -2,
-                      flags: entry.flags ?? 0, location: entry.location ?? "")
-    }
-}
 private struct ServerBrowser: View {
     @EnvironmentObject private var session: LobbySession
     @Binding var servers: [Server]
@@ -478,67 +146,246 @@ private struct ServerBrowser: View {
     @AppStorage("occupiedOnly") private var occupiedOnly = true
     @AppStorage("sortByPing") private var sortByPing = false
     @AppStorage("pingCacheRevision") private var pingCacheRevision = 0
+    @AppStorage("serverCountry") private var serverCountry = ""
+    @AppStorage("serverMode") private var serverMode = ""
+    @AppStorage("pinnedFilters") private var pinnedCsv = ""
+    @State private var filterOpen = false
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Binding var community: String
-    @Binding var pings: [String: Int]
     @Binding var search: String
     @Binding var communities: [CommunitySummary]
     @State private var displayed: [Server] = []
     @State private var lastServerRevision: UInt64?
     @State private var lastViewRevision: UInt64?
+    @State private var lastPingRevision: UInt64 = 0
     @State private var lastViewFingerprint = ""
 
     private var viewFingerprint: String {
-        let pingPart = pings.keys.sorted().map { "\($0)=\(pings[$0] ?? 0)" }.joined(separator: ",")
-        return [search, community, String(occupiedOnly), String(sortByPing), pingPart].joined(separator: "|")
+        [search, community, serverCountry, serverMode, String(occupiedOnly), String(sortByPing), String(pingCacheRevision)].joined(separator: "|")
     }
 
-    private func refreshView() {
+    private func refreshView(forcePingUpdate: Bool = false) {
         setLobbyQuery([
             "server_search": search,
             "server_community": community,
+            "server_country": serverCountry,
+            "server_mode": serverMode,
             "only_non_empty": occupiedOnly,
+            "include_clients": false,
             "server_sort": sortByPing ? "ping" : "players",
-            "pings": pings,
         ])
         let fingerprint = viewFingerprint
-        // Revision short-circuit: unchanged server data + unchanged query
-        // skips the lobby-view rebuild; loading is still honoured by reload().
-        if lastViewFingerprint == fingerprint, let revision = lastViewRevision,
-           let current = lobbyServerRevision(), current.revision == revision {
+        if !forcePingUpdate, lastViewFingerprint == fingerprint, let revision = lastViewRevision,
+           let current = lobbyFullRevision(), current.serverRevision == revision, current.pingRevision == lastPingRevision {
             return
         }
         if let view = fetchLobbyView() {
             displayed = lobbyViewServers(view)
             lastViewRevision = view.revision
+            if let current = lobbyFullRevision() {
+                lastPingRevision = current.pingRevision
+            }
             lastViewFingerprint = fingerprint
+        }
+    }
+
+    private var pinnedKeys: [String] {
+        pinnedCsv.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+    }
+
+    private func togglePin(_ key: String) {
+        var keys = pinnedKeys
+        if let index = keys.firstIndex(of: key) {
+            keys.remove(at: index)
+        } else {
+            keys.append(key)
+        }
+        pinnedCsv = keys.joined(separator: "\n")
+    }
+
+    private static func countryLabel(_ code: String) -> String {
+        let known: [String: String] = [
+            "cn": "中国", "hk": "香港", "tw": "台湾", "mo": "澳门", "jp": "日本", "kr": "韩国", "sg": "新加坡",
+            "de": "德国", "fr": "法国", "nl": "荷兰", "fi": "芬兰", "pl": "波兰", "ru": "俄罗斯", "tr": "土耳其",
+            "gb": "英国", "uk": "英国", "us": "美国", "ca": "加拿大", "br": "巴西", "cl": "智利", "ar": "阿根廷",
+            "au": "澳大利亚", "za": "南非", "ua": "乌克兰", "se": "瑞典", "es": "西班牙", "it": "意大利",
+            "cz": "捷克", "at": "奥地利", "ch": "瑞士", "be": "比利时", "dk": "丹麦", "no": "挪威",
+            "eu": "欧洲", "as": "亚洲", "na": "北美洲", "sa": "南美洲", "af": "非洲", "oc": "大洋洲",
+        ]
+        if let label = known[code] { return label }
+        if code.count == 2 {
+            return Locale(identifier: "zh_CN").localizedString(forRegionCode: code.uppercased()) ?? code.uppercased()
+        }
+        return code.uppercased()
+    }
+
+    private var countryOptions: [CountryOption] {
+        var byLabel: [String: Set<String>] = [:]
+        var counts: [String: Int] = [:]
+        var unknownCodes = Set<String>()
+        for server in servers {
+            let raw = server.location.trimmingCharacters(in: .whitespaces)
+            let code = (raw.split(separator: ":").last.map(String.init) ?? raw).lowercased()
+            if code.isEmpty {
+                unknownCodes.insert("__unknown__")
+                continue
+            }
+            let label = Self.countryLabel(code)
+            if label == code.uppercased() {
+                unknownCodes.insert(code)
+                continue
+            }
+            byLabel[label, default: []].insert(code)
+            counts[label, default: 0] += 1
+        }
+        var options = byLabel.map { CountryOption(label: $0.key, codes: $0.value.sorted().joined(separator: ",")) }
+            .sorted { (counts[$0.label] ?? 0) > (counts[$1.label] ?? 0) }
+        if !unknownCodes.isEmpty {
+            options.append(CountryOption(label: "未知", codes: unknownCodes.sorted().joined(separator: ",")))
+        }
+        return options
+    }
+
+    private var modeOptions: [String] {
+        var counts: [String: Int] = [:]
+        var display: [String: String] = [:]
+        for server in servers {
+            let trimmed = server.mode.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty { continue }
+            let key = trimmed.lowercased()
+            counts[key, default: 0] += 1
+            display[key] = trimmed
+        }
+        return counts.sorted { $0.value > $1.value }.prefix(8).compactMap { display[$0.key] }
+    }
+
+    private func toggleCountryCodes(_ codesCsv: String) {
+        let codes = codesCsv.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        var current = Set(serverCountry.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+        if codes.allSatisfy({ current.contains($0) }) {
+            codes.forEach { current.remove($0) }
+        } else {
+            codes.forEach { current.insert($0) }
+        }
+        serverCountry = current.sorted().joined(separator: ",")
+        refreshView()
+    }
+
+    private func toggleModeType(_ type: String) {
+        var current = Set(serverMode.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+        if current.contains(type) {
+            current.remove(type)
+        } else {
+            current.insert(type)
+        }
+        serverMode = current.joined(separator: ",")
+        refreshView()
+    }
+
+    private var pinnedChips: [PinnedChipInfo] {
+        let countrySelected = Set(serverCountry.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+        let modeSelected = Set(serverMode.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+        return pinnedKeys.compactMap { key in
+            if key.hasPrefix("community:") {
+                let id = String(key.dropFirst("community:".count))
+                let name = communities.first { $0.id == id }?.name ?? id
+                return PinnedChipInfo(key: key, label: name, selected: community == id)
+            }
+            if key.hasPrefix("country:") {
+                let codes = String(key.dropFirst("country:".count))
+                let label = countryOptions.first { $0.codes == codes }?.label ?? codes
+                let selected = codes.split(separator: ",").allSatisfy { countrySelected.contains(String($0).trimmingCharacters(in: .whitespaces)) }
+                return PinnedChipInfo(key: key, label: label, selected: selected)
+            }
+            if key.hasPrefix("mode:") {
+                let type = String(key.dropFirst("mode:".count))
+                return PinnedChipInfo(key: key, label: type, selected: modeSelected.contains(type))
+            }
+            return nil
+        }
+    }
+
+    private func handlePinnedChip(_ key: String) {
+        if key.hasPrefix("community:") {
+            let id = String(key.dropFirst("community:".count))
+            community = community == id ? "" : id
+            refreshView()
+        } else if key.hasPrefix("country:") {
+            toggleCountryCodes(String(key.dropFirst("country:".count)))
+        } else if key.hasPrefix("mode:") {
+            toggleModeType(String(key.dropFirst("mode:".count)))
+        }
+    }
+
+    @ViewBuilder
+    private func serverRow(_ server: Server) -> some View {
+        NavigationLink(value: server) {
+            LabeledContent {
+                VStack(alignment: .trailing) {
+                    Text(server.capacity > 0 ? "\(server.players)/\(server.capacity)" : "\(server.players)")
+                        .accessibilityLabel("\(server.players) 位玩家")
+                    if server.pingMs >= 0 {
+                        Text("\(server.pingMs) ms").font(.caption).foregroundStyle(.secondary)
+                    } else if server.pingMs == -1 {
+                        Text("—").font(.caption).foregroundStyle(.secondary)
+                    }
+                }.monospacedDigit()
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(server.name).font(.headline)
+                    Text([server.map, server.mapDifficulty, server.mode].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 
     var body: some View {
         let addresses = Array(Set(displayed.prefix(80).map(\.pingAddress))).sorted()
-        List {
-            Picker("社区", selection: $community) {
-                Text("全部社区").tag("")
-                ForEach(communities) { item in Text(item.name).tag(item.id) }
-            }.pickerStyle(.menu)
-            ForEach(displayed) { server in
-                NavigationLink(value: server) {
-                    LabeledContent {
-                        VStack(alignment: .trailing) {
-                            Text(server.capacity > 0 ? "\(server.players)/\(server.capacity)" : "\(server.players)")
-                                .accessibilityLabel("\(server.players) 位玩家")
-                            if server.pingMs >= 0 {
-                                Text("\(server.pingMs) ms").font(.caption).foregroundStyle(.secondary)
-                            } else if server.pingMs == -1 {
-                                Text("—").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }.monospacedDigit()
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(server.name).font(.headline)
-                            Text([server.map, server.mode].filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.subheadline).foregroundStyle(.secondary)
+        Group {
+            if horizontalSizeClass == .regular {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                        ForEach(displayed) { server in
+                            serverRow(server)
+                                .padding(12)
+                                .background(Color(.secondarySystemBackground))
+                                .clipShape(RoundedRectangle(cornerRadius: 16))
                         }
+                    }
+                    .padding(12)
+                }
+            } else {
+                List {
+                    HStack {
+                        Picker("社区", selection: $community) {
+                            Text("全部社区").tag("")
+                            ForEach(communities) { item in Text(item.name).tag(item.id) }
+                        }.pickerStyle(.menu)
+                        Spacer()
+                        Button { filterOpen = true } label: { Label("筛选", systemImage: "slider.horizontal.3") }
+                    }
+                    if !pinnedKeys.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(pinnedChips) { chip in
+                                    Button { handlePinnedChip(chip.key) } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "star.fill").font(.caption2)
+                                            Text(chip.label).font(.subheadline)
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .tint(chip.selected ? Color.accentColor : .secondary)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                    ForEach(displayed) { server in
+                        serverRow(server)
                     }
                 }
             }
@@ -570,18 +417,50 @@ private struct ServerBrowser: View {
         }
         .navigationTitle("服务器")
         .searchable(text: $search, prompt: "服务器、地图或模式")
+        .sheet(isPresented: $filterOpen) {
+            ServerFilterSheet(
+                communities: communities,
+                countryOptions: countryOptions,
+                modeOptions: modeOptions,
+                initialCountry: serverCountry,
+                initialMode: serverMode,
+                initialCommunity: community,
+                occupiedOnly: $occupiedOnly,
+                pinnedKeys: pinnedKeys,
+                onTogglePin: { togglePin($0) },
+                onCommit: { newCommunity, newCountry, newMode in
+                    community = newCommunity
+                    serverCountry = newCountry
+                    serverMode = newMode
+                    refreshView()
+                }
+            )
+            .presentationDetents([.medium, .large])
+        }
         .refreshable { await reload() }
         .task { if !loaded { await reload() } }
-        .task(id: [String(pingCacheRevision)] + addresses) { await loadLobbyPings(addresses, into: $pings); refreshView() }
+        .task(id: [String(pingCacheRevision)] + addresses) {
+            if !addresses.isEmpty { setLobbyPingTargets(addresses) }
+            while !Task.isCancelled {
+                if let current = lobbyFullRevision(), current.pingRevision != lastPingRevision {
+                    refreshView(forcePingUpdate: true)
+                }
+                try? await Task.sleep(nanoseconds: 450_000_000)
+            }
+        }
         .onChange(of: search) { _, _ in refreshView() }
         .onChange(of: community) { _, _ in refreshView() }
+        .onChange(of: serverCountry) { _, _ in refreshView() }
+        .onChange(of: serverMode) { _, _ in refreshView() }
         .onChange(of: occupiedOnly) { _, _ in refreshView() }
-        .onChange(of: sortByPing) { _, _ in refreshView() }
-        .onChange(of: pings) { _, _ in refreshView() }
+        .onChange(of: sortByPing) { _, _ in _ = DDNetLobbyResort(); refreshView(forcePingUpdate: true) }
         .navigationDestination(for: Server.self) { server in
             List {
                 Section("服务器") {
                     LabeledContent("地图", value: server.map.isEmpty ? "未知" : server.map)
+                    if !server.mapDifficulty.isEmpty {
+                        LabeledContent("难度", value: server.mapDifficulty)
+                    }
                     LabeledContent("模式", value: server.mode.isEmpty ? "未知" : server.mode)
                     LabeledContent("在线", value: "\(server.players)")
                     LabeledContent("社区", value: communities.first { $0.id == server.community }?.name ?? server.community)
@@ -608,7 +487,45 @@ private struct ServerBrowser: View {
     }
 
     @MainActor
+    private func applySnapshot(_ data: Data) -> Bool {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let entries = try? decoder.decode(LobbySnapshot.self, from: data), !entries.loading else {
+            return false
+        }
+        communities = (entries.communities ?? []).map {
+            CommunitySummary(id: $0.id, name: $0.name, servers: $0.servers, players: $0.players)
+        }
+        servers = (entries.servers ?? []).compactMap { entry in
+            let connect = entry.connectAddress.isEmpty ? entry.address : entry.connectAddress
+            guard !entry.name.isEmpty, !entry.address.isEmpty else { return nil }
+            return Server(id: connect, name: entry.name, map: entry.map,
+                          mode: entry.gameType, players: max(0, entry.players),
+                          capacity: max(0, entry.maxPlayers),
+                          clients: (entry.clients ?? []).compactMap { player in
+                              guard !player.name.isEmpty else { return nil }
+                              return ServerClient(name: player.name, clan: player.clan,
+                                                  skinName: player.skin ?? "",
+                                                  colorBody: player.colorBody,
+                                                  colorFeet: player.colorFeet)
+                          }, community: entry.community.isEmpty ? "other" : entry.community,
+                          pingAddress: entry.address,
+                          flags: entry.flags ?? 0, location: entry.location ?? "",
+                          mapDifficulty: entry.mapDifficulty ?? "")
+        }
+        guard !servers.isEmpty else { return false }
+        if !community.isEmpty && !servers.contains(where: { $0.community == community }) { community = "" }
+        error = false
+        loaded = true
+        refreshView()
+        return true
+    }
+
+    @MainActor
     private func reload() async {
+        if !loaded, let cachedData = try? lobbySnapshotData() {
+            _ = applySnapshot(cachedData)
+        }
         guard !loading, DDNetLobbyServerRefresh() == 0 else { return }
         loading = true
         defer { loading = false }
@@ -631,32 +548,7 @@ private struct ServerBrowser: View {
                     try await Task.sleep(nanoseconds: 150_000_000)
                     continue
                 }
-                communities = (entries.communities ?? []).map {
-                    CommunitySummary(id: $0.id, name: $0.name, servers: $0.servers, players: $0.players)
-                }
-                servers = (entries.servers ?? []).compactMap { entry in
-                    let connect = entry.connectAddress.isEmpty ? entry.address : entry.connectAddress
-                    guard !entry.name.isEmpty, !entry.address.isEmpty else { return nil }
-                    return Server(id: connect, name: entry.name, map: entry.map,
-                                  mode: entry.gameType, players: max(0, entry.players),
-                                  capacity: max(0, entry.maxPlayers),
-                                  clients: (entry.clients ?? []).compactMap { player in
-                                      guard !player.name.isEmpty else { return nil }
-                                      return ServerClient(name: player.name, clan: player.clan,
-                                                          skinName: player.skin ?? "",
-                                                          colorBody: player.colorBody,
-                                                          colorFeet: player.colorFeet)
-                                  }, community: entry.community.isEmpty ? "other" : entry.community,
-                                  pingAddress: entry.address,
-                                  flags: entry.flags ?? 0, location: entry.location ?? "")
-                }
-                // guard is after the short-circuit above: an unchanged
-                // revision keeps the previous non-empty list.
-                guard !servers.isEmpty else { throw URLError(.zeroByteResource) }
-                if !community.isEmpty && !servers.contains(where: { $0.community == community }) { community = "" }
-                error = false
-                loaded = true
-                refreshView()
+                guard applySnapshot(data) else { throw URLError(.zeroByteResource) }
                 return
             }
             throw URLError(.timedOut)
@@ -666,512 +558,53 @@ private struct ServerBrowser: View {
     }
 }
 
-@MainActor
-private func loadLobbyPings(_ addresses: [String], into pings: Binding<[String: Int]>) async {
-    let pending = addresses.filter { pings.wrappedValue[$0] == nil }
-    // 整块交给 C++ 批量测量（内部限并发 12）；-1 表示已测无响应。
-    for start in stride(from: 0, to: pending.count, by: 12) {
-        guard !Task.isCancelled else { return }
-        let batch = Array(pending[start..<min(start + 12, pending.count)])
-        let latencies = await lobbyPingBatch(batch)
-        guard !Task.isCancelled else { return }
-        let results = zip(batch, latencies)
-        pings.wrappedValue.merge(results, uniquingKeysWith: { _, new in new })
+private enum SettingsSheetKind: Identifiable {
+    case workshop
+    case log
+    case changelog
+    case license
+    case thirdparty
+    var id: String {
+        switch self {
+        case .workshop: return "workshop"
+        case .log: return "log"
+        case .changelog: return "changelog"
+        case .license: return "license"
+        case .thirdparty: return "thirdparty"
+        }
     }
 }
 
-private struct FriendList: View {
-    private struct LastSeen: Codable {
-        let date: String
-        let retryAt: Date
-        var skinName: String? = nil
-        var clan: String? = nil
-        var colorBody: Int? = nil
-        var colorFeet: Int? = nil
-    }
-
-    private struct Profile: Sendable {
-        let date: String
-        let skinName: String
-        let clan: String
-        let colorBody: Int?
-        let colorFeet: Int?
-    }
-    private enum Presence: String, CaseIterable {
-        case all = "全部"
-        case online = "在线"
-        case offline = "离线"
-    }
-
-    @EnvironmentObject private var session: LobbySession
-    let servers: [Server]
-    let directoryLoaded: Bool
-    @Binding var pings: [String: Int]
-    @Binding var settings: Bool
-    @AppStorage("pingCacheRevision") private var pingCacheRevision = 0
-    @AppStorage("friends") private var saved = ""
-    @AppStorage("pinnedFriends") private var savedPins = ""
-    @AppStorage("friendLastSeen") private var savedLastSeen = Data()
-    @State private var lastSeen: [String: LastSeen] = [:]
-    @State private var presence = Presence.all
-    @State private var search = ""
-    @State private var name = ""
-    @State private var adding = false
-    @State private var addError: String?
-    @State private var lookingUp = false
-    @State private var importing = false
-    @State private var importMessage: String?
-    @State private var friendAddresses: [String: [String]] = [:]
-    @State private var expandedFriends: Set<String> = []
-    @State private var lastFriendRevision: UInt64?
-    @State private var lastFriendFingerprint = ""
-
-    private var friends: [String] { saved.split(separator: "\n").map(String.init) }
-    private var pins: Set<String> { Set(savedPins.split(separator: "\n").map(String.init)) }
-    private var onlineNames: Set<String> { Set(friendAddresses.keys) }
-    private var directoryFingerprint: Int {
-        servers.reduce(17) { ($0 &* 31) &+ $1.id.hashValue &+ $1.players }
-    }
-    @State private var friendGroups: [LobbyFriendGroup] = []
-
-    private func refreshView() {
-        replaceLobbyFriends(friends, pinned: pins)
-        var lastSeenDates: [String: String] = [:]
-        for (name, entry) in lastSeen where !entry.date.isEmpty {
-            lastSeenDates[name.lowercased()] = entry.date
-        }
-        let filterName: String
-        switch presence {
-        case .online: filterName = "online"
-        case .offline: filterName = "offline"
-        case .all: filterName = "all"
-        }
-        setLobbyQuery([
-            "friend_search": search,
-            "friend_filter": filterName,
-            "presence_known": directoryLoaded,
-            "friend_last_seen": lastSeenDates,
-            "pings": pings,
-        ])
-        let lastSeenPart = lastSeenDates.keys.sorted().map { "\($0)=\(lastSeenDates[$0] ?? "")" }.joined(separator: ",")
-        let pingPart = pings.keys.sorted().map { "\($0)=\(pings[$0] ?? 0)" }.joined(separator: ",")
-        let fingerprint = [saved, savedPins, search, filterName, String(directoryLoaded), lastSeenPart, pingPart].joined(separator: "|")
-        if lastFriendFingerprint == fingerprint, let revision = lastFriendRevision,
-           let current = lobbyServerRevision(), current.revision == revision {
-            return
-        }
-        guard let view = fetchLobbyView() else { return }
-        lastFriendRevision = view.revision
-        lastFriendFingerprint = fingerprint
-        friendGroups = view.friendGroups ?? []
-        var addresses: [String: [String]] = [:]
-        for group in friendGroups {
-            for friend in group.friends ?? [] where friend.online != 0 {
-                addresses[friend.name.lowercased()] = (friend.servers ?? []).map(\.address)
-            }
-        }
-        friendAddresses = addresses
-    }
-
-    private var friendList: some View {
-        List {
-            if directoryLoaded && !friends.isEmpty {
-                Picker("好友状态", selection: $presence) {
-                    ForEach(Presence.allCases, id: \.self) { option in
-                        Text(option.rawValue).tag(option)
-                    }
-                }
-                .pickerStyle(.segmented)
-            }
-            ForEach(friendGroups, id: \.key) { group in
-                friendSection(groupTitle(for: group.key), friendsInGroup: group.friends ?? [])
-            }
-        }
-    }
-
-    private func groupTitle(for key: String) -> String {
-        switch key {
-        case "pinned": return "置顶"
-        case "online": return "在线"
-        case "offline": return "离线"
-        default: return "状态未知"
-        }
-    }
-
-    var body: some View {
-        let addresses = Array(Set(friendAddresses.values.flatMap { $0 })).sorted()
-        friendList
-        .task(id: friends.filter { !onlineNames.contains($0.lowercased()) }) {
-            await loadLastSeen(for: friends.filter { !onlineNames.contains($0.lowercased()) })
-            refreshView()
-        }
-        .task(id: saved + "|" + savedPins + "|" + String(directoryFingerprint)) {
-            refreshView()
-        }
-        .task(id: [String(pingCacheRevision)] + addresses) { await loadLobbyPings(addresses, into: $pings); refreshView() }
-        .onChange(of: search) { _, _ in refreshView() }
-        .onChange(of: presence) { _, _ in refreshView() }
-        .onChange(of: pings) { _, _ in refreshView() }
-        .overlay {
-            if friendGroups.allSatisfy({ ($0.friends ?? []).isEmpty }) {
-                ContentUnavailableView(friends.isEmpty ? "暂无好友" : "没有匹配的好友", systemImage: "person.2")
-                    .allowsHitTesting(false)
-            }
-        }
-        .navigationTitle("好友")
-        .searchable(text: $search, prompt: "玩家名")
-        .toolbar {
-            Button("设置", systemImage: "gearshape") { settings = true }
-                .labelStyle(.iconOnly)
-            Button("导入好友", systemImage: "square.and.arrow.down") {
-                importing = true
-            }
-            .labelStyle(.iconOnly)
-            Button("添加好友", systemImage: "plus") {
-                name = ""
-                addError = nil
-                lookingUp = false
-                adding = true
-            }
-            .labelStyle(.iconOnly)
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
-            importFriends(from: result)
-        }
-        .alert("导入好友", isPresented: Binding(
-            get: { importMessage != nil },
-            set: { if !$0 { importMessage = nil } }
-        )) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(importMessage ?? "")
-        }
-        .alert("添加好友", isPresented: $adding) {
-            TextField("玩家名", text: $name)
-            Button("取消", role: .cancel) {}
-            Button(lookingUp ? "查询中…" : "添加") {
-                let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !lookingUp, !value.isEmpty, !value.contains(where: \.isNewline) else { return }
-                lookingUp = true
-                addError = nil
-                Task {
-                    // Official exact-ID lookup through the ABI; only the
-                    // canonical player name it returns is stored.
-                    let canonical = await lookupLobbyPlayer(value)
-                    lookingUp = false
-                    guard let canonical, !canonical.isEmpty else {
-                        addError = "未找到该玩家，请检查玩家名后重试。"
-                        return
-                    }
-                    if friends.contains(where: { $0.caseInsensitiveCompare(canonical) == .orderedSame }) {
-                        addError = "该好友已在列表中"
-                        return
-                    }
-                    saved = (friends + [canonical]).joined(separator: "\n")
-                    adding = false
-                }
-            }
-            .disabled(lookingUp)
-        }
-        .alert("添加好友", isPresented: Binding(
-            get: { addError != nil },
-            set: { if !$0 { addError = nil } }
-        )) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(addError ?? "")
-        }
-    }
-
-    // 从导入的 CFG 里解析 add_friend 行，合并进已保存的好友列表。
-    private func importFriends(from result: Result<URL, Error>) {
-        do {
-            let url = try result.get()
-            let accessed = url.startAccessingSecurityScopedResource()
-            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            guard url.pathExtension.lowercased() == "cfg" else { throw CocoaError(.fileReadUnsupportedScheme) }
-            let file = try FileHandle(forReadingFrom: url)
-            defer { try? file.close() }
-            let limit = 4 * 1024 * 1024
-            let data = try file.read(upToCount: limit + 1) ?? Data()
-            guard data.count <= limit, let text = String(data: data, encoding: .utf8) else {
-                throw CocoaError(.fileReadCorruptFile)
-            }
-            let pattern = #/^[ \t]*add_friend[ \t]+("(?:\\.|[^"\\])*"|[^\s"#;]+)(?=[ \t#]|$)/#
-            var seen = Set(friends.map { $0.lowercased() })
-            let added = text.split(whereSeparator: \.isNewline).compactMap { line -> String? in
-                guard let match = line.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}"))
-                    .firstMatch(of: pattern) else { return nil }
-                let token = match.1
-                let player = token.hasPrefix("\"")
-                    ? token.dropFirst().dropLast().replacingOccurrences(of: #"\\(["\\])"#, with: "$1", options: .regularExpression)
-                    : String(token)
-                guard !player.isEmpty, seen.insert(player.lowercased()).inserted else { return nil }
-                return player
-            }
-            saved = (friends + added).joined(separator: "\n")
-            importMessage = "已导入 \(added.count) 位好友"
-        } catch {
-            importMessage = "无法读取好友配置。请选择 4 MiB 以内的 UTF-8 CFG 文件。"
-        }
-    }
-
-    @MainActor
-    private func loadLastSeen(for names: [String]) async {
-        lastSeen = (try? JSONDecoder().decode([String: LastSeen].self, from: savedLastSeen)) ?? [:]
-        let pending = names.filter { (lastSeen[$0]?.retryAt ?? .distantPast) <= Date() }
-        for start in stride(from: 0, to: pending.count, by: 4) {
-            guard !Task.isCancelled else { return }
-            let batch = pending[start..<min(start + 4, pending.count)]
-            let updates = await withTaskGroup(of: (String, Profile?).self) { group in
-                for name in batch {
-                    group.addTask {
-                        // Profile data comes from the C ABI bridge; an empty
-                        // last_seen there means no date (previous value kept
-                        // through the merge below, as before).
-                        guard let profile = await fetchFriendProfile(name) else { return (name, nil) }
-                        return (name, Profile(
-                            date: profile.date,
-                            skinName: profile.skinName,
-                            clan: profile.clan,
-                            colorBody: profile.colorBody,
-                            colorFeet: profile.colorFeet))
-                    }
-                }
-                var results: [(String, Profile?)] = []
-                for await result in group { results.append(result) }
-                return results
-            }
-            guard !Task.isCancelled else { return }
-            for (name, profile) in updates {
-                let previous = lastSeen[name]
-                lastSeen[name] = LastSeen(
-                    date: profile?.date ?? previous?.date ?? "",
-                    retryAt: Date().addingTimeInterval(profile == nil ? 1800 : 86400),
-                    skinName: profile?.skinName ?? previous?.skinName,
-                    clan: profile?.clan ?? previous?.clan,
-                    colorBody: profile?.colorBody ?? previous?.colorBody,
-                    colorFeet: profile?.colorFeet ?? previous?.colorFeet
-                )
-            }
-            lastSeen = lastSeen.filter { friends.contains($0.key) }
-            if let data = try? JSONEncoder().encode(lastSeen) { savedLastSeen = data }
-        }
-    }
-
-    @ViewBuilder
-    private func friendSection(_ title: String, friendsInGroup: [LobbyViewFriend]) -> some View {
-        if !friendsInGroup.isEmpty {
-            Section(title) {
-                ForEach(friendsInGroup, id: \.name) { viewFriend in
-                    let friend = viewFriend.name
-                    let pingByAddress = Dictionary(uniqueKeysWithValues: (viewFriend.servers ?? []).map { ($0.address, $0.pingMs ?? -2) })
-                    let matches = servers.filter { pingByAddress[$0.pingAddress] != nil }.map { server -> Server in
-                        var enriched = server
-                        enriched.pingMs = pingByAddress[server.pingAddress] ?? -2
-                        return enriched
-                    }
-                    let client = matches.compactMap { server in
-                        server.clients.first { $0.name.caseInsensitiveCompare(friend) == .orderedSame }
-                    }.first
-                    let profile = lastSeen[friend]
-                    let skinName = (client?.skinName).flatMap { $0.isEmpty ? nil : $0 }
-                        ?? (profile?.skinName).flatMap { $0.isEmpty ? nil : $0 }
-                        ?? "default"
-                    let clan = (client?.clan).flatMap { $0.isEmpty ? nil : $0 }
-                        ?? (profile?.clan).flatMap { $0.isEmpty ? nil : $0 }
-                        ?? ""
-                    HStack(alignment: .top, spacing: 10) {
-                        TeeAvatar(
-                            skinName: skinName,
-                            colorBody: client?.colorBody ?? profile?.colorBody,
-                            colorFeet: client?.colorFeet ?? profile?.colorFeet
-                        )
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label(clan.isEmpty ? friend : "\(friend) [\(clan)]",
-                                  systemImage: matches.isEmpty ? "person.crop.circle" : "person.crop.circle.badge.checkmark")
-                            if matches.count > 1 {
-                                Button {
-                                    if expandedFriends.contains(friend) {
-                                        expandedFriends.remove(friend)
-                                    } else {
-                                        expandedFriends.insert(friend)
-                                    }
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Text("在线 · \(matches.count) 个服务器")
-                                        Image(systemName: expandedFriends.contains(friend) ? "chevron.up" : "chevron.down")
-                                    }
-                                }
-                                .font(.caption)
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel(expandedFriends.contains(friend) ? "收起服务器" : "展开 \(matches.count) 个服务器")
-                            }
-                            if matches.isEmpty, let date = profile?.date, !date.isEmpty {
-                                Text("上次在线 \(date)").font(.caption).foregroundStyle(.secondary)
-                            }
-                            if matches.count == 1, let server = matches.first {
-                                serverLink(server, friend: friend, client: client)
-                            } else if matches.count > 1, expandedFriends.contains(friend) {
-                                ForEach(matches) { server in
-                                    serverLink(server, friend: friend, client: client)
-                                }
-                            }
-                        }
-                    }
-                    .contextMenu {
-                        Button(viewFriend.pinned != 0 ? "取消置顶" : "置顶",
-                               systemImage: viewFriend.pinned != 0 ? "pin.slash" : "pin") {
-                            var updated = pins
-                            if !updated.insert(friend).inserted { updated.remove(friend) }
-                            savedPins = updated.sorted().joined(separator: "\n")
-                        }
-                    }
-                }
-                .onDelete { offsets in
-                    let removed = Set(offsets.map { friendsInGroup[$0].name })
-                    saved = friends.filter { !removed.contains($0) }.joined(separator: "\n")
-                    savedPins = pins.subtracting(removed).sorted().joined(separator: "\n")
-                }
-            }
-        }
-    }
-
-    private func serverLink(_ server: Server, friend: String, client: ServerClient?) -> some View {
-        Button {
-            session.start(server: server.id, followName: friend, followClan: client?.clan ?? "")
-        } label: {
-            HStack {
-                Label(server.name, systemImage: "eye")
-                Spacer(minLength: 4)
-                if server.pingMs >= 0 {
-                    Text("\(server.pingMs) ms")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else if server.pingMs == -1 {
-                    Text("—")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .buttonStyle(.borderless)
-    }
+private func attributedMarkdown(_ source: String) -> AttributedString {
+    var options = AttributedString.MarkdownParsingOptions()
+    options.interpretedSyntax = .inlineOnlyPreservingWhitespace
+    return (try? AttributedString(markdown: source, options: options)) ?? AttributedString(source)
 }
 
-private struct DemoLibrary: View {
-    private enum Folder: String, CaseIterable {
-        case recordings = "手动录制与导入"
-        case automatic = "自动录制"
-        case replays = "精彩回放"
-    }
+private func changelogBodyAttributed(_ item: ReleaseNoteItem) -> AttributedString {
+    attributedMarkdown(item.body.isEmpty ? "暂无更新说明" : item.body)
+}
 
-    @EnvironmentObject private var session: LobbySession
-    @Binding var settings: Bool
-    @State private var files: [Folder: [URL]] = [:]
-    @State private var importing = false
-    @State private var error: String?
-    private let demoType = UTType(filenameExtension: "demo") ?? .data
+private struct StorageRowItem: Identifiable {
+    let label: String
+    let bytes: Int64
+    var id: String { label }
+}
 
-    var body: some View {
-        List {
-            ForEach(Folder.allCases, id: \.self) { folder in
-                if let recordings = files[folder], !recordings.isEmpty {
-                    Section(folder.rawValue) {
-                        ForEach(recordings, id: \.self) { file in
-                            Button(file.deletingPathExtension().lastPathComponent, systemImage: "play.circle") {
-                                session.start(demo: file)
-                            }
-                            .contextMenu {
-                                ShareLink(item: file) { Label("导出回放", systemImage: "square.and.arrow.up") }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .overlay {
-            if files.values.allSatisfy(\.isEmpty) { ContentUnavailableView("暂无回放", systemImage: "film") }
-        }
-        .navigationTitle("回放")
-        .toolbar {
-            Button("设置", systemImage: "gearshape") { settings = true }
-                .labelStyle(.iconOnly)
-            Button("导入回放", systemImage: "square.and.arrow.down") { importing = true }
-                .labelStyle(.iconOnly)
-        }
-        .task(id: session.demoRevision) { refresh() }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [demoType]) { result in
-            do {
-                let source = try result.get()
-                let accessing = source.startAccessingSecurityScopedResource()
-                defer { if accessing { source.stopAccessingSecurityScopedResource() } }
-                let handle = try FileHandle(forReadingFrom: source)
-                defer { try? handle.close() }
-                guard source.pathExtension.lowercased() == "demo",
-                      try handle.read(upToCount: 7) == Data([84, 87, 68, 69, 77, 79, 0]) else {
-                    error = "请选择有效的 DDNet Demo 文件。"
-                    return
-                }
-                let folder = try directory()
-                let stem = source.deletingPathExtension().lastPathComponent
-                var target = folder.appendingPathComponent(source.lastPathComponent)
-                var suffix = 2
-                while FileManager.default.fileExists(atPath: target.path) {
-                    target = folder.appendingPathComponent("\(stem) (\(suffix)).demo")
-                    suffix += 1
-                }
-                try FileManager.default.copyItem(at: source, to: target)
-                refresh()
-            } catch {
-                self.error = error.localizedDescription
-            }
-        }
-        .alert("无法导入回放", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("好", role: .cancel) {}
-        } message: { Text(error ?? "") }
-    }
+private struct ReleaseNoteItem: Decodable, Identifiable {
+    let tag: String
+    let publishedAt: String
+    let body: String
+    let draft: Bool
+    var id: String { tag }
+    var date: String { publishedAt }
+    var isDraft: Bool { draft }
 
-    private func directory() throws -> URL {
-        let folder = try documents().appendingPathComponent("demos", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder
-    }
-
-    private func refresh() {
-        guard let folder = try? directory(), let documents = try? documents() else {
-            files = [:]
-            return
-        }
-        var paths = Set<String>()
-        func recordings(in directories: [URL]) -> [URL] {
-            directories.flatMap { directory in
-                (try? FileManager.default.contentsOfDirectory(
-                    at: directory.resolvingSymlinksInPath(),
-                    includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
-                    options: .skipsHiddenFiles
-                )) ?? []
-            }
-            .filter {
-                $0.pathExtension.lowercased() == "demo" &&
-                    (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true &&
-                    paths.insert($0.path).inserted
-            }
-            .sorted {
-                let first = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                let second = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-                return first == second ? $0.path < $1.path : first > second
-            }
-        }
-        files = [
-            .recordings: recordings(in: [folder, documents.appendingPathComponent("Demos", isDirectory: true)]),
-            .automatic: recordings(in: [folder.appendingPathComponent("auto", isDirectory: true)]),
-            .replays: recordings(in: [folder.appendingPathComponent("replays", isDirectory: true)]),
-        ]
-    }
-
-    private func documents() throws -> URL {
-        try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    enum CodingKeys: String, CodingKey {
+        case tag = "tag_name"
+        case publishedAt = "published_at"
+        case body
+        case draft
     }
 }
 
@@ -1192,14 +625,252 @@ private struct LobbySettings: View {
     @AppStorage("playerClan") private var playerClan = ""
     @AppStorage("skinSource") private var skinSource = 0
     @AppStorage("skinUrl") private var skinUrl = ""
+    @AppStorage("languageFileSel") private var languageFileSel = "system"
+    @State private var languages: [GameLanguageOption] = loadLobbyLanguages()
+    @State private var diagLogText = ""
+    @State private var settingsSheet: SettingsSheetKind?
+    @State private var storageRows: [StorageRowItem] = []
+    @State private var aboutVersion = ""
+    @State private var changelogItems: [ReleaseNoteItem] = []
+    @State private var changelogLoading = false
+    @State private var licenseText = ""
+    @State private var updateAlertText: String?
+    @State private var soundActive = false
+    @State private var soundImportPresented = false
+    @State private var soundError = ""
+    @AppStorage("autoDemoRecord") private var autoDemoRecord = true
+    @AppStorage("autoDemoMax") private var autoDemoMax = 10
+    @AppStorage("gameFps") private var gameShowFps = false
+    @AppStorage("gameNameplates") private var gameNameplates = true
+    @AppStorage("gameClan") private var gameNameplatesClan = false
+    @AppStorage("gameHookGuide") private var gameHookGuide = true
+    @AppStorage("gameOtherTeams") private var gameOtherTeams = 1
+    @AppStorage("gameChat") private var gameShowChat = true
+    @AppStorage("gameKillFeed") private var gameShowKillfeed = true
+    @AppStorage("gameHighDetail") private var gameHighDetail = true
+    @AppStorage("gameMotd") private var gameShowMotd = true
+    @AppStorage("gameMainVol") private var gameMainVolume = 30
+    @AppStorage("gameAmbientVol") private var gameAmbientVolume = 100
+    @AppStorage("gameEffectsVol") private var gameEffectsVolume = 100
+    @AppStorage("gameUiVol") private var gameUiVolume = 100
+    @AppStorage("gameDragSmooth") private var gameDragSmooth = 60
+    @AppStorage("gameDragSpeed") private var gameDragSpeed = 100
+
+    private func handleSoundImport(_ url: URL) {
+        guard url.startAccessingSecurityScopedResource() else {
+            soundError = "无法读取所选文件"
+            return
+        }
+        defer { url.stopAccessingSecurityScopedResource() }
+        let staged = FileManager.default.temporaryDirectory.appendingPathComponent("sound-pack-import.zip")
+        try? FileManager.default.removeItem(at: staged)
+        do {
+            try FileManager.default.copyItem(at: url, to: staged)
+            let status = DDNetLobbySoundPackImport(staged.path)
+            soundActive = status == 0
+            soundError = status == 0 ? "" : "导入失败（\(status)）"
+        } catch {
+            soundError = "无法导入音效包"
+        }
+    }
+
+    private var thirdPartyLicensesText: String {
+        """
+        DDNet 引擎（Teeworlds / DDRace / DDNet）
+        开源许可证见「开源许可证」
+
+        SDL3
+        zlib 许可证 · https://www.libsdl.org/
+
+        ddnet-libs 预编译依赖
+        随上游各自许可证，见源代码仓库
+        """
+    }
+
+    private func storageGroupPaths(_ label: String) -> [URL] {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        guard let documents else { return [] }
+        switch label {
+        case "地图":
+            return [documents.appendingPathComponent("downloadedmaps")]
+        case "皮肤":
+            var urls = [documents.appendingPathComponent("downloadedskins")]
+            if let caches { urls.append(caches.appendingPathComponent("skins")) }
+            return urls
+        case "工坊预览和目录":
+            if let caches { return [caches.appendingPathComponent("lobby-cache/workshop")] }
+            return []
+        case "自动录制":
+            return [documents.appendingPathComponent("demos/auto")]
+        case "日志":
+            return [documents]
+        default:
+            return []
+        }
+    }
+
+    private func sumSize(at url: URL) -> Int64 {
+        var total: Int64 = 0
+        if let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]) {
+            for case let fileURL as URL in enumerator {
+                if let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+                   values.isRegularFile == true {
+                    total += Int64(values.fileSize ?? 0)
+                }
+            }
+        }
+        return total
+    }
+
+    private func logFileURLs() -> [URL] {
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return [] }
+        var urls: [URL] = []
+        if let enumerator = FileManager.default.enumerator(at: documents, includingPropertiesForKeys: [.isRegularFileKey]) {
+            for case let fileURL as URL in enumerator {
+                if fileURL.lastPathComponent.lowercased().contains("log") {
+                    urls.append(fileURL)
+                }
+            }
+        }
+        return urls
+    }
+
+    private func collectStorage() {
+        let labels = ["地图", "皮肤", "工坊预览和目录", "自动录制", "日志"]
+        storageRows = labels.map { label in
+            var bytes: Int64 = 0
+            if label == "日志" {
+                for url in logFileURLs() {
+                    if let values = try? url.resourceValues(forKeys: [.fileSizeKey]) {
+                        bytes += Int64(values.fileSize ?? 0)
+                    }
+                }
+            } else {
+                for url in storageGroupPaths(label) {
+                    bytes += sumSize(at: url)
+                }
+            }
+            return StorageRowItem(label: label, bytes: bytes)
+        }
+    }
+
+    private func clearStorageGroup(_ label: String) {
+        if label == "日志" {
+            for url in logFileURLs() {
+                try? FileManager.default.removeItem(at: url)
+            }
+        } else {
+            for dir in storageGroupPaths(label) {
+                if let contents = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+                    for url in contents {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                }
+            }
+        }
+        collectStorage()
+    }
+
+    private func loadLicenseText() -> String {
+        if let url = Bundle.main.url(forResource: "ddnet_license", withExtension: "txt"),
+           let text = try? String(contentsOf: url, encoding: .utf8) {
+            return text
+        }
+        return "DDNet 采用 zlib 许可证，见源代码仓库。"
+    }
+
+    private func loadChangelog() {
+        if changelogLoading { return }
+        changelogLoading = true
+        Task {
+            defer { changelogLoading = false }
+            guard let url = URL(string: "https://api.github.com/repos/wuqie-xuanzhao/DDNet-Mobile/releases?per_page=30"),
+                  let (data, response) = try? await URLSession.shared.data(from: url),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let items = try? JSONDecoder().decode([ReleaseNoteItem].self, from: data) else {
+                await MainActor.run { changelogItems = [] }
+                return
+            }
+            await MainActor.run {
+                changelogItems = items.filter { !$0.isDraft && !$0.tag.isEmpty }
+            }
+        }
+    }
+
+    private func compareReleaseVersions(_ a: String, _ b: String) -> ComparisonResult {
+        func splitVersion(_ value: String) -> [String] {
+            value.dropFirst(value.hasPrefix("v") ? 1 : 0).split(separator: "-").map(String.init)
+        }
+        let left = splitVersion(a)
+        let right = splitVersion(b)
+        let leftCore = (left.first ?? "").split(separator: ".").map(String.init)
+        let rightCore = (right.first ?? "").split(separator: ".").map(String.init)
+        for index in 0..<max(leftCore.count, rightCore.count) {
+            let x = index < leftCore.count ? Int(leftCore[index]) ?? 0 : 0
+            let y = index < rightCore.count ? Int(rightCore[index]) ?? 0 : 0
+            if x != y { return x < y ? .orderedAscending : .orderedDescending }
+        }
+        let leftSuffix = left.count > 1 ? left[1] : ""
+        let rightSuffix = right.count > 1 ? right[1] : ""
+        if leftSuffix == rightSuffix { return .orderedSame }
+        if leftSuffix.isEmpty { return .orderedDescending }
+        if rightSuffix.isEmpty { return .orderedAscending }
+        return leftSuffix < rightSuffix ? .orderedAscending : .orderedDescending
+    }
+
+    private func checkForUpdates() {
+        Task {
+            guard let url = URL(string: "https://api.github.com/repos/wuqie-xuanzhao/DDNet-Mobile/releases?per_page=30"),
+                  let (data, response) = try? await URLSession.shared.data(from: url),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  let releases = try? JSONDecoder().decode([ReleaseNoteItem].self, from: data) else {
+                await MainActor.run { updateAlertText = "无法获取版本信息，请稍后重试" }
+                return
+            }
+            let latest = releases.filter { !$0.isDraft && !$0.tag.isEmpty }
+                .max { compareReleaseVersions($0.tag, $1.tag) == .orderedAscending }
+            guard let latest else {
+                await MainActor.run { updateAlertText = "尚未发布可更新版本" }
+                return
+            }
+            await MainActor.run {
+                if compareReleaseVersions(latest.tag, aboutVersion) != .orderedDescending {
+                    updateAlertText = "当前已是最新版本"
+                } else {
+                    updateAlertText = "发现新版本 \(latest.tag)"
+                    if let pageURL = URL(string: "https://github.com/wuqie-xuanzhao/DDNet-Mobile/releases") {
+                        UIApplication.shared.open(pageURL)
+                    }
+                }
+            }
+        }
+    }
+
+    private func gameSliderRow(_ title: String, _ value: Binding<Int>, range: ClosedRange<Int> = 0...100) -> some View {
+        HStack {
+            Text(title)
+            Slider(value: Binding(
+                get: { Double(value.wrappedValue) },
+                set: { value.wrappedValue = Int($0.rounded()); applyLobbyGameOptions() }
+            ), in: Double(range.lowerBound)...Double(range.upperBound), step: 1)
+            Text("\(value.wrappedValue)")
+                .frame(width: 36, alignment: .trailing)
+                .foregroundStyle(.secondary)
+        }
+    }
 
     var body: some View {
         Form {
             Section("外观") {
-                Picker("主题", selection: $appearance) {
-                    Text("跟随系统").tag(0)
-                    Text("浅色").tag(1)
-                    Text("深色").tag(2)
+                ForEach(0..<3, id: \.self) { index in
+                    Button { appearance = index } label: {
+                        HStack {
+                            Text(["跟随系统", "浅色", "深色"][index])
+                            Spacer()
+                            if appearance == index { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                        }
+                    }
                 }
             }
             Section("玩家") {
@@ -1213,11 +884,14 @@ private struct LobbySettings: View {
                     }
             }
             Section("他人皮肤") {
-                Picker("来源", selection: $skinSource) {
-                    Text("官方").tag(0)
-                    Text("社区").tag(1)
-                    Text("不下载").tag(2)
-                    Text("自定义 URL").tag(3)
+                ForEach(0..<5, id: \.self) { index in
+                    Button { skinSource = index } label: {
+                        HStack {
+                            Text(["官方", "社区", "不下载", "自定义 URL", "DDStats"][index])
+                            Spacer()
+                            if skinSource == index { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                        }
+                    }
                 }
                 if skinSource == 3 {
                     TextField("https://example.com/skin/", text: $skinUrl)
@@ -1225,9 +899,36 @@ private struct LobbySettings: View {
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
                 }
-                Text("只影响引擎内其他玩家的皮肤下载；大厅好友头像固定走官方皮肤库。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            }
+            Section("语言") {
+                ForEach(languages) { option in
+                    Button {
+                        languageFileSel = option.file.isEmpty ? "english" : option.file
+                        applyLobbySettings(frameRate: frameRate, autoSpectate: autoSpectate, hideHud: hideHud, vsync: vsync)
+                    } label: {
+                        HStack {
+                            Text(option.label)
+                            Spacer()
+                            if languageFileSel == (option.file.isEmpty ? "english" : option.file) { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                        }
+                    }
+                }
+            }
+            Section("回放") {
+                Toggle("自动录制回放", isOn: $autoDemoRecord)
+                    .onChange(of: autoDemoRecord) { _, _ in applyLobbySettings(frameRate: frameRate, autoSpectate: autoSpectate, hideHud: hideHud, vsync: vsync) }
+                ForEach([0, 5, 10, 20, 50, 100], id: \.self) { value in
+                    Button {
+                        autoDemoMax = value
+                        applyLobbySettings(frameRate: frameRate, autoSpectate: autoSpectate, hideHud: hideHud, vsync: vsync)
+                    } label: {
+                        HStack {
+                            Text(value == 0 ? "无限" : "\(value) 个")
+                            Spacer()
+                            if autoDemoMax == value { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                        }
+                    }
+                }
             }
             Section("观战") {
                 Toggle("进服自动切自由视角", isOn: $autoSpectate)
@@ -1245,24 +946,545 @@ private struct LobbySettings: View {
                 }
             }
             .onAppear {
+                if UserDefaults.standard.object(forKey: "languageFileSel") == nil,
+                   let legacyIndex = (UserDefaults.standard.object(forKey: "languageIndex") as? NSNumber)?.intValue {
+                    let legacyFiles = ["system", "languages/simplified_chinese.txt",
+                                       "languages/traditional_chinese.txt", "english",
+                                       "languages/japanese.txt", "languages/korean.txt"]
+                    if legacyFiles.indices.contains(legacyIndex) {
+                        languageFileSel = legacyFiles[legacyIndex]
+                    }
+                }
                 if let seeded = readLobbySettings() {
                     frameRate = seeded.frameRate
                     autoSpectate = seeded.autoSpectate
                     hideHud = seeded.hideHud
                     vsync = seeded.vsync
                 }
+                var soundFlag: Int32 = 0
+                if DDNetLobbySoundPackActive(&soundFlag) == 0 {
+                    soundActive = soundFlag != 0
+                }
+                collectStorage()
+                if aboutVersion.isEmpty {
+                    let info = Bundle.main.infoDictionary
+                    let shortVersion = info?["CFBundleShortVersionString"] as? String ?? ""
+                    let buildVersion = info?["CFBundleVersion"] as? String ?? ""
+                    aboutVersion = shortVersion.isEmpty ? buildVersion : shortVersion
+                }
+            }
+            Section("画面") {
+                Toggle("显示 FPS", isOn: $gameShowFps)
+                    .onChange(of: gameShowFps) { _, _ in applyLobbyGameOptions() }
+                Toggle("显示昵称", isOn: $gameNameplates)
+                    .onChange(of: gameNameplates) { _, _ in applyLobbyGameOptions() }
+                Toggle("显示战队", isOn: $gameNameplatesClan)
+                    .onChange(of: gameNameplatesClan) { _, _ in applyLobbyGameOptions() }
+                Toggle("他人钩索辅助线", isOn: $gameHookGuide)
+                    .onChange(of: gameHookGuide) { _, _ in applyLobbyGameOptions() }
+                Picker("非同队玩家", selection: $gameOtherTeams) {
+                    Text("关闭").tag(0)
+                    Text("开启").tag(1)
+                    Text("仅同队").tag(2)
+                }
+                .onChange(of: gameOtherTeams) { _, _ in applyLobbyGameOptions() }
+                Toggle("聊天框", isOn: $gameShowChat)
+                    .onChange(of: gameShowChat) { _, _ in applyLobbyGameOptions() }
+                Toggle("击杀提示", isOn: $gameShowKillfeed)
+                    .onChange(of: gameShowKillfeed) { _, _ in applyLobbyGameOptions() }
+                Toggle("地图高细节", isOn: $gameHighDetail)
+                    .onChange(of: gameHighDetail) { _, _ in applyLobbyGameOptions() }
+                Toggle("显示服务器 MOTD", isOn: $gameShowMotd)
+                    .onChange(of: gameShowMotd) { _, _ in applyLobbyGameOptions() }
+            }
+            Section("音量") {
+                gameSliderRow("主音量", $gameMainVolume)
+                gameSliderRow("环境音量", $gameAmbientVolume)
+                gameSliderRow("音效音量", $gameEffectsVolume)
+                gameSliderRow("界面音量", $gameUiVolume)
+            }
+            Section("自由视角") {
+                gameSliderRow("拖拽平滑", $gameDragSmooth)
+                gameSliderRow("拖动速度", $gameDragSpeed, range: 50...300)
+            }
+            Section("资源") {
+                Button("资源与工坊") { settingsSheet = .workshop }
+                Button("查看诊断日志") {
+                    diagLogText = lobbyDiagnosticLogTail()
+                    settingsSheet = .log
+                }
+                HStack {
+                    Text(soundActive ? "音效包：自定义" : "音效包：默认")
+                    Spacer()
+                    Button("导入音效 ZIP") { soundImportPresented = true }
+                    if soundActive {
+                        Button("恢复默认") {
+                            let status = DDNetLobbySoundPackClear()
+                            soundActive = status != 0
+                            soundError = status == 0 ? "" : "恢复默认失败（\(status)）"
+                        }
+                    }
+                }
+                if !soundError.isEmpty {
+                    Text(soundError).font(.caption).foregroundStyle(.red)
+                }
             }
             Section("服务器") {
                 Toggle("只显示有玩家的服务器", isOn: $occupiedOnly)
                 Toggle("按 Ping 排序", isOn: $sortByPing)
-                Button("清除 Ping 缓存") {
-                    clearPings()
-                    pingCacheRevision += 1
+            }
+            Section("存储与缓存") {
+                if storageRows.isEmpty {
+                    Text("正在统计…").foregroundStyle(.secondary)
                 }
+                ForEach(storageRows) { row in
+                    HStack {
+                        Text(row.label)
+                        Spacer()
+                        Text(ByteCountFormatter.string(fromByteCount: row.bytes, countStyle: .file))
+                            .foregroundStyle(.secondary)
+                        if row.bytes > 0 {
+                            Button("清理") {
+                                clearStorageGroup(row.label)
+                            }
+                        }
+                    }
+                }
+                if !storageRows.isEmpty {
+                    Button("清理全部", role: .destructive) {
+                        for row in storageRows {
+                            clearStorageGroup(row.label)
+                        }
+                    }
+                }
+            }
+            Section("关于") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("DDNet Mobile").font(.headline)
+                    Text(aboutVersion.isEmpty ? "版本未知" : "版本 \(aboutVersion)")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Text("作者 DYL · DDraceNetwork 观战、回放与服务器管理")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Button("检查更新") { checkForUpdates() }
+                Button("更新日志") {
+                    settingsSheet = .changelog
+                    loadChangelog()
+                }
+                Button("源代码") {
+                    if let url = URL(string: "https://github.com/wuqie-xuanzhao/DDNet-Mobile") {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                Button("开源许可证") {
+                    if licenseText.isEmpty {
+                        licenseText = loadLicenseText()
+                    }
+                    settingsSheet = .license
+                }
+                Button("第三方许可证") { settingsSheet = .thirdparty }
             }
         }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        .sheet(item: $settingsSheet) { kind in
+            switch kind {
+            case .workshop:
+                NavigationStack { LobbyWorkshop() }
+            case .changelog:
+                changelogSheet()
+            case .license:
+                licenseSheet()
+            case .thirdparty:
+                thirdPartySheet()
+            case .log:
+                logSheet()
+            }
+        }
+        .alert("检查更新", isPresented: Binding(get: { updateAlertText != nil }, set: { if !$0 { updateAlertText = nil } })) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(updateAlertText ?? "")
+        }
+        .fileImporter(isPresented: $soundImportPresented, allowedContentTypes: [.zip], allowsMultipleSelection: false) { result in
+            switch result {
+            case let .success(urls):
+                if let url = urls.first {
+                    handleSoundImport(url)
+                }
+            case let .failure(error):
+                soundError = "无法打开所选文件：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func changelogSheet() -> some View {
+        NavigationStack {
+            Group {
+                if changelogLoading {
+                    ProgressView("加载中…")
+                } else if changelogItems.isEmpty {
+                    Text("暂无更新日志").foregroundStyle(.secondary)
+                } else {
+                    List(changelogItems) { item in
+                        Section(item.tag + (item.date.isEmpty ? "" : "  " + String(item.date.prefix(10)))) {
+                            Text(changelogBodyAttributed(item))
+                                .font(.callout)
+                                .textSelection(.enabled)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("更新日志")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { settingsSheet = nil } } }
+        }
+    }
+
+    @ViewBuilder
+    private func licenseSheet() -> some View {
+        NavigationStack {
+            ScrollView {
+                Text(licenseText)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle("开源许可证")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { settingsSheet = nil } } }
+        }
+    }
+
+    @ViewBuilder
+    private func thirdPartySheet() -> some View {
+        NavigationStack {
+            ScrollView {
+                Text(thirdPartyLicensesText)
+                    .font(.callout)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle("第三方许可证")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { settingsSheet = nil } } }
+        }
+    }
+
+    @ViewBuilder
+    private func logSheet() -> some View {
+        NavigationStack {
+            ScrollView {
+                Text(diagLogText.isEmpty ? "暂无日志文件" : diagLogText)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle("诊断日志")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("完成") { settingsSheet = nil } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("复制") { UIPasteboard.general.string = diagLogText }
+                }
+            }
+        }
+    }
+
+}
+
+
+private func lobbyDiagnosticLogTail() -> String {
+    let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    guard let logURL = documents?.appendingPathComponent("log.txt"),
+          let handle = try? FileHandle(forReadingFrom: logURL) else { return "" }
+    defer { try? handle.close() }
+    let size = (try? handle.seekToEnd()) ?? 0
+    let tail = min(size, 65536)
+    try? handle.seek(toFileOffset: size - tail)
+    let data = (try? handle.read(upToCount: Int(tail))) ?? Data()
+    return String(decoding: data, as: UTF8.self)
+}
+
+private func lobbyResourceData(catalog: Bool) throws -> Data {
+    for _ in 0..<3 {
+        var length: Int32 = 0
+        let queryStatus = catalog ? DDNetLobbyResourceCatalog(nil, 0, &length) : DDNetLobbyResourceLibrary(nil, 0, &length)
+        guard queryStatus == 0, length > 0 else {
+            throw URLError(.cannotParseResponse)
+        }
+        let capacity = Int(length) + 65536
+        var buffer = [CChar](repeating: 0, count: capacity)
+        let status = buffer.withUnsafeMutableBufferPointer { pointer in
+            catalog ? DDNetLobbyResourceCatalog(pointer.baseAddress, Int32(capacity), &length)
+                    : DDNetLobbyResourceLibrary(pointer.baseAddress, Int32(capacity), &length)
+        }
+        if status == 0 {
+            return Data(bytes: buffer, count: Int(length))
+        }
+    }
+    throw URLError(.cannotParseResponse)
+}
+
+private struct WsCatalogEntry: Decodable, Identifiable {
+    let key: String
+    let name: String
+    let author: String
+    let hash: String
+    let category: String
+    let folder: String
+    let original: String
+    let preview: String
+    let ext: String
+    let downloads: Int
+    let downloaded: Bool
+    let active: Bool
+    var id: String { key }
+}
+
+private struct WsCatalogSnapshot: Decodable {
+    let revision: Int
+    let loading: Bool
+    let error: String
+    let entries: [WsCatalogEntry]
+}
+
+private struct WsLocalEntry: Decodable, Identifiable {
+    let id: String
+    let name: String
+    let author: String
+    let source: String
+    let hash: String
+    let size: Int
+    let updatedAt: Int
+    let active: Bool
+}
+
+private struct WsSlotInfo: Decodable, Identifiable {
+    let folder: String
+    let label: String
+    let index: Int
+    let isMap: Bool
+    let entries: [WsLocalEntry]
+    var id: String { folder }
+}
+
+private struct WsLibrarySnapshot: Decodable {
+    let slots: [WsSlotInfo]
+}
+
+private struct LobbyWorkshop: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var slotIndex = 0
+    @State private var sortIndex = 0
+    @State private var busy = true
+    @State private var errorText = ""
+    @State private var catalog: [WsCatalogEntry] = []
+    @State private var locals: [WsLocalEntry] = []
+    @State private var slots: [WsSlotInfo] = []
+    @State private var importPresented = false
+
+    private let fallbackFolders = ["game", "entities", "entity_bg", "hud", "particles", "emoticons", "extras"]
+    private let fallbackLabels = ["游戏", "DDNet 实体层", "实体层背景图", "HUD", "粒子", "表情", "其他"]
+
+    private var currentFolder: String {
+        if slots.indices.contains(slotIndex) {
+            return slots[slotIndex].folder
+        }
+        return fallbackFolders.indices.contains(slotIndex) ? fallbackFolders[slotIndex] : ""
+    }
+
+    private var currentIsMap: Bool {
+        if slots.indices.contains(slotIndex) {
+            return slots[slotIndex].isMap
+        }
+        return slotIndex == 2
+    }
+
+    private var visibleEntries: [WsCatalogEntry] {
+        let filtered = catalog.filter { $0.folder == currentFolder }
+        switch sortIndex {
+        case 1:
+            return filtered.sorted { $0.author != $1.author ? $0.author < $1.author : $0.name < $1.name }
+        case 2:
+            return filtered.sorted { $0.downloads != $1.downloads ? $0.downloads > $1.downloads : $0.name < $1.name }
+        default:
+            return filtered.sorted { $0.name < $1.name }
+        }
+    }
+
+    private func refreshLocals() {
+        guard let data = try? lobbyResourceData(catalog: false),
+              let snapshot = try? JSONDecoder().decode(WsLibrarySnapshot.self, from: data) else { return }
+        slots = snapshot.slots
+        locals = slots.indices.contains(slotIndex) ? slots[slotIndex].entries : []
+    }
+
+    private func pollCatalog() {
+        Task {
+            for _ in 0..<80 {
+                guard let data = try? lobbyResourceData(catalog: true),
+                      let snapshot = try? JSONDecoder().decode(WsCatalogSnapshot.self, from: data) else {
+                    await MainActor.run { busy = false }
+                    return
+                }
+                await MainActor.run {
+                    busy = snapshot.loading
+                    errorText = snapshot.error
+                    catalog = snapshot.entries
+                    refreshLocals()
+                }
+                if !snapshot.loading {
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            await MainActor.run { busy = false }
+        }
+    }
+
+    private func startRefresh() {
+        _ = DDNetLobbyResourceRefresh()
+        busy = true
+        pollCatalog()
+    }
+
+    private func workshopAction(_ status: Int32) {
+        errorText = status == 0 ? "" : "操作失败（\(status)）"
+        refreshLocals()
+        if status == 0 {
+            pollCatalog()
+        }
+    }
+
+    private func handleImport(_ result: Result<URL, Error>) {
+        guard case let .success(url) = result else {
+            errorText = "无法打开所选文件"
+            return
+        }
+        guard url.startAccessingSecurityScopedResource() else {
+            errorText = "无法读取所选文件"
+            return
+        }
+        defer { url.stopAccessingSecurityScopedResource() }
+        let ext = url.pathExtension.lowercased()
+        let name = url.deletingPathExtension().lastPathComponent
+        let staged = FileManager.default.temporaryDirectory
+            .appendingPathComponent("workshop-import.\(ext.isEmpty ? "png" : ext)")
+        try? FileManager.default.removeItem(at: staged)
+        do {
+            try FileManager.default.copyItem(at: url, to: staged)
+            let status = DDNetLobbyResourceImport(Int32(slotIndex), staged.path, name)
+            workshopAction(status)
+        } catch {
+            errorText = "无法导入资源"
+        }
+    }
+
+    var body: some View {
+        List {
+            Section("槽位") {
+                Picker("槽位", selection: $slotIndex) {
+                    ForEach(0..<7, id: \.self) { index in
+                        Text(slots.indices.contains(index) ? slots[index].label : fallbackLabels[index]).tag(index)
+                    }
+                }
+                .pickerStyle(.menu)
+                .onChange(of: slotIndex) { _, _ in
+                    refreshLocals()
+                    pollCatalog()
+                }
+            }
+            Section("本地资源库") {
+                if locals.isEmpty {
+                    Text("暂无本地资源，可从工坊下载或导入")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(locals) { entry in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.name).lineLimit(1)
+                            Text("\(entry.author.isEmpty ? "" : entry.author + " · ")\(entry.source == "workshop" ? "工坊下载" : "本地导入") · \(max(1, entry.size / 1024)) KB\(entry.active ? " · 使用中" : "")")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if !entry.active {
+                            Button("应用") { workshopAction(DDNetLobbyResourceApply(Int32(slotIndex), entry.id)) }
+                        }
+                        Button("删除", role: .destructive) { workshopAction(DDNetLobbyResourceDelete(Int32(slotIndex), entry.id)) }
+                    }
+                }
+                HStack {
+                    Button("导入文件") { importPresented = true }
+                    Spacer()
+                    Button("恢复默认") { workshopAction(DDNetLobbyResourceClearActive(Int32(slotIndex))) }
+                }
+            }
+            Section("工坊目录") {
+                HStack {
+                    Picker("排序", selection: $sortIndex) {
+                        Text("按名称").tag(0)
+                        Text("按作者").tag(1)
+                        Text("按下载量").tag(2)
+                    }
+                    .pickerStyle(.menu)
+                    Spacer()
+                    Button("刷新") { startRefresh() }
+                }
+                if busy {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("加载中…").foregroundStyle(.secondary)
+                    }
+                }
+                if !errorText.isEmpty {
+                    Text(errorText).font(.caption).foregroundStyle(.red)
+                }
+                if !busy && visibleEntries.isEmpty {
+                    Text("暂无目录条目").foregroundStyle(.secondary)
+                }
+                ForEach(visibleEntries) { entry in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.name).lineLimit(1)
+                            Text("\(entry.author.isEmpty ? "" : entry.author + " · ")下载 \(entry.downloads)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if entry.downloaded {
+                            Text(entry.active ? "使用中" : "已下载").foregroundStyle(.secondary)
+                        } else {
+                            Button("下载") { workshopAction(DDNetLobbyResourceDownload(entry.hash)) }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("资源与工坊")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        .onAppear {
+            refreshLocals()
+            startRefresh()
+        }
+        .fileImporter(isPresented: $importPresented,
+                      allowedContentTypes: currentIsMap ? [UTType(filenameExtension: "map") ?? .data] : [.png],
+                      allowsMultipleSelection: false) { result in
+            switch result {
+            case let .success(urls):
+                if let url = urls.first {
+                    handleImport(.success(url))
+                }
+            case let .failure(error):
+                errorText = "无法打开所选文件：\(error.localizedDescription)"
+            }
+        }
     }
 }

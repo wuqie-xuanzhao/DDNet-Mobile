@@ -1,7 +1,8 @@
 package org.ddnet.client
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LobbyParsingTest {
@@ -22,6 +23,7 @@ class LobbyParsingTest {
 					"game_type": "DDraceNetwork",
 					"community": "ddnet",
 					"location": "eu",
+					"map_difficulty": "高阶 ★★★★☆",
 					"players": 2,
 					"max_players": 16,
 					"ping_ms": -1,
@@ -69,7 +71,7 @@ class LobbyParsingTest {
 
 	@Test
 	fun decodesAbiSnapshotPreservingNativeOrder() {
-		val decoded = LobbyRepository.decode(snapshot, null)
+		val decoded = LobbyRepository.decode(snapshot)
 
 		assertEquals(2, decoded.servers.size)
 		val first = decoded.servers[0]
@@ -79,17 +81,18 @@ class LobbyParsingTest {
 		assertEquals("TestMap", first.mapName)
 		assertEquals("ddnet", first.communityId)
 		assertEquals("eu", first.location)
+		assertEquals("高阶 ★★★★☆", first.mapDifficultyLabel)
 		assertEquals(2, first.players)
 		assertEquals(16, first.maxPlayers)
 		assertEquals(2, first.clients.size)
 		assertEquals("default", first.clients[0].skinName)
 		assertEquals(1, first.clients[0].colorBody)
 		assertEquals(2, first.clients[0].colorFeet)
-		assertNull(first.mapDifficulty)
 
 		val second = decoded.servers[1]
 		assertEquals("Other Server", second.name)
 		assertEquals("kog", second.communityId)
+		assertEquals("", second.mapDifficultyLabel)
 		assertEquals(1, second.players)
 		assertEquals(8, second.maxPlayers)
 
@@ -106,13 +109,15 @@ class LobbyParsingTest {
 				"servers": [
 					{"address": "10.0.0.1:8303", "connect_address": "tw-0.6+udp://10.0.0.1:8303",
 					 "name": "DDNet Test", "map": "TestMap", "game_type": "DDraceNetwork",
-					 "community": "ddnet", "location": "eu", "players": 2, "max_players": 16,
-					 "ping_ms": 25, "flags": 0, "clients": []}
+					 "community": "ddnet", "location": "eu", "map_difficulty": "新手 ★☆☆☆☆",
+					 "players": 2, "max_players": 16, "ping_ms": 25, "flags": 0, "clients": []}
 				],
 				"friend_groups": [
 					{"key": "pinned", "friends": [
 						{"name": "alice", "clan": "", "pinned": 1, "online": 1, "last_seen": "",
-						 "servers": [{"address": "10.0.0.1:8303", "client_name": "Alice", "client_clan": "Clan", "ping_ms": 25}]}
+						 "servers": [{"address": "10.0.0.1:8303", "client_name": "Alice", "client_clan": "Clan",
+						              "client_skin": "pinky", "client_country": 156,
+						              "client_color_body": 111, "client_color_feet": 222, "ping_ms": 25}]}
 					]},
 					{"key": "online", "friends": [
 						{"name": "Carol", "clan": "", "pinned": 0, "online": 1, "last_seen": "",
@@ -124,18 +129,102 @@ class LobbyParsingTest {
 				]
 			}
 		""".trimIndent()
-		val view = LobbyRepository.decodeView(viewJson, null)
+		val view = LobbyRepository.decodeView(viewJson)
 
 		assertEquals(1, view.servers.size)
 		assertEquals(25, view.servers[0].pingMs)
+		assertEquals("新手 ★☆☆☆☆", view.servers[0].mapDifficultyLabel)
+		assertEquals(0, view.servers[0].clients.size)
 		assertEquals(3, view.friendOnlineCount)
 		assertEquals(listOf("pinned", "online", "offline"), view.friendGroups.map { it.key })
 		val alice = view.friendGroups[0].friends.single()
 		assertEquals("alice", alice.name)
-		assertEquals("Alice", alice.servers.single().clientName)
-		assertEquals(25, alice.servers.single().pingMs)
+		val aliceServer = alice.servers.single()
+		assertEquals("Alice", aliceServer.clientName)
+		assertEquals("pinky", aliceServer.clientSkin)
+		assertEquals(156, aliceServer.clientCountry)
+		assertEquals(111, aliceServer.clientColorBody)
+		assertEquals(222, aliceServer.clientColorFeet)
+		assertEquals(25, aliceServer.pingMs)
 		val offline = view.friendGroups[2].friends.single()
 		assertEquals("2026-01-03", offline.lastSeen)
 		assertEquals(0, offline.servers.size)
+	}
+
+	@Test
+	fun formatsServerLocationsAndOmitsNullPingsInQuery() {
+		assertEquals("中国", formatServerLocation("as:cn"))
+		assertEquals("德国", formatServerLocation("eu:de"))
+		assertEquals("新加坡", formatServerLocation("SG"))
+		assertEquals("泰国", formatServerLocation("as:th"))
+		assertEquals("俄罗斯", formatServerLocation("eu:ru"))
+		assertEquals("美国", formatServerLocation("na:us"))
+		assertEquals("欧洲", formatServerLocation("eu"))
+		assertEquals("", formatServerLocation("  "))
+
+		val query = LobbyRepository.buildLobbyQueryJson(
+			serverSearch = "",
+			serverCommunity = "all",
+			onlyNonEmpty = true,
+			serverSort = "ping",
+			serverReverse = false,
+			pings = mapOf("1.1.1.1:8303" to 22, "2.2.2.2:8303" to null, "3.3.3.3:8303" to -1),
+			friendSearch = "",
+			friendFilter = "all",
+			presenceKnown = true,
+			friendLastSeen = emptyMap<String, String>(),
+		)
+		assertTrue(query.contains("\"1.1.1.1:8303\":22"))
+		assertTrue(query.contains("\"3.3.3.3:8303\":-1"))
+		assertFalse(query.contains("2.2.2.2:8303"))
+
+		val queryWithoutPings = LobbyRepository.buildLobbyQueryJson(
+			serverSearch = "ddnet",
+			serverCommunity = "ddnet",
+			onlyNonEmpty = false,
+			serverSort = "players",
+			serverReverse = false,
+			friendSearch = "",
+			friendFilter = "all",
+			presenceKnown = true,
+			friendLastSeen = emptyMap<String, String>(),
+		)
+		assertFalse(queryWithoutPings.contains("\"pings\""))
+		assertTrue(queryWithoutPings.contains("\"include_clients\":false"))
+
+		val queryWithClients = LobbyRepository.buildLobbyQueryJson(
+			serverSearch = "",
+			serverCommunity = "all",
+			onlyNonEmpty = false,
+			serverSort = "players",
+			serverReverse = false,
+			friendSearch = "",
+			friendFilter = "all",
+			presenceKnown = true,
+			friendLastSeen = emptyMap<String, String>(),
+			includeClients = true,
+			serverCountry = "de,fr",
+			serverMode = "DDraceNetwork",
+		)
+		assertTrue(queryWithClients.contains("\"include_clients\":true"))
+		assertTrue(queryWithClients.contains("\"server_country\":\"de,fr\""))
+		assertTrue(queryWithClients.contains("\"server_mode\":\"DDraceNetwork\""))
+	}
+
+	@Test
+	fun decodesCompactPingsAndSortStaleFlag() {
+		val (rev, map) = LobbyRepository.decodePingsJson("""{"revision":7,"pings":{"10.0.0.1:8303":18,"10.0.0.2:8303":-1}}""")
+		assertEquals(7L, rev)
+		assertEquals(18, map["10.0.0.1:8303"])
+		assertEquals(-1, map["10.0.0.2:8303"])
+
+		val staleViewJson = """
+			{
+				"revision": 3, "loading": false, "ping_revision": 7, "ping_sort_stale": true,
+				"friend_online_count": 0, "servers": [], "friend_groups": []
+			}
+		""".trimIndent()
+		val view = LobbyRepository.decodeView(staleViewJson)
+		assertTrue(view.pingSortStale)
 	}
 }

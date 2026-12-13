@@ -12,7 +12,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,12 +24,12 @@ internal fun AdminPlayerRow(player: SpectatorNative.RconPlayer, onClick: () -> U
 		onClick = onClick,
 		modifier = Modifier.fillMaxWidth(),
 		shape = MaterialTheme.shapes.medium,
-		color = MaterialTheme.colorScheme.surfaceContainerLowest,
+		color = MaterialTheme.colorScheme.surfaceContainerHigh,
 	) {
 		Row(
 			Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
 			verticalAlignment = Alignment.CenterVertically,
-			horizontalArrangement = Arrangement.spacedBy(12.dp),
+			horizontalArrangement = Arrangement.spacedBy(10.dp),
 		) {
 			TeeAvatar(profile?.skinName.orEmpty(), profile?.colorBody, profile?.colorFeet, 38.dp, offlineProfile = true)
 			Surface(
@@ -40,7 +39,7 @@ internal fun AdminPlayerRow(player: SpectatorNative.RconPlayer, onClick: () -> U
 			) {
 				Text(
 					player.id.toString(),
-					modifier = Modifier.widthIn(min = 34.dp).padding(horizontal = 8.dp, vertical = 6.dp),
+					modifier = Modifier.widthIn(min = 32.dp).padding(horizontal = 8.dp, vertical = 4.dp),
 					style = MaterialTheme.typography.labelLarge,
 					textAlign = TextAlign.Center,
 				)
@@ -64,7 +63,17 @@ internal fun AdminPlayerRow(player: SpectatorNative.RconPlayer, onClick: () -> U
 					overflow = TextOverflow.Ellipsis,
 				)
 			}
-			Text("处置", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+			Surface(
+				shape = CircleShape,
+				color = MaterialTheme.colorScheme.secondaryContainer,
+				contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+			) {
+				Text(
+					text = "处置",
+					modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+					style = MaterialTheme.typography.labelMedium,
+				)
+			}
 		}
 	}
 }
@@ -87,13 +96,14 @@ internal fun AdminPlayerSheet(
 	Column(
 		Modifier
 			.fillMaxWidth()
+			.navigationBarsPadding()
 			.imePadding()
 			.verticalScroll(rememberScrollState())
 			.padding(horizontal = 20.dp)
-			.padding(bottom = 28.dp),
-		verticalArrangement = Arrangement.spacedBy(10.dp),
+			.padding(bottom = 24.dp),
+		verticalArrangement = Arrangement.spacedBy(12.dp),
 	) {
-		Text("处置玩家", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+		Text("处置玩家", style = MaterialTheme.typography.headlineSmall)
 		Text(
 			"#${player.id} · ${player.name.ifBlank { "(未命名玩家)" }} · ${player.address.ifBlank { "未知地址" }}",
 			style = MaterialTheme.typography.bodyMedium,
@@ -130,38 +140,35 @@ internal fun AdminPlayerSheet(
 			)
 		}
 		if(error.isNotBlank()) {
-			Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-		}
-		Button(
-			onClick = { onKick(reason) },
-			enabled = !busy,
-			modifier = Modifier.fillMaxWidth(),
-		) {
-			Text("踢出玩家")
+			StatusNoticeBanner(message = error, isError = true)
 		}
 		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+			FilledTonalButton(
+				onClick = { onKick(reason) },
+				enabled = !busy,
+				modifier = Modifier.weight(1f),
+			) {
+				Text("踢出玩家")
+			}
 			Button(
 				onClick = { onBan(minutes, reason) },
 				enabled = !busy,
+				colors = ButtonDefaults.buttonColors(
+					containerColor = MaterialTheme.colorScheme.error,
+					contentColor = MaterialTheme.colorScheme.onError,
+				),
 				modifier = Modifier.weight(1f),
 			) {
 				Text("封禁")
 			}
-			Button(
+		}
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+			FilledTonalButton(
 				onClick = { onMute(seconds, reason) },
 				enabled = !busy,
 				modifier = Modifier.weight(1f),
 			) {
 				Text("禁言")
-			}
-		}
-		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-			OutlinedButton(
-				onClick = onSetTeam,
-				enabled = !busy,
-				modifier = Modifier.weight(1f),
-			) {
-				Text("移入观战")
 			}
 			OutlinedButton(
 				onClick = onUnmute,
@@ -170,6 +177,13 @@ internal fun AdminPlayerSheet(
 			) {
 				Text("解除禁言")
 			}
+		}
+		OutlinedButton(
+			onClick = onSetTeam,
+			enabled = !busy,
+			modifier = Modifier.fillMaxWidth(),
+		) {
+			Text("移入观战")
 		}
 		if(busy) {
 			LinearProgressIndicator(Modifier.fillMaxWidth())

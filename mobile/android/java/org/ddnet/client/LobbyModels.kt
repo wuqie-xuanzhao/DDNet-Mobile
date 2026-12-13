@@ -10,7 +10,6 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.util.AtomicFile
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CancellationException
@@ -40,6 +39,72 @@ data class ServerClient(
 	val colorFeet: Int? = null,
 )
 
+private val ChinaServerShortNameRegex = Regex("""^DDNet\s+CHN\s*(\d+)\s+(.+?)\s+[-–—]\s+.+$""", RegexOption.IGNORE_CASE)
+
+internal fun shortenChinaServerName(name: String): String {
+	if(!name.startsWith("DDNet CHN", ignoreCase = true)) return name
+	val match = ChinaServerShortNameRegex.matchEntire(name) ?: return name
+	return "CHN ${match.groupValues[1]} ${match.groupValues[2]}"
+}
+
+private val ServerLocationLabels = mapOf(
+	"cn" to "中国",
+	"hk" to "香港",
+	"tw" to "台湾",
+	"mo" to "澳门",
+	"jp" to "日本",
+	"kr" to "韩国",
+	"sg" to "新加坡",
+	"de" to "德国",
+	"fr" to "法国",
+	"nl" to "荷兰",
+	"fi" to "芬兰",
+	"pl" to "波兰",
+	"ru" to "俄罗斯",
+	"tr" to "土耳其",
+	"gb" to "英国",
+	"uk" to "英国",
+	"us" to "美国",
+	"ca" to "加拿大",
+	"br" to "巴西",
+	"cl" to "智利",
+	"ar" to "阿根廷",
+	"au" to "澳大利亚",
+	"za" to "南非",
+	"ua" to "乌克兰",
+	"se" to "瑞典",
+)
+
+internal fun formatServerLocation(location: String): String {
+	val trimmed = location.trim()
+	if(trimmed.isEmpty()) return ""
+	val rawCode = trimmed.substringAfter(':', trimmed).trim().lowercase(Locale.ROOT)
+	if(rawCode.isEmpty()) return ""
+	return when(rawCode) {
+		"eu" -> "欧洲"
+		"as" -> "亚洲"
+		"na" -> "北美洲"
+		"sa" -> "南美洲"
+		"af" -> "非洲"
+		"oc" -> "大洋洲"
+		else -> countryLabelForCode(rawCode)
+	}
+}
+
+internal fun countryLabelForCode(code: String): String {
+	val normalized = code.trim().lowercase(Locale.ROOT)
+	if(normalized.isEmpty()) return ""
+	ServerLocationLabels[normalized]?.let { return it }
+	if(normalized.length == 2) {
+		val display = runCatching {
+			Locale.Builder().setRegion(normalized.uppercase(Locale.ROOT)).build()
+				.getDisplayCountry(Locale.SIMPLIFIED_CHINESE)
+		}.getOrDefault("")
+		if(display.isNotBlank() && display != normalized.uppercase(Locale.ROOT)) return display
+	}
+	return normalized.uppercase(Locale.ROOT)
+}
+
 @Immutable
 data class ServerInfo(
 	val address: String,
@@ -52,19 +117,23 @@ data class ServerInfo(
 	val maxPlayers: Int,
 	val clients: List<ServerClient>,
 	val connectAddress: String = address,
-	val mapDifficulty: MapDifficulty? = null,
+	val mapDifficultyLabel: String = "",
 	val pingMs: Int = -2,
 	// QM_SPECTATOR_SERVER_FLAG_PASSWORD (1u << 0) lives in this bit.
 	val flags: Int = 0,
+	val displayName: String = shortenChinaServerName(name),
+	val regionLabel: String = formatServerLocation(location),
 ) {
 	val hasPassword: Boolean get() = flags and 1 != 0
 }
 
+@Immutable
 data class FriendPresence(
 	val server: ServerInfo,
 	val client: ServerClient,
 )
 
+@Immutable
 data class CommunityInfo(
 	val id: String,
 	val name: String,
@@ -72,18 +141,25 @@ data class CommunityInfo(
 	val onlinePlayers: Int,
 )
 
+@Immutable
 data class LobbySnapshot(
 	val communities: List<CommunityInfo>,
 	val servers: List<ServerInfo>,
 )
 
+@Immutable
 data class LobbyFriendServerView(
 	val address: String,
 	val clientName: String,
 	val clientClan: String,
 	val pingMs: Int,
+	val clientSkin: String = "",
+	val clientCountry: Int = -1,
+	val clientColorBody: Int? = null,
+	val clientColorFeet: Int? = null,
 )
 
+@Immutable
 data class LobbyFriendView(
 	val name: String,
 	val clan: String,
@@ -93,15 +169,18 @@ data class LobbyFriendView(
 	val servers: List<LobbyFriendServerView>,
 )
 
+@Immutable
 data class LobbyFriendGroupView(
 	val key: String,
 	val friends: List<LobbyFriendView>,
 )
 
+@Immutable
 data class LobbyView(
 	val servers: List<ServerInfo>,
 	val friendGroups: List<LobbyFriendGroupView>,
 	val friendOnlineCount: Int,
+	val pingSortStale: Boolean = false,
 )
 
 sealed interface LobbyState {
@@ -111,7 +190,7 @@ sealed interface LobbyState {
 }
 
 object LobbyRepository {
-	private const val MAX_SNAPSHOT_BYTES = 32L * 1024 * 1024
+	private const val MAP_DIFFICULTY_SEED_ASSET = "asset_integrity_files/data/ddnet-map-difficulty.json"
 
 	// Last live-decoded server snapshot, keyed by its JSON revision.
 	// Only primed by load() in this process: a revision read back from
@@ -119,6 +198,21 @@ object LobbyRepository {
 	// revision counter restarted, so it must never short-circuit.
 	@Volatile private var lastRevision: Long = -1L
 	@Volatile private var lastSnapshot: LobbySnapshot? = null
+
+	fun seedMapDifficultyCache(context: Context, cacheDir: File) {
+		val target = cacheDir.resolve("ddnet-maps.json")
+		if(target.exists() && target.length() > 0L) return
+		val tmp = cacheDir.resolve("ddnet-maps.json.tmp")
+		runCatching {
+			context.assets.open(MAP_DIFFICULTY_SEED_ASSET).use { input ->
+				tmp.outputStream().use { output -> input.copyTo(output) }
+			}
+			if(!tmp.renameTo(target)) {
+				tmp.copyTo(target, overwrite = true)
+				tmp.delete()
+			}
+		}.onFailure { tmp.delete() }
+	}
 
 	/** Revision from the snapshot header (`{"revision":N,"loading":...}`); -1 when absent. */
 	internal fun revisionOf(body: String): Long {
@@ -147,12 +241,16 @@ object LobbyRepository {
 		}
 	}
 
-	suspend fun load(context: Context): LobbySnapshot = withContext(Dispatchers.IO) {
+	suspend fun load(): LobbySnapshot = withContext(Dispatchers.IO) {
 		if(SpectatorNative.serverBrowserRefresh() != 0) throw IOException("无法启动服务器列表刷新")
-		val difficulties = MapDifficultyCatalog.cached(context)
 		val deadline = System.nanoTime() + 30_000_000_000L
 		while(System.nanoTime() < deadline) {
-			val body = SpectatorNative.serverBrowserSnapshot() ?: throw IOException("无法读取服务器列表快照")
+			val body = SpectatorNative.serverBrowserSnapshot()
+			if(body == null) {
+				// 原生快照在刷新瞬间可能短暂为空：继续轮询到截止时间，不直接判定失败。
+				delay(150)
+				continue
+			}
 			// Header scan first: avoids a full JSONObject parse of the
 			// (large) list on every 150ms poll while loading.
 			var root: JSONObject? = null
@@ -166,26 +264,14 @@ object LobbyRepository {
 				val previous = lastSnapshot
 				if(revision >= 0 && revision == lastRevision && previous != null) {
 					// Unchanged revision: keep the decoded snapshot and
-					// skip both the full decode and the cache rewrite.
+					// skip the full decode.
 					return@withContext previous
 				}
-				val snapshot = decode(root ?: JSONObject(body), difficulties)
+				val snapshot = decode(root ?: JSONObject(body))
 				if(snapshot.servers.isEmpty()) throw IOException("DDNet 主服务器未返回服务器列表")
 				if(revision >= 0) {
 					lastRevision = revision
 					lastSnapshot = snapshot
-				}
-				val cache = snapshotFile(context)
-				try {
-					val output = cache.startWrite()
-					try {
-						output.write(body.toByteArray(Charsets.UTF_8))
-						cache.finishWrite(output)
-					} catch(exception: IOException) {
-						cache.failWrite(output)
-					}
-				} catch(_: IOException) {
-					// A cache write failure should not discard a fresh list.
 				}
 				return@withContext snapshot
 			}
@@ -194,26 +280,16 @@ object LobbyRepository {
 		throw IOException("DDNet 主服务器响应超时")
 	}
 
-	suspend fun loadCached(context: Context): LobbySnapshot? = withContext(Dispatchers.IO) {
-		try {
-			val body = snapshotFile(context).openRead().use { input ->
-				if(input.channel.size() !in 1..MAX_SNAPSHOT_BYTES) return@withContext null
-				input.readBytes()
-			}
-			decode(JSONObject(body.toString(Charsets.UTF_8)), MapDifficultyCatalog.cached(context))
-		} catch(exception: CancellationException) {
-			throw exception
-		} catch(_: Exception) {
-			null
-		}
+	fun loadCachedSnapshot(): LobbySnapshot? {
+		val body = SpectatorNative.serverBrowserSnapshot() ?: return null
+		if(loadingOf(body) == true) return null
+		return runCatching { decode(body) }.getOrNull()?.takeIf { it.servers.isNotEmpty() }
 	}
 
-	private fun snapshotFile(context: Context) = AtomicFile(context.cacheDir.resolve("last-server-snapshot.json"))
+	internal fun decode(body: String): LobbySnapshot =
+		decode(JSONObject(body))
 
-	internal fun decode(body: String, difficulties: MapDifficultyCatalog?): LobbySnapshot =
-		decode(JSONObject(body), difficulties)
-
-	private fun decode(root: JSONObject, difficulties: MapDifficultyCatalog?): LobbySnapshot {
+	private fun decode(root: JSONObject): LobbySnapshot {
 		val communities = ArrayList<CommunityInfo>()
 		val communityArray = root.optJSONArray("communities") ?: JSONArray()
 		for(i in 0 until communityArray.length()) {
@@ -249,7 +325,7 @@ object LobbyRepository {
 				maxPlayers = item.optInt("max_players", 0).coerceAtLeast(0),
 				clients = clients,
 				connectAddress = item.optString("connect_address").trim().ifEmpty { address },
-				mapDifficulty = if(communityId == "ddnet") difficulties?.find(mapName, name) else null,
+				mapDifficultyLabel = item.optString("map_difficulty").trim(),
 				pingMs = item.optInt("ping_ms", -2),
 				flags = item.optInt("flags", 0),
 			)
@@ -258,9 +334,9 @@ object LobbyRepository {
 		return LobbySnapshot(communities, servers)
 	}
 
-	internal fun decodeView(body: String, difficulties: MapDifficultyCatalog?): LobbyView {
+	internal fun decodeView(body: String): LobbyView {
 	val root = JSONObject(body)
-	val snapshot = decode(root, difficulties)
+	val snapshot = decode(root)
 	val groups = ArrayList<LobbyFriendGroupView>()
 	val groupArray = root.optJSONArray("friend_groups") ?: JSONArray()
 	for(g in 0 until groupArray.length()) {
@@ -282,6 +358,10 @@ object LobbyRepository {
 					clientName = entry.optString("client_name").trim(),
 					clientClan = entry.optString("client_clan").trim(),
 					pingMs = entry.optInt("ping_ms", -2),
+					clientSkin = entry.optString("client_skin").trim(),
+					clientCountry = entry.optInt("client_country", -1),
+					clientColorBody = if(entry.has("client_color_body") && !entry.isNull("client_color_body")) entry.optInt("client_color_body") else null,
+					clientColorFeet = if(entry.has("client_color_feet") && !entry.isNull("client_color_feet")) entry.optInt("client_color_feet") else null,
 				)
 			}
 			friends += LobbyFriendView(
@@ -295,37 +375,65 @@ object LobbyRepository {
 		}
 		groups += LobbyFriendGroupView(key, Collections.unmodifiableList(friends))
 	}
-	return LobbyView(snapshot.servers, Collections.unmodifiableList(groups), root.optInt("friend_online_count", 0).coerceAtLeast(0))
+	return LobbyView(
+		servers = snapshot.servers,
+		friendGroups = Collections.unmodifiableList(groups),
+		friendOnlineCount = root.optInt("friend_online_count", 0).coerceAtLeast(0),
+		pingSortStale = root.optBoolean("ping_sort_stale", false),
+	)
+}
+
+internal fun decodePingsJson(body: String): Pair<Long, Map<String, Int>> {
+	val root = JSONObject(body)
+	val revision = root.optLong("revision", 0L)
+	val obj = root.optJSONObject("pings") ?: return revision to emptyMap()
+	val map = HashMap<String, Int>(obj.length())
+	val keys = obj.keys()
+	while(keys.hasNext()) {
+		val key = keys.next()
+		map[key] = obj.optInt(key, -2)
+	}
+	return revision to map
 }
 
 internal fun buildLobbyQueryJson(
 	serverSearch: String,
 	serverCommunity: String,
+	serverCountry: String = "",
+	serverMode: String = "",
 	onlyNonEmpty: Boolean,
 	serverSort: String,
 	serverReverse: Boolean,
-	pings: Map<String, Int?>,
+	pings: Map<String, Int?>? = null,
 	friendSearch: String,
 	friendFilter: String,
 	presenceKnown: Boolean,
 	friendLastSeen: Map<String, String>,
+	includeClients: Boolean = false,
 ): String {
-	val pingObject = JSONObject()
-	for((address, ping) in pings) pingObject.put(address, ping ?: -1)
 	val lastSeenObject = JSONObject()
 	for((name, date) in friendLastSeen) lastSeenObject.put(name, date)
-	return JSONObject()
+	val root = JSONObject()
 		.put("server_search", serverSearch)
 		.put("server_community", serverCommunity)
+		.put("server_country", serverCountry)
+		.put("server_mode", serverMode)
 		.put("only_non_empty", onlyNonEmpty)
+		.put("include_clients", includeClients)
 		.put("server_sort", serverSort)
 		.put("server_reverse", serverReverse)
-		.put("pings", pingObject)
 		.put("friend_search", friendSearch)
 		.put("friend_filter", friendFilter)
 		.put("presence_known", presenceKnown)
 		.put("friend_last_seen", lastSeenObject)
-		.toString()
+	if(pings != null) {
+		val pingObject = JSONObject()
+		for((address, ping) in pings) {
+			if(ping != null) pingObject.put(address, ping)
+		}
+		root.put("pings", pingObject)
+	}
+	return root.toString()
 }
 private fun readClients(clients: JSONArray?): List<ServerClient> {
 		if(clients == null) return emptyList()
@@ -761,19 +869,4 @@ object SkinRepository {
 		}
 		return candidate
 	}
-}
-
-object ServerPing {
-	// 批量测量整块地址（最多 12 并发由 C++ 侧控制），结果与输入同序，None 表示无响应。
-	suspend fun pingBatch(addresses: List<String>, timeoutMs: Int = 1_200): List<Int?> = withContext(Dispatchers.IO) {
-		if(addresses.isEmpty()) return@withContext emptyList()
-		val results = SpectatorNative.pingMeasure(addresses, timeoutMs)
-		addresses.indices.map { index ->
-			val value = results?.getOrNull(index) ?: -1
-			if(value < 0) null else value
-		}
-	}
-
-	suspend fun ping(address: String, timeoutMs: Int = 1_200): Int? =
-		pingBatch(listOf(address), timeoutMs).firstOrNull()
 }

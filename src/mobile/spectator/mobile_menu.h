@@ -17,6 +17,7 @@ enum EQmMobileMenuAction
 	QM_MOBILE_MENU_ACTION_RELOAD_EMOTICONS = 13,
 	QM_MOBILE_MENU_ACTION_RELOAD_EXTRAS = 14,
 	QM_MOBILE_MENU_ACTION_RELOAD_SOUNDS = 15,
+	QM_MOBILE_MENU_ACTION_RELOAD_ENTITY_BG = 16,
 };
 
 // Thread-safe: may be called from the Android UI thread. Actions are queued and
@@ -64,6 +65,8 @@ int QmMobilePanelOpacity();
 void QmMobileSetPanelOpacity(int Percent);
 int QmMobileDragSmooth();
 void QmMobileSetDragSmooth(int Percent);
+int QmMobileDragSpeed();
+void QmMobileSetDragSpeed(int Percent);
 bool QmMobileZenActive();
 int QmMobileRenderFps();
 void QmMobileSetRenderFps(int Fps);

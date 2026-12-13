@@ -2,8 +2,12 @@
 #include <mobile/spectator/friends_profile.h>
 #include <mobile/spectator/friends_service.h>
 #include <mobile/spectator/lobby_view.h>
+#include <mobile/spectator/map_difficulty.h>
 #include <mobile/spectator/mobile_touch_rules.h>
+#include <mobile/spectator/ping_cache.h>
 #include <mobile/spectator/rcon_status.h>
+#include <mobile/spectator/resource_library.h>
+#include <mobile/spectator/server_browser_service.h>
 #include <mobile/spectator/server_list.h>
 #include <mobile/spectator/snapshot_json.h>
 #include <mobile/spectator/spectator_api.h>
@@ -12,6 +16,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <initializer_list>
 #include <limits>
 #include <memory>
@@ -565,6 +571,45 @@ TEST(MobileSpectator, LobbyViewServerFilterAndCanonicalSort)
 	EXPECT_TRUE(qm_spectator_api::LobbyServerMatches(pData->m_Servers[1].m_Info, SearchQuery));
 }
 
+TEST(MobileSpectator, LobbyViewCountryAndModeFilter)
+{
+	auto pData = std::make_shared<QmServerListData>();
+	QmServerListServer Germany = MakeViewServer("10.0.0.1:8303", "Alpha", "MapA", "DDraceNetwork", "ddnet", 5);
+	qm_spectator_api::CopyString(Germany.m_Info.location, std::string("eu:de"));
+	pData->m_Servers.push_back(Germany);
+	QmServerListServer China = MakeViewServer("10.0.0.2:8303", "Beta", "MapB", "Gores", "kog", 5);
+	qm_spectator_api::CopyString(China.m_Info.location, std::string("as:cn"));
+	pData->m_Servers.push_back(China);
+
+	qm_spectator_api::SLobbyQuery Query;
+	std::string Error;
+	ASSERT_TRUE(qm_spectator_api::ParseLobbyQueryJson(R"({"server_country":"de,fr","server_mode":"DDraceNetwork"})", &Query, &Error)) << Error;
+	EXPECT_TRUE(qm_spectator_api::LobbyServerMatches(pData->m_Servers[0].m_Info, Query));
+	EXPECT_FALSE(qm_spectator_api::LobbyServerMatches(pData->m_Servers[1].m_Info, Query));
+
+	Query.m_ServerCountry = "cn";
+	Query.m_ServerMode = "gores";
+	EXPECT_FALSE(qm_spectator_api::LobbyServerMatches(pData->m_Servers[1].m_Info, Query)) << "模式按精确值匹配，大小写敏感";
+	Query.m_ServerMode = "Gores";
+	EXPECT_TRUE(qm_spectator_api::LobbyServerMatches(pData->m_Servers[1].m_Info, Query));
+
+	qm_spectator_api::SLobbyQuery MultiQuery;
+	MultiQuery.m_ServerCountry = "cn";
+	MultiQuery.m_ServerMode = "Gores,DDraceNetwork";
+	EXPECT_TRUE(qm_spectator_api::LobbyServerMatches(pData->m_Servers[1].m_Info, MultiQuery)) << "多选模式任一命中即通过";
+
+	QmServerListServer Unknown = MakeViewServer("10.0.0.3:8303", "Gamma", "MapC", "DDraceNetwork", "ddnet", 5);
+	pData->m_Servers.push_back(Unknown);
+	qm_spectator_api::SLobbyQuery UnknownQuery;
+	UnknownQuery.m_ServerCountry = "__unknown__";
+	EXPECT_TRUE(qm_spectator_api::LobbyServerMatches(pData->m_Servers[2].m_Info, UnknownQuery)) << "无地区服务器命中未知";
+	EXPECT_FALSE(qm_spectator_api::LobbyServerMatches(pData->m_Servers[0].m_Info, UnknownQuery));
+
+	const std::string View = qm_spectator_api::BuildLobbyViewJson(pData.get(), {}, false, 1, Query);
+	EXPECT_NE(View.find("\"name\":\"Beta\""), std::string::npos);
+	EXPECT_EQ(View.find("\"name\":\"Alpha\""), std::string::npos);
+}
+
 TEST(MobileSpectator, LobbyViewFriendGroupsFollowCanonicalRules)
 {
 	const std::vector<qm_spectator_api::SLobbyFriend> Friends = {
@@ -808,6 +853,151 @@ TEST(MobileSpectator, AbiVersionAndSettingsApplyRoundTrip)
 	qm_spectator_destroy(pHandle);
 }
 
+TEST(MobileSpectator, GameOptionsWireAppliesSharedMapping)
+{
+	auto Settings = qm_spectator_api::DefaultSettingsSnapshot();
+	const int32_t aWords[] = {1,
+		1, 1, // show fps on
+		2, 0, // nameplates off
+		3, 1, // clan on
+		5, 2, // other teams: team only
+		11, 55, // main volume
+		12, 250, // ambient volume clamped to 100
+		15, 0, // motd off
+		16, 120, // render fps
+		17, 30, // drag smooth (no snapshot field)
+		18, 400, // drag speed clamped to 300
+		99, 7}; // unknown id ignored
+	qm_spectator_api::ApplyGameOptionsWire(Settings, aWords, sizeof(aWords) / sizeof(aWords[0]));
+	EXPECT_EQ(Settings.show_fps, 1);
+	EXPECT_EQ(Settings.nameplates, 0);
+	EXPECT_EQ(Settings.nameplates_clan, 1);
+	EXPECT_EQ(Settings.show_others, 1);
+	EXPECT_EQ(Settings.show_others_alpha, 40);
+	EXPECT_EQ(Settings.snd_volume, 55);
+	EXPECT_EQ(Settings.snd_volume_ambient, 100);
+	EXPECT_EQ(Settings.show_motd, 0);
+	EXPECT_EQ(Settings.frame_rate, 120);
+
+	int32_t Smooth = -2;
+	int32_t Speed = -2;
+	qm_spectator_api::ReadDragOptionsWire(aWords, sizeof(aWords) / sizeof(aWords[0]), &Smooth, &Speed);
+	EXPECT_EQ(Smooth, 30);
+	EXPECT_EQ(Speed, 300);
+
+	// OtherTeams 0 = off entirely (alpha 0), malformed wires are ignored.
+	auto Other = qm_spectator_api::DefaultSettingsSnapshot();
+	const int32_t aOff[] = {1, 5, 0};
+	qm_spectator_api::ApplyGameOptionsWire(Other, aOff, sizeof(aOff) / sizeof(aOff[0]));
+	EXPECT_EQ(Other.show_others, 2);
+	EXPECT_EQ(Other.show_others_alpha, 0);
+	const int32_t aBadVersion[] = {2, 1, 1};
+	qm_spectator_api::ApplyGameOptionsWire(Other, aBadVersion, sizeof(aBadVersion) / sizeof(aBadVersion[0]));
+	EXPECT_EQ(Other.show_fps, 0);
+}
+
+TEST(MobileSpectator, ResourceCatalogParseAndLibraryCrud)
+{
+	const std::string CatalogBody = R"({"code":0,"data":{"base":"https://example.com/files/","suffix":"!/format/webp","assets":[
+		{"id":"tex1","n":"Cool Overlay","a":"Alice","c":"HUD","h":"0123456789abcdef","x":"png"},
+		{"id":"bad","n":"Bad Hash","a":"Bob","c":"HUD","h":"xyz","x":"png"},
+		{"id":"unk","n":"Unknown Cat","a":"Bob","c":"Nope","h":"0123456789abcdef","x":"png"},
+		{"id":"map1","n":"Night BG","a":"Carol","c":"实体层背景图","h":"fedcba9876543210","x":"map","u":"https://example.com/bg.map"}
+	]}})";
+	std::vector<qm_spectator_api::SWorkshopEntry> Entries;
+	ASSERT_TRUE(qm_spectator_api::ParseWorkshopCatalogJson(CatalogBody, &Entries));
+	ASSERT_EQ(Entries.size(), 2u);
+	EXPECT_EQ(Entries[0].m_Key, "tex1");
+	EXPECT_EQ(Entries[0].m_Name, "Cool Overlay");
+	EXPECT_EQ(Entries[0].m_Original, "https://example.com/files/0123456789abcdef.png");
+	EXPECT_EQ(Entries[0].m_Preview, "https://example.com/files/0123456789abcdef.png!/format/webp");
+	EXPECT_EQ(Entries[1].m_Key, "map1");
+	EXPECT_EQ(Entries[1].m_Original, "https://example.com/bg.map");
+	EXPECT_EQ(Entries[1].m_Preview, "");
+
+	const std::string DownloadsBody = R"({"code":0,"data":{"assets":[{"id":"tex1","downloads":42},{"id":"","downloads":7},{"id":"map1","downloads":-5}]}})";
+	std::vector<std::pair<std::string, int32_t>> Downloads;
+	ASSERT_TRUE(qm_spectator_api::ParseWorkshopDownloadsJson(DownloadsBody, &Downloads));
+	ASSERT_EQ(Downloads.size(), 2u);
+	EXPECT_EQ(Downloads[0].second, 42);
+	EXPECT_EQ(Downloads[1].second, 0);
+
+	// Library CRUD through the ABI on a scratch user root.
+	const std::filesystem::path Root = std::filesystem::temp_directory_path() / "qm_resource_test";
+	std::filesystem::remove_all(Root);
+	std::filesystem::create_directories(Root / "cache");
+	std::filesystem::create_directories(Root / "user");
+	const std::filesystem::path SourcePath = Root / "pack.map";
+	{
+		std::string Bytes = "DATA";
+		Bytes.append(128, '\x01');
+		std::ofstream File(SourcePath, std::ios::binary);
+		File.write(Bytes.data(), static_cast<std::streamsize>(Bytes.size()));
+	}
+	const std::filesystem::path BadPath = Root / "bad.map";
+	{
+		std::ofstream File(BadPath, std::ios::binary);
+		File << "not a map";
+	}
+
+	QmSpectator *pHandle = nullptr;
+	ASSERT_EQ(qm_spectator_create(&pHandle), QM_SPECTATOR_STATUS_OK);
+	ASSERT_NE(pHandle, nullptr);
+	ASSERT_EQ(qm_spectator_set_cache_dir(pHandle, (Root / "cache").string().c_str()), QM_SPECTATOR_STATUS_OK);
+	ASSERT_EQ(qm_spectator_set_user_root(pHandle, (Root / "user").string().c_str()), QM_SPECTATOR_STATUS_OK);
+	// Legacy active file without a library entry migrates on first listing.
+	{
+		const std::filesystem::path LegacyPath = Root / "user" / "maps" / "mobile_entity_bg.map";
+		std::filesystem::create_directories(LegacyPath.parent_path());
+		std::ofstream File(LegacyPath, std::ios::binary);
+		std::string LegacyBytes = "DATA";
+		LegacyBytes.append(64, '\x02');
+		File.write(LegacyBytes.data(), static_cast<std::streamsize>(LegacyBytes.size()));
+	}
+	{
+		uint32_t Length = 0;
+		ASSERT_EQ(qm_spectator_resource_library_json(pHandle, nullptr, 0, &Length), QM_SPECTATOR_STATUS_OK);
+		std::string Buffer(Length + 1, '\0');
+		uint32_t Written = 0;
+		ASSERT_EQ(qm_spectator_resource_library_json(pHandle, Buffer.data(), static_cast<uint32_t>(Buffer.size()), &Written), QM_SPECTATOR_STATUS_OK);
+		Buffer.resize(Written);
+		EXPECT_NE(Buffer.find("当前本地实体层背景图"), std::string::npos);
+		EXPECT_NE(Buffer.find("\"active\": true"), std::string::npos);
+	}
+	ASSERT_EQ(qm_spectator_resource_clear_active(pHandle, 2), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(qm_spectator_resource_import(pHandle, 2, BadPath.string().c_str(), "Bad"), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	ASSERT_EQ(qm_spectator_resource_import(pHandle, 2, SourcePath.string().c_str(), "My BG"), QM_SPECTATOR_STATUS_OK);
+
+	const auto FetchLibraryJson = [&]() {
+		uint32_t Length = 0;
+		EXPECT_EQ(qm_spectator_resource_library_json(pHandle, nullptr, 0, &Length), QM_SPECTATOR_STATUS_OK);
+		std::string Buffer(Length + 1, '\0');
+		uint32_t Written = 0;
+		EXPECT_EQ(qm_spectator_resource_library_json(pHandle, Buffer.data(), static_cast<uint32_t>(Buffer.size()), &Written), QM_SPECTATOR_STATUS_OK);
+		Buffer.resize(Written);
+		return Buffer;
+	};
+	const std::string LibraryJson = FetchLibraryJson();
+	EXPECT_NE(LibraryJson.find("\"My BG\""), std::string::npos);
+	const size_t ImpPos = LibraryJson.find("\"imp-");
+	ASSERT_NE(ImpPos, std::string::npos);
+	const size_t IdEnd = LibraryJson.find('"', ImpPos + 1);
+	const std::string ImportedId = LibraryJson.substr(ImpPos + 1, IdEnd - ImpPos - 1);
+
+	ASSERT_EQ(qm_spectator_resource_apply(pHandle, 2, ImportedId.c_str()), QM_SPECTATOR_STATUS_OK);
+	EXPECT_TRUE(std::filesystem::exists(Root / "user" / "maps" / "mobile_entity_bg.map"));
+	ASSERT_EQ(qm_spectator_resource_clear_active(pHandle, 2), QM_SPECTATOR_STATUS_OK);
+	EXPECT_FALSE(std::filesystem::exists(Root / "user" / "maps" / "mobile_entity_bg.map"));
+	ASSERT_EQ(qm_spectator_resource_apply(pHandle, 2, ImportedId.c_str()), QM_SPECTATOR_STATUS_OK);
+	ASSERT_EQ(qm_spectator_resource_delete(pHandle, 2, ImportedId.c_str()), QM_SPECTATOR_STATUS_OK);
+	EXPECT_FALSE(std::filesystem::exists(Root / "user" / "maps" / "mobile_entity_bg.map"));
+	EXPECT_EQ(FetchLibraryJson().find(ImportedId), std::string::npos);
+	EXPECT_EQ(qm_spectator_resource_download(pHandle, "0123456789abcdef"), QM_SPECTATOR_STATUS_NOT_FOUND);
+
+	qm_spectator_destroy(pHandle);
+	std::filesystem::remove_all(Root);
+}
+
 TEST(MobileSpectator, AbiServerBrowserRefreshAndRevisionProbe)
 {
 	QmSpectator *pHandle = nullptr;
@@ -969,4 +1159,291 @@ TEST(MobileSpectator, AbiPingMeasureValidation)
 	EXPECT_EQ(qm_spectator_server_browser_ping_measure(pHandle, Addresses, 2, 100, &Snapshot), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
 
 	qm_spectator_destroy(pHandle);
+}
+
+TEST(MobileSpectator, PingCacheSqlitePersistenceAndFreezeSort)
+{
+	const auto TempDir = std::filesystem::temp_directory_path() / "ddnet_mobile_ping_cache_test";
+	std::filesystem::remove_all(TempDir);
+	std::filesystem::create_directories(TempDir);
+	const std::string DirStr = TempDir.string();
+
+	{
+		qm_spectator_api::CQmPingCache Cache;
+		std::string Error;
+		ASSERT_TRUE(Cache.OpenCacheDir(DirStr.c_str(), &Error)) << Error;
+		Cache.PutCachedPing("10.0.0.1:8303", 18);
+		Cache.PutCachedPing("10.0.0.2:8303", -1);
+		const auto Snap = Cache.Snapshot();
+		EXPECT_EQ(Snap.Lookup("10.0.0.1:8303"), 18);
+		// Same bare host IP shares cached ping across ports (matching CServerBrowserPingCache).
+		EXPECT_EQ(Snap.Lookup("10.0.0.1:8304"), 18);
+		// Unreachable port returns -1, and is NOT stored into SQLite across restarts.
+		EXPECT_EQ(Snap.Lookup("10.0.0.2:8303"), -1);
+		EXPECT_EQ(Snap.Lookup("10.0.0.9:8303"), -2);
+	}
+
+	{
+		qm_spectator_api::CQmPingCache Reloaded;
+		std::string Error;
+		ASSERT_TRUE(Reloaded.OpenCacheDir(DirStr.c_str(), &Error)) << Error;
+		// SWR: 10.0.0.1 stays cached immediately on cold start; -1 was never persisted.
+		auto Snap = Reloaded.Snapshot();
+		EXPECT_EQ(Snap.Lookup("10.0.0.1:8303"), 18);
+		EXPECT_EQ(Snap.Lookup("10.0.0.1:8305"), 18);
+		EXPECT_EQ(Snap.Lookup("10.0.0.2:8303"), -2);
+
+		// InvalidateFreshness keeps cached values visible until re-probed.
+		Reloaded.InvalidateFreshness();
+		Snap = Reloaded.Snapshot();
+		EXPECT_EQ(Snap.Lookup("10.0.0.1:8303"), 18);
+
+		// Frozen sort uses old snapshot while live display reflects latest ping updates.
+		auto pData = std::make_shared<QmServerListData>();
+		pData->m_Servers.push_back(MakeViewServer("10.0.0.1:8303", "Alpha", "MapA", "DDraceNetwork", "ddnet", 5));
+		pData->m_Servers.push_back(MakeViewServer("10.0.0.2:8303", "Beta", "MapB", "DDraceNetwork", "ddnet", 5));
+
+		qm_spectator_api::SLobbyQuery Query;
+		Query.m_ServerSort = qm_spectator_api::ELobbyServerSort::Ping;
+		const auto FrozenSortSnap = Snap; // Alpha=18, Beta=-2 -> Alpha before Beta
+		Reloaded.PutCachedPing("10.0.0.2:8303", 5);
+		const auto LiveDisplaySnap = Reloaded.Snapshot();
+		const std::string View = qm_spectator_api::BuildLobbyViewJson(
+			pData.get(), {}, false, 1, Query, &FrozenSortSnap, &LiveDisplaySnap, LiveDisplaySnap.m_Revision, true);
+		EXPECT_LT(View.find("\"name\":\"Alpha\""), View.find("\"name\":\"Beta\"")) << "冻结排序期间 Beta 即使后续测出 5ms 也不应立即跳到 Alpha 前";
+		EXPECT_NE(View.find("\"ping_ms\":5"), std::string::npos) << "显示数值应原地更新为最新 5ms";
+		EXPECT_NE(View.find("\"ping_sort_stale\":true"), std::string::npos);
+
+		Reloaded.ClearAll();
+		EXPECT_EQ(Reloaded.Snapshot().Lookup("10.0.0.1:8303"), -2);
+	}
+
+	std::filesystem::remove_all(TempDir);
+}
+
+TEST(MobileSpectator, MapDifficultyCatalogAndResolution)
+{
+	const auto TempDir = std::filesystem::temp_directory_path() / "ddnet_mobile_map_diff_test";
+	std::filesystem::remove_all(TempDir);
+	std::filesystem::create_directories(TempDir);
+	const std::string CacheJsonPath = (TempDir / "ddnet-maps.json").string();
+	const char *pMapsJson = R"JSON([
+		{"name":"Multimap","type":"Novice","difficulty":1},
+		{"name":"DualMap","type":"Moderate","difficulty":3},
+		{"name":"DualMap","type":"Brutal","difficulty":4},
+		{"name":"NutMap","type":"DDmaX.Nut","difficulty":2}
+	])JSON";
+	ASSERT_TRUE(qm_spectator_api::WriteFileAtomic(CacheJsonPath, std::string(pMapsJson)));
+
+	qm_spectator_api::CQmMapDifficultyCatalog Catalog;
+	ASSERT_TRUE(Catalog.OpenCacheDir(TempDir.string().c_str()));
+	const auto Snap = Catalog.Snapshot();
+	ASSERT_NE(Snap, nullptr);
+	EXPECT_EQ(qm_spectator_api::ResolveMapDifficultyLabel(*Snap, "Multimap", "DDNet CHN - Novice"), "简单 ★☆☆☆☆");
+	EXPECT_EQ(qm_spectator_api::ResolveMapDifficultyLabel(*Snap, "DualMap", "DDNet GER - Brutal"), "高阶 ★★★★☆");
+	EXPECT_EQ(qm_spectator_api::ResolveMapDifficultyLabel(*Snap, "DualMap", "DDNet GER - Moderate"), "中阶 ★★★☆☆");
+	EXPECT_EQ(qm_spectator_api::ResolveMapDifficultyLabel(*Snap, "NutMap", "DDNet - DDmaX"), "古典极难 ★★☆☆☆");
+
+	auto pData = std::make_shared<QmServerListData>();
+	pData->m_Servers.push_back(MakeViewServer("10.0.0.1:8303", "DDNet GER - Brutal", "DualMap", "DDraceNetwork", "ddnet", 4));
+	pData->m_Servers.push_back(MakeViewServer("10.0.0.2:8303", "KOG Test", "DualMap", "Gores", "kog", 2));
+	const qm_spectator_api::SLobbyQuery Query;
+	const std::string View = qm_spectator_api::BuildLobbyViewJson(pData.get(), {}, false, 1, Query, nullptr, nullptr, 0, false, Snap.get());
+	EXPECT_NE(View.find("\"map_difficulty\":\"高阶 ★★★★☆\""), std::string::npos);
+	// Only ddnet community carries DDNet map difficulty labels.
+	EXPECT_EQ(CountOccurrences(View, "\"map_difficulty\""), 1u);
+
+	std::filesystem::remove_all(TempDir);
+}
+
+TEST(MobileSpectator, LobbyViewSlimClientsFriendAvatarsAndOfflineCache)
+{
+	auto pData = std::make_shared<QmServerListData>();
+	QmServerListServer Server = MakeViewServer("10.0.0.1:8303", "DDNet Test", "TestMap", "DDraceNetwork", "ddnet", 1);
+	QmServerListClient Alice;
+	Alice.m_Name = "Alice";
+	Alice.m_Clan = "Clan";
+	Alice.m_SkinName = "pinky";
+	Alice.m_Country = 156;
+	Alice.m_CustomSkinColors = true;
+	Alice.m_CustomSkinColorBody = 123456;
+	Alice.m_CustomSkinColorFeet = 654321;
+	Server.m_Clients.push_back(Alice);
+	QmSpectatorServerClient PublicAlice{};
+	std::snprintf(PublicAlice.name, sizeof(PublicAlice.name), "%s", "Alice");
+	std::snprintf(PublicAlice.clan, sizeof(PublicAlice.clan), "%s", "Clan");
+	std::snprintf(PublicAlice.skin_name, sizeof(PublicAlice.skin_name), "%s", "pinky");
+	PublicAlice.country = 156;
+	Server.m_PublicClients.push_back(PublicAlice);
+	Server.m_Info.clients = Server.m_PublicClients.data();
+	Server.m_Info.client_count = 1;
+	pData->m_Servers.push_back(Server);
+
+	qm_spectator_api::SLobbyQuery Query;
+	std::string ParseError;
+	ASSERT_TRUE(qm_spectator_api::ParseLobbyQueryJson(R"({"include_clients":false})", &Query, &ParseError)) << ParseError;
+	EXPECT_FALSE(Query.m_IncludeClients);
+
+	CQmFriendsService FriendsService;
+	CQmFriendsService::SFriend FriendEntry;
+	FriendEntry.m_Name = "alice";
+	FriendEntry.m_Pinned = true;
+	ASSERT_EQ(FriendsService.Replace({FriendEntry}), QM_SPECTATOR_STATUS_OK);
+	const auto Collected = FriendsService.CollectFriends(pData);
+
+	const std::string View = qm_spectator_api::BuildLobbyViewJson(pData.get(), Collected, true, 2, Query);
+	EXPECT_NE(View.find("\"clients\":[]"), std::string::npos);
+	EXPECT_NE(View.find("\"client_skin\":\"pinky\""), std::string::npos);
+	EXPECT_NE(View.find("\"client_country\":156"), std::string::npos);
+	EXPECT_NE(View.find("\"client_color_body\":123456"), std::string::npos);
+	EXPECT_NE(View.find("\"client_color_feet\":654321"), std::string::npos);
+
+	const std::string ClientsJson = qm_spectator_api::BuildServerClientsJson(pData.get(), "10.0.0.1:8303");
+	EXPECT_NE(ClientsJson.find("\"name\":\"Alice\""), std::string::npos);
+	EXPECT_NE(ClientsJson.find("\"skin\":\"pinky\""), std::string::npos);
+
+	const auto TempDir = std::filesystem::temp_directory_path() / "ddnet_mobile_server_cache_test";
+	std::filesystem::remove_all(TempDir);
+	std::filesystem::create_directories(TempDir);
+	const char *pCachedServers = R"JSON({"servers":[{"addresses":["tw-0.6+udp://10.0.0.1:8303"],"community":"ddnet","info":{"max_clients":16,"max_players":16,"passworded":false,"game_type":"DDraceNetwork","name":"Cached Server","map":{"name":"CachedMap"},"version":"0.6","clients":[]}}]})JSON";
+	ASSERT_TRUE(qm_spectator_api::WriteFileAtomic((TempDir / "server-list-cache.json").string(), std::string(pCachedServers)));
+	CQmServerBrowserService Browser;
+	ASSERT_TRUE(Browser.SetCacheDir(TempDir.string().c_str()));
+	const auto Cached = Browser.Data();
+	ASSERT_NE(Cached, nullptr);
+	ASSERT_EQ(Cached->m_Servers.size(), 1u);
+	EXPECT_STREQ(Cached->m_Servers[0].m_Info.name, "Cached Server");
+	std::filesystem::remove_all(TempDir);
+}
+
+TEST(MobileSpectator, SoundPackImportExtractsAndValidates)
+{
+	// Fixture: smallest builtin sample from the repo data dir.
+	std::string WvBytes;
+	for(const char *pCandidate : {"data/audio/sfx_msg-highlight.wv", "../data/audio/sfx_msg-highlight.wv", "../../data/audio/sfx_msg-highlight.wv"})
+	{
+		std::ifstream File(pCandidate, std::ios::binary);
+		if(File)
+		{
+			WvBytes.assign(std::istreambuf_iterator<char>(File), std::istreambuf_iterator<char>());
+			break;
+		}
+	}
+	if(WvBytes.empty())
+	{
+		GTEST_SKIP() << "builtin audio fixture not found relative to cwd";
+	}
+	EXPECT_GT(qm_spectator_api::ValidateWavPackSamples(WvBytes), 0);
+	EXPECT_EQ(qm_spectator_api::ValidateWavPackSamples("not a wavpack stream"), -1);
+
+	const auto AppendLe16 = [](std::string *pOut, uint16_t Value) {
+		pOut->push_back(static_cast<char>(Value & 0xFF));
+		pOut->push_back(static_cast<char>((Value >> 8) & 0xFF));
+	};
+	const auto AppendLe32 = [](std::string *pOut, uint32_t Value) {
+		pOut->push_back(static_cast<char>(Value & 0xFF));
+		pOut->push_back(static_cast<char>((Value >> 8) & 0xFF));
+		pOut->push_back(static_cast<char>((Value >> 16) & 0xFF));
+		pOut->push_back(static_cast<char>((Value >> 24) & 0xFF));
+	};
+	const auto BuildZip = [&](const std::vector<std::pair<std::string, std::string>> &Entries) {
+		std::string Zip;
+		std::string Central;
+		for(const auto &Entry : Entries)
+		{
+			const uint32_t LocalOffset = static_cast<uint32_t>(Zip.size());
+			Zip.append("\x50\x4b\x03\x04", 4);
+			AppendLe16(&Zip, 20); // version needed
+			AppendLe16(&Zip, 0); // flags
+			AppendLe16(&Zip, 0); // method: store
+			AppendLe16(&Zip, 0); // time
+			AppendLe16(&Zip, 0); // date
+			AppendLe32(&Zip, 0); // crc (reader does not verify)
+			AppendLe32(&Zip, static_cast<uint32_t>(Entry.second.size()));
+			AppendLe32(&Zip, static_cast<uint32_t>(Entry.second.size()));
+			AppendLe16(&Zip, static_cast<uint16_t>(Entry.first.size()));
+			AppendLe16(&Zip, 0); // extra
+			Zip.append(Entry.first);
+			Zip.append(Entry.second);
+
+			Central.append("\x50\x4b\x01\x02", 4);
+			AppendLe16(&Central, 20); // version made by
+			AppendLe16(&Central, 20); // version needed
+			AppendLe16(&Central, 0); // flags
+			AppendLe16(&Central, 0); // method
+			AppendLe16(&Central, 0);
+			AppendLe16(&Central, 0);
+			AppendLe32(&Central, 0);
+			AppendLe32(&Central, static_cast<uint32_t>(Entry.second.size()));
+			AppendLe32(&Central, static_cast<uint32_t>(Entry.second.size()));
+			AppendLe16(&Central, static_cast<uint16_t>(Entry.first.size()));
+			AppendLe16(&Central, 0); // extra
+			AppendLe16(&Central, 0); // comment
+			AppendLe16(&Central, 0); // disk
+			AppendLe16(&Central, 0); // internal attrs
+			AppendLe32(&Central, 0); // external attrs
+			AppendLe32(&Central, LocalOffset);
+			Central.append(Entry.first);
+		}
+		const uint32_t CentralOffset = static_cast<uint32_t>(Zip.size());
+		Zip.append(Central);
+		Zip.append("\x50\x4b\x05\x06", 4);
+		AppendLe16(&Zip, 0);
+		AppendLe16(&Zip, 0);
+		AppendLe16(&Zip, static_cast<uint16_t>(Entries.size()));
+		AppendLe16(&Zip, static_cast<uint16_t>(Entries.size()));
+		AppendLe32(&Zip, static_cast<uint32_t>(Central.size()));
+		AppendLe32(&Zip, CentralOffset);
+		AppendLe16(&Zip, 0);
+		return Zip;
+	};
+
+	const std::filesystem::path Root = std::filesystem::temp_directory_path() / "qm_sound_pack_test";
+	std::filesystem::remove_all(Root);
+	std::filesystem::create_directories(Root / "cache");
+	std::filesystem::create_directories(Root / "user");
+	const auto WriteFile = [](const std::filesystem::path &Path, const std::string &Bytes) {
+		std::ofstream File(Path, std::ios::binary);
+		File.write(Bytes.data(), static_cast<std::streamsize>(Bytes.size()));
+	};
+	WriteFile(Root / "pack.zip", BuildZip({
+					     {"audio/sfx_msg-highlight.wv", WvBytes},
+					     {"audio/unknown.wv", "junk-not-wavpack"},
+					     {"readme.txt", "ignore me"},
+				     }));
+	WriteFile(Root / "bad.zip", "this is not a zip archive at all........");
+
+	QmSpectator *pHandle = nullptr;
+	ASSERT_EQ(qm_spectator_create(&pHandle), QM_SPECTATOR_STATUS_OK);
+	ASSERT_NE(pHandle, nullptr);
+	ASSERT_EQ(qm_spectator_set_cache_dir(pHandle, (Root / "cache").string().c_str()), QM_SPECTATOR_STATUS_OK);
+	ASSERT_EQ(qm_spectator_set_user_root(pHandle, (Root / "user").string().c_str()), QM_SPECTATOR_STATUS_OK);
+
+	int32_t Active = -1;
+	ASSERT_EQ(qm_spectator_sound_pack_active(pHandle, &Active), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Active, 0);
+	EXPECT_EQ(qm_spectator_sound_pack_import(pHandle, (Root / "bad.zip").string().c_str()), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	ASSERT_EQ(qm_spectator_sound_pack_import(pHandle, (Root / "pack.zip").string().c_str()), QM_SPECTATOR_STATUS_OK);
+	ASSERT_EQ(qm_spectator_sound_pack_active(pHandle, &Active), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Active, 1);
+
+	const std::filesystem::path SoundDir = Root / "user" / "assets" / "mobile-audio";
+	std::ifstream PointerFile(SoundDir / "active");
+	std::string PackId;
+	PointerFile >> PackId;
+	ASSERT_FALSE(PackId.empty());
+	const std::filesystem::path Extracted = SoundDir / PackId / "sfx_msg-highlight.wv";
+	ASSERT_TRUE(std::filesystem::exists(Extracted));
+	std::ifstream ExtractedFile(Extracted, std::ios::binary);
+	std::string ExtractedBytes;
+	ExtractedBytes.assign(std::istreambuf_iterator<char>(ExtractedFile), std::istreambuf_iterator<char>());
+	EXPECT_EQ(ExtractedBytes, WvBytes);
+	EXPECT_FALSE(std::filesystem::exists(SoundDir / PackId / "unknown.wv"));
+
+	ASSERT_EQ(qm_spectator_sound_pack_clear(pHandle), QM_SPECTATOR_STATUS_OK);
+	ASSERT_EQ(qm_spectator_sound_pack_active(pHandle, &Active), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Active, 0);
+
+	qm_spectator_destroy(pHandle);
+	std::filesystem::remove_all(Root);
 }

@@ -26,6 +26,7 @@ int DDNetIosMenuSnapshot(char *pAddress, int AddressCapacity, int *pHideHud, int
 
 int DDNetLobbyServerRefresh(void);
 int DDNetLobbyServerSnapshot(char *pOut, int Capacity, int *pLength);
+int DDNetLobbyServerClients(const char *pAddress, char *pOut, int Capacity, int *pLength);
 int DDNetLobbyFriendsReplace(const char *pJson);
 int DDNetLobbyQuerySet(const char *pJson);
 int DDNetLobbyView(char *pOut, int Capacity, int *pLength);
@@ -49,12 +50,32 @@ int DDNetLobbyAbiVersion(void);
 
 /* ABI settings (frame rate / auto-spectate / hide HUD / vsync) are the single
  * source of truth; the shell only forwards commands and reads snapshots. */
-int DDNetLobbySettingsApply(int FrameRate, int AutoSpectate, int HideHud, int Vsync);
+int DDNetLobbySettingsApply(int FrameRate, int AutoSpectate, int HideHud, int Vsync,
+	const char *pLanguageFile, int AutoDemoRecord, int AutoDemoMax);
+int DDNetLobbyGameOptionsApply(const int *pWords, int NumWords);
 int DDNetLobbySettingsSnapshot(int *pFrameRate, int *pAutoSpectate, int *pHideHud, int *pVsync,
 	uint64_t *pRevision);
 
-/* 批量测量服务器延迟：阻塞，结果与输入同序（-1 表示无响应）。 */
-int DDNetLobbyPingBatch(const char *const *pAddresses, int Count, int TimeoutMs, int *pLatencies);
+/* C++ SQLite Ping 缓存与冻结排序调度（三端统一，Swift 不维护 Ping 字典）。 */
+int DDNetLobbySetPingTargets(const char *const *pAddresses, int Count);
+int DDNetLobbyClearPings(void);
+int DDNetLobbyResort(void);
+int DDNetLobbyFullRevision(uint64_t *pServerRevision, uint64_t *pPingRevision, int *pLoading);
+
+/* Resource workshop (catalog + local library) via the C ABI. */
+int DDNetLobbySetUserRoot(const char *pUserRoot);
+int DDNetLobbyResourceRefresh(void);
+int DDNetLobbyResourceCatalog(char *pOut, int Capacity, int *pLength);
+int DDNetLobbyResourceLibrary(char *pOut, int Capacity, int *pLength);
+int DDNetLobbyResourceDownload(const char *pHash);
+int DDNetLobbyResourceApply(int SlotIndex, const char *pId);
+int DDNetLobbyResourceClearActive(int SlotIndex);
+int DDNetLobbyResourceDelete(int SlotIndex, const char *pId);
+int DDNetLobbyResourceImport(int SlotIndex, const char *pSourcePath, const char *pDisplayName);
+
+int DDNetLobbySoundPackImport(const char *pSourcePath);
+int DDNetLobbySoundPackClear(void);
+int DDNetLobbySoundPackActive(int *pActive);
 
 /* Spectate session organised through the ABI spectate-session start, then
  * queued for the engine with settings read from the ABI settings snapshot.

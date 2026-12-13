@@ -28,7 +28,7 @@ QmSpectatorStatus qm_spectator_friends_lookup_player(const char *pName, char *pO
 	}
 
 	std::string Body, Error;
-	if(!qm_spectator_api::FetchJson(Url.c_str(), 2 * 1024 * 1024, 5000, nullptr, &Body, &Error))
+	if(!qm_spectator_api::FetchJson(Url.c_str(), 2 * 1024 * 1024, 5000, nullptr, nullptr, &Body, &Error))
 		return QM_SPECTATOR_STATUS_NETWORK_ERROR;
 	const std::unique_ptr<json_value, decltype(&json_value_free)> pRoot(JsonParse(Body.data(), Body.size()), json_value_free);
 	if(!pRoot || pRoot->type != json_object)

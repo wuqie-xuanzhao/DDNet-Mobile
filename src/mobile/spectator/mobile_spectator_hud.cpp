@@ -4,14 +4,19 @@
 #include <base/str.h>
 #include <base/time.h>
 
+#include <engine/font_icons.h>
 #include <engine/graphics.h>
+#include <engine/shared/config.h>
 #include <engine/textrender.h>
 
+#include <game/client/animstate.h>
 #include <game/client/gameclient.h>
+#include <game/client/render.h>
 #include <game/localization.h>
 
 #include <algorithm>
 #include <chrono>
+#include <vector>
 
 using namespace qm_mobile_spectator;
 using namespace qm_mobile_spectator_ui;
@@ -36,30 +41,143 @@ void CQmMobileSpectator::RenderIcon(const char *pIcon, const CUIRect &Rect, floa
 
 void CQmMobileSpectator::RenderIsland(const vec2 &Screen)
 {
-	// 底部观战灵动岛：常驻显示当前取景对象（相当于不会消失的提示），点一下回自由视角。
-	// 宽度跟着文字走，两侧不留空白；命中判定用同一矩形，避免和显示错位。
-	// HUD 编辑器里它也是一个元素：BeginTransform 让用户能移动/缩放，跑完后命中区跟着走。
+	// 底部观战灵动岛：常驻显示当前取景对象（含多视角锁定的 Tee 列表、自动镜头标识），点一下回自由视角。
+	// 宽度跟着内容走，两侧不留空白；命中判定用同一矩形，避免和显示错位。
 	char aBuf[128];
 	const int SpectatorId = GameClient()->m_Snap.m_SpecInfo.m_SpectatorId;
-	if(GameClient()->m_Snap.m_SpecInfo.m_Active && SpectatorId >= 0 && SpectatorId < MAX_CLIENTS && GameClient()->m_aClients[SpectatorId].m_Active)
-		str_format(aBuf, sizeof(aBuf), Localize("Following: %s"), GameClient()->m_aClients[SpectatorId].m_aName);
+	const bool MultiView = GameClient()->m_MultiViewActivated;
+	const bool Following = !MultiView && GameClient()->m_Snap.m_SpecInfo.m_Active &&
+			       SpectatorId >= 0 && SpectatorId < MAX_CLIENTS && GameClient()->m_aClients[SpectatorId].m_Active;
+
+	std::vector<int> vLockedIds;
+	if(MultiView)
+	{
+		const bool AnyExplicit = std::any_of(std::begin(GameClient()->m_aMultiViewId), std::end(GameClient()->m_aMultiViewId), [](bool Active) { return Active; });
+		for(int Id = 0; Id < MAX_CLIENTS; ++Id)
+		{
+			const auto *pInfo = GameClient()->m_Snap.m_apPlayerInfos[Id];
+			if(!pInfo || pInfo->m_Team == TEAM_SPECTATORS || !GameClient()->m_aClients[Id].m_Active)
+				continue;
+			if(AnyExplicit ? GameClient()->m_aMultiViewId[Id] : GameClient()->m_Teams.Team(Id) == GameClient()->m_MultiViewTeam)
+				vLockedIds.push_back(Id);
+		}
+		if(vLockedIds.empty())
+			str_copy(aBuf, Localize("Multi-View"));
+		else
+			str_format(aBuf, sizeof(aBuf), "%s (%d)", Localize("Multi-View"), static_cast<int>(vLockedIds.size()));
+	}
+	else if(Following)
+	{
+		const auto &Player = GameClient()->m_aClients[SpectatorId];
+		if(g_Config.m_ClShowIds)
+			str_format(aBuf, sizeof(aBuf), Localize("Following %d: %s", "Spectating"), SpectatorId, Player.m_aName);
+		else
+			str_format(aBuf, sizeof(aBuf), Localize("Following %s", "Spectating"), Player.m_aName);
+	}
 	else
+	{
 		str_copy(aBuf, Localize("Free-View"));
+	}
+
 	constexpr float IslandFontSize = 10.0f;
 	const float TextWidth = TextRender()->TextWidth(IslandFontSize, aBuf);
+
+	// 锁定的 Tee 头像（单视角跟随展示 1 个，多视角最多展示 4 个 + 溢出计数）。
+	std::vector<int> vPreviewIds;
+	if(MultiView)
+	{
+		const size_t MaxAvatars = 4;
+		for(size_t i = 0; i < std::min(vLockedIds.size(), MaxAvatars); ++i)
+			vPreviewIds.push_back(vLockedIds[i]);
+	}
+	else if(Following)
+	{
+		vPreviewIds.push_back(SpectatorId);
+	}
+	const int OverflowCount = MultiView && vLockedIds.size() > vPreviewIds.size() ? static_cast<int>(vLockedIds.size() - vPreviewIds.size()) : 0;
+	char aOverflow[16] = "";
+	float OverflowWidth = 0.0f;
+	if(OverflowCount > 0)
+	{
+		str_format(aOverflow, sizeof(aOverflow), "+%d", OverflowCount);
+		OverflowWidth = TextRender()->TextWidth(8.0f, aOverflow) + 4.0f;
+	}
+	constexpr float AvatarStep = 15.0f;
+	const float AvatarsWidth = vPreviewIds.empty() ? 0.0f : (vPreviewIds.size() * AvatarStep + OverflowWidth + 6.0f);
+
+	const bool ShowAutoTag = !MultiView && Following &&
+				 Client()->State() != IClient::STATE_DEMOPLAYBACK &&
+				 GameClient()->m_Camera.SpectatingPlayer() &&
+				 GameClient()->m_Camera.CanUseAutoSpecCamera() &&
+				 g_Config.m_ClSpecAutoSync;
+	const char *pAutoLabel = Localize("AUTO", "Spectating Camera Mode Icon");
+	const float AutoTagWidth = ShowAutoTag ? (6.0f + TextRender()->TextWidth(6.5f, pAutoLabel) + 12.0f) : 0.0f;
+
 	// 按安全区布局：底部手势条/挖孔都避开，安全区窄时先缩宽度、再钳位置，不越界。
 	const CUIRect Area = MobileSafeArea(Screen);
-	const float IslandWidth = std::min(std::max(TextWidth + 30.0f, std::min(120.0f, Area.w)), Area.w);
+	const float DesiredWidth = TextWidth + AvatarsWidth + AutoTagWidth + 28.0f;
+	const float IslandWidth = std::min(std::max(DesiredWidth, std::min(120.0f, Area.w)), Area.w);
 	const float IslandHeight = std::min(32.0f, Area.h);
 	const CUIRect Nominal = {Area.Center().x - IslandWidth * 0.5f,
 		std::clamp(Area.y + Area.h - 46.0f, Area.y, Area.y + Area.h - IslandHeight), IslandWidth, IslandHeight};
 
 	DrawButtonSurface(Nominal, ui_token::color::SURFACE_OVERLAY, Nominal.h * 0.5f);
+
+	CUIRect Content = Nominal;
+	Content.VMargin(10.0f, &Content);
+	if(ShowAutoTag && Content.w > AutoTagWidth + 24.0f)
+	{
+		CUIRect AutoTag;
+		Content.VSplitRight(AutoTagWidth, &Content, &AutoTag);
+		Content.VSplitRight(6.0f, &Content, nullptr);
+		AutoTag.HMargin((AutoTag.h - 16.0f) * 0.5f, &AutoTag);
+		const bool AutoEnabled = GameClient()->m_Camera.m_AutoSpecCamera;
+		AutoTag.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, AutoEnabled ? 0.42f : 0.12f), IGraphics::CORNER_ALL, 4.0f);
+		TextRender()->TextColor(1.0f, 1.0f, 1.0f, AutoEnabled ? 1.0f : 0.65f);
+		CUIRect IconRect, TextRect;
+		AutoTag.VSplitLeft(11.0f, &IconRect, &TextRect);
+		RenderIcon(FontIcon::CAMERA, IconRect, 6.5f, SLabelProperties{});
+		Ui()->DoLabel(&TextRect, pAutoLabel, 6.5f, TEXTALIGN_MC);
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
+	}
+
+	if(!vPreviewIds.empty() && Content.w > AvatarsWidth + 32.0f)
+	{
+		CUIRect AvatarsRect;
+		if(MultiView)
+		{
+			Content.VSplitRight(AvatarsWidth, &Content, &AvatarsRect);
+			Content.VSplitRight(4.0f, &Content, nullptr);
+		}
+		else
+		{
+			Content.VSplitLeft(AvatarsWidth, &AvatarsRect, &Content);
+			Content.VSplitLeft(2.0f, nullptr, &Content);
+		}
+		const CAnimState *pIdle = CAnimState::GetIdle();
+		float AvatarX = AvatarsRect.x + 8.0f;
+		for(int Id : vPreviewIds)
+		{
+			CTeeRenderInfo Tee = GameClient()->m_aClients[Id].m_RenderInfo;
+			Tee.m_Size = 15.0f;
+			vec2 Offset;
+			CRenderTools::GetRenderTeeOffsetToRenderedTee(pIdle, &Tee, Offset);
+			RenderTools()->RenderTee(pIdle, &Tee, EMOTE_NORMAL, vec2(1.0f, 0.0f), vec2(AvatarX, AvatarsRect.Center().y + Offset.y));
+			AvatarX += AvatarStep;
+		}
+		if(OverflowCount > 0)
+		{
+			CUIRect OverflowRect{AvatarX - 4.0f, AvatarsRect.y, OverflowWidth, AvatarsRect.h};
+			TextRender()->TextColor(1.0f, 1.0f, 1.0f, 0.8f);
+			Ui()->DoLabel(&OverflowRect, aOverflow, 8.0f, TEXTALIGN_MC);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+		}
+	}
+
 	SLabelProperties IslandProps;
 	IslandProps.m_EllipsisAtEnd = true;
-	IslandProps.m_MaxWidth = Nominal.w - 16.0f;
-	CUIRect Label = Nominal;
-	Ui()->DoLabel(&Label, aBuf, IslandFontSize, TEXTALIGN_MC, IslandProps);
+	IslandProps.m_MaxWidth = Content.w;
+	Ui()->DoLabel(&Content, aBuf, IslandFontSize, TEXTALIGN_MC, IslandProps);
 
 	m_IslandRect = Nominal;
 }

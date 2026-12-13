@@ -688,6 +688,39 @@ bool CSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vFingers)
 		// 与 QmClient 一致：点面板外直接关闭，不再放 Close 按钮。
 		if(!Layout.m_Panel.Inside(*Update.m_Tap))
 			OnRelease();
+		else if(Target == MULTI_VIEW)
+		{
+			GameClient()->m_MultiViewActivated = !GameClient()->m_MultiViewActivated;
+		}
+		else if(Target >= 0 && GameClient()->m_MultiViewActivated)
+		{
+			if(GameClient()->m_aClients[Target].m_Active &&
+				GameClient()->m_aClients[Target].m_Team != TEAM_SPECTATORS &&
+				m_MobilePressedName == GameClient()->m_aClients[Target].m_aName)
+			{
+				const int DDTeam = GameClient()->m_Teams.Team(Target);
+				if(GameClient()->m_MultiViewTeam == DDTeam)
+				{
+					GameClient()->m_aMultiViewId[Target] = !GameClient()->m_aMultiViewId[Target];
+					if(!GameClient()->m_aMultiViewId[GameClient()->m_Snap.m_SpecInfo.m_SpectatorId])
+					{
+						const int NewClientId = GameClient()->FindFirstMultiViewId();
+						if(NewClientId >= 0 && NewClientId < MAX_CLIENTS)
+						{
+							GameClient()->CleanMultiViewId(NewClientId);
+							GameClient()->m_aMultiViewId[NewClientId] = true;
+							Spectate(NewClientId);
+						}
+					}
+				}
+				else
+				{
+					GameClient()->ResetMultiView();
+					Spectate(Target);
+					m_MultiViewActivateDelay = Client()->LocalTime() + 0.3f;
+				}
+			}
+		}
 		else if(Target != NO_SELECTION && Target == m_MobilePressedTarget)
 		{
 			if(Target < 0 || (GameClient()->m_aClients[Target].m_Active &&
@@ -737,27 +770,97 @@ void CSpectator::RenderMobile()
 
 	if(m_MobilePlayerCount == 0)
 		Ui()->DoLabel(&Layout.m_Grid.m_Area, Localize("No results"), 20.0f, TEXTALIGN_MC);
+	int OldDDTeam = -1;
+	const int Rows = std::max(1, Layout.m_Grid.m_Rows);
 	for(int Index = 0; Index < m_MobilePlayerCount; ++Index)
 	{
 		const int Id = m_aMobilePlayers[Index];
 		const auto &Player = GameClient()->m_aClients[Id];
-		CUIRect Entry = Layout.m_Grid.Entry(Index);
+		const CUIRect Cell = Layout.m_Grid.Entry(Index);
+		CUIRect Entry = Cell;
 		Entry.Margin(std::min(2.0f, Entry.h * 0.08f), &Entry);
-		if(Id == Active)
-			Entry.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.16f), IGraphics::CORNER_ALL, std::min(9.0f, Entry.h * 0.25f));
-		CUIRect Avatar, Label;
+		const int DDTeam = GameClient()->m_Teams.Team(Id);
+		if(DDTeam != TEAM_FLOCK)
+		{
+			const bool FirstInColumn = (Index % Rows) == 0;
+			const bool LastInColumn = (Index + 1 == m_MobilePlayerCount) || ((Index + 1) % Rows) == 0;
+			int NextDDTeam = -1;
+			if(Index + 1 < m_MobilePlayerCount)
+				NextDDTeam = GameClient()->m_Teams.Team(m_aMobilePlayers[Index + 1]);
+			int Corners = 0;
+			if(FirstInColumn || OldDDTeam != DDTeam)
+				Corners |= IGraphics::CORNER_T;
+			if(LastInColumn || NextDDTeam != DDTeam)
+				Corners |= IGraphics::CORNER_B;
+			// 同队背景吃满整行高度（仅保留横向边距），避免行间距把它切分成一条条色块。
+			CUIRect TeamBg = Cell;
+			TeamBg.VMargin(std::min(2.0f, Cell.h * 0.08f), &TeamBg);
+			TeamBg.Draw(GameClient()->GetDDTeamColor(DDTeam).WithAlpha(0.35f), Corners, std::min(9.0f, Cell.h * 0.25f));
+		}
+		OldDDTeam = DDTeam;
+
+		const bool CurrentSpec = !GameClient()->m_MultiViewActivated &&
+					 (Client()->State() == IClient::STATE_DEMOPLAYBACK ? GameClient()->m_DemoSpecId == Id : Snap.m_SpecInfo.m_SpectatorId == Id);
+		if(CurrentSpec)
+			Entry.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.20f), IGraphics::CORNER_ALL, std::min(9.0f, Entry.h * 0.25f));
+
+		if(Snap.m_pGameInfoObj && (Snap.m_pGameInfoObj->m_GameFlags & GAMEFLAG_FLAGS) &&
+			Snap.m_pGameDataObj && (Snap.m_pGameDataObj->m_FlagCarrierRed == Id || Snap.m_pGameDataObj->m_FlagCarrierBlue == Id))
+		{
+			Graphics()->TextureSet(Snap.m_pGameDataObj->m_FlagCarrierBlue == Id ? GameClient()->m_GameSkin.m_SpriteFlagBlue : GameClient()->m_GameSkin.m_SpriteFlagRed);
+			Graphics()->QuadsBegin();
+			Graphics()->QuadsSetSubset(1.0f, 0.0f, 0.0f, 1.0f);
+			const float FlagSize = Entry.h;
+			IGraphics::CQuadItem QuadItem(Entry.x + 2.0f, Entry.y - Entry.h * 0.1f, FlagSize * 0.5f, FlagSize);
+			Graphics()->QuadsDrawTL(&QuadItem, 1);
+			Graphics()->QuadsEnd();
+		}
+
+		CUIRect Avatar, Label, MultiDot;
 		Entry.VSplitLeft(std::min(Entry.h * 1.22f, Entry.w * 0.32f), &Avatar, &Label);
-		Label.VSplitRight(std::min(8.0f, Entry.w * 0.04f), &Label, nullptr);
+		if(GameClient()->m_MultiViewActivated)
+			Label.VSplitRight(std::min(22.0f, Label.w * 0.22f), &Label, &MultiDot);
+		else
+			Label.VSplitRight(std::min(8.0f, Entry.w * 0.04f), &Label, nullptr);
+
+		const bool InactiveInDemo = Client()->State() == IClient::STATE_DEMOPLAYBACK && !Snap.m_aCharacters[Id].m_Active;
+		const float TeeAlpha = InactiveInDemo ? 0.45f : 1.0f;
 		CTeeRenderInfo Tee = Player.m_RenderInfo;
 		Tee.m_Size = std::min(Avatar.w, Avatar.h) * 0.86f;
 		const CAnimState *pIdle = CAnimState::GetIdle();
 		vec2 Offset;
 		CRenderTools::GetRenderTeeOffsetToRenderedTee(pIdle, &Tee, Offset);
-		RenderTools()->RenderTee(pIdle, &Tee, EMOTE_NORMAL, vec2(1.0f, 0.0f), Avatar.Center() + vec2(0, Offset.y));
-		char aLabel[128];
-		str_format(aLabel, sizeof(aLabel), "%s%s%s", Id == Active ? "✓ " : "", Player.m_Friend ? "♥ " : "", Player.m_aName);
+		RenderTools()->RenderTee(pIdle, &Tee, EMOTE_NORMAL, vec2(1.0f, 0.0f), Avatar.Center() + vec2(0, Offset.y), TeeAlpha);
+
+		char aLabel[128] = "";
+		if(CurrentSpec)
+			str_append(aLabel, "✓ ");
+		if(Player.m_Friend)
+			str_append(aLabel, "♥ ");
+		if(g_Config.m_ClShowIds)
+		{
+			char aClientId[16];
+			GameClient()->FormatClientId(Id, aClientId, EClientIdFormat::INDENT_AUTO);
+			str_append(aLabel, aClientId);
+		}
+		str_append(aLabel, Player.m_aName);
+		TextRender()->TextColor(1.0f, 1.0f, 1.0f, InactiveInDemo ? 0.4f : 1.0f);
 		// 细面板下横向留白多，字号吃到行高的 82%，避免选中器看起来空。
 		Ui()->DoLabel(&Label, aLabel, std::min(20.0f, Entry.h * 0.82f), TEXTALIGN_ML, {.m_StopAtEnd = true});
+
+		if(GameClient()->m_MultiViewActivated)
+		{
+			if(GameClient()->m_aMultiViewId[Id])
+			{
+				TextRender()->TextColor(0.15f, 1.0f, 0.2f, 1.0f);
+				Ui()->DoLabel(&MultiDot, "⬤", std::min(14.0f, Entry.h * 0.6f), TEXTALIGN_MC);
+			}
+			else if(GameClient()->m_MultiViewTeam == DDTeam)
+			{
+				TextRender()->TextColor(1.0f, 0.25f, 0.25f, 0.8f);
+				Ui()->DoLabel(&MultiDot, "◯", std::min(14.0f, Entry.h * 0.6f), TEXTALIGN_MC);
+			}
+		}
 	}
 	TextRender()->TextColor(TextRender()->DefaultTextColor());
 }

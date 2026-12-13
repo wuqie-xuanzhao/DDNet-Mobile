@@ -305,7 +305,7 @@ static napi_value RconPollLog(napi_env Env, napi_callback_info Info)
 
 static napi_value PrepareSession(napi_env Env, napi_callback_info Info)
 {
-	std::array<napi_value, 13> aArguments;
+	std::array<napi_value, 16> aArguments;
 	size_t Count = aArguments.size();
 	if(napi_get_cb_info(Env, Info, &Count, aArguments.data(), nullptr, nullptr) != napi_ok || Count != aArguments.size())
 	{
@@ -339,15 +339,44 @@ static napi_value PrepareSession(napi_env Env, napi_callback_info Info)
 	}
 
 	int32_t FrameRate, SkinSource;
-	bool AutoSpectate, HideHud, Vsync;
+	bool AutoSpectate, HideHud, Vsync, AutoDemo;
+	int32_t AutoDemoMax = 10;
 	if(napi_get_value_int32(Env, aArguments[8], &FrameRate) != napi_ok || FrameRate < 30 || FrameRate > 240 ||
-		napi_get_value_int32(Env, aArguments[9], &SkinSource) != napi_ok || SkinSource < 0 || SkinSource > 3 ||
+		napi_get_value_int32(Env, aArguments[9], &SkinSource) != napi_ok || SkinSource < 0 || SkinSource > 4 ||
 		napi_get_value_bool(Env, aArguments[10], &AutoSpectate) != napi_ok ||
 		napi_get_value_bool(Env, aArguments[11], &HideHud) != napi_ok ||
-		napi_get_value_bool(Env, aArguments[12], &Vsync) != napi_ok)
+		napi_get_value_bool(Env, aArguments[12], &Vsync) != napi_ok ||
+		napi_get_value_bool(Env, aArguments[13], &AutoDemo) != napi_ok ||
+		napi_get_value_int32(Env, aArguments[14], &AutoDemoMax) != napi_ok || AutoDemoMax < 0 || AutoDemoMax > 1000)
 	{
 		napi_throw_type_error(Env, nullptr, "Invalid display settings");
 		return nullptr;
+	}
+	// GameOptions wire array (same format as Android): applied to the
+	// snapshot below before the explicit parameters, so explicit frame
+	// rate / auto-demo values (including demo limit 0) stay authoritative.
+	// A malformed array is ignored rather than failing session setup.
+	std::vector<int32_t> aGameOptions;
+	{
+		uint32_t OptionCount = 0;
+		if(napi_get_array_length(Env, aArguments[15], &OptionCount) == napi_ok && OptionCount >= 1 && OptionCount <= 37 && OptionCount % 2 == 1)
+		{
+			std::vector<int32_t> aWords(OptionCount, 0);
+			bool Valid = true;
+			for(uint32_t i = 0; i < OptionCount; i++)
+			{
+				napi_value Element = nullptr;
+				if(napi_get_element(Env, aArguments[15], i, &Element) != napi_ok || napi_get_value_int32(Env, Element, &aWords[i]) != napi_ok)
+				{
+					Valid = false;
+					break;
+				}
+			}
+			if(Valid && aWords[0] == 1)
+			{
+				aGameOptions = std::move(aWords);
+			}
+		}
 	}
 	auto &[Directory, Server, FollowName, Demo, PlayerName, PlayerClan, SkinUrl, LanguageFile] = aValues;
 	if(Directory.empty() || Server.empty() == Demo.empty() || (Server.empty() && !FollowName.empty()))
@@ -366,6 +395,8 @@ static napi_value PrepareSession(napi_env Env, napi_callback_info Info)
 	gs_Session.m_Demo = std::move(Demo);
 	QmSpectatorSettingsSnapshot &Settings = gs_Session.m_Settings;
 	Settings = qm_spectator_api::DefaultSettingsSnapshot();
+	qm_spectator_api::ApplyGameOptionsWire(Settings, aGameOptions.data(), aGameOptions.size());
+	qm_spectator_api::ReadDragOptionsWire(aGameOptions.data(), aGameOptions.size(), &gs_Session.m_DragSmooth, &gs_Session.m_DragSpeed);
 	qm_spectator_api::CopyString(Settings.player_name, PlayerName);
 	qm_spectator_api::CopyString(Settings.player_clan, PlayerClan);
 	qm_spectator_api::CopyString(Settings.skin_url, SkinUrl);
@@ -375,6 +406,8 @@ static napi_value PrepareSession(napi_env Env, napi_callback_info Info)
 	Settings.auto_spectate = AutoSpectate ? 1 : 0;
 	Settings.hide_hud = HideHud ? 1 : 0;
 	Settings.vsync = Vsync ? 1 : 0;
+	Settings.auto_demo_record = AutoDemo ? 1 : 0;
+	Settings.auto_demo_max = AutoDemoMax;
 	gs_SessionEndRequested = false;
 	gs_SessionEndPending.store(false, std::memory_order_release);
 	{
@@ -387,119 +420,107 @@ static napi_value PrepareSession(napi_env Env, napi_callback_info Info)
 	return Undefined;
 }
 
-static constexpr uint32_t LOBBY_PING_TIMEOUT_MS = 1200;
-static constexpr uint32_t LOBBY_PING_MAX_BATCH = 256;
-
-struct CLobbyPingWork
+static napi_value SetCacheDir(napi_env Env, napi_callback_info Info)
 {
-	std::vector<std::string> m_Addresses;
-	QmSpectator *m_pSpectator = nullptr;
-	std::vector<int32_t> m_Pings;
-	napi_deferred m_Deferred = nullptr;
-	napi_async_work m_Work = nullptr;
-	bool m_StatusOk = false;
-};
+	napi_value aArguments[1];
+	size_t Count = 1;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
+	{
+		napi_throw_type_error(Env, nullptr, "setCacheDir takes one string argument");
+		return nullptr;
+	}
+	std::string Path;
+	if(!GetStringArgument(Env, aArguments[0], &Path, 4096))
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid cache dir");
+		return nullptr;
+	}
+	return MakeInt32(Env, qm_spectator_set_cache_dir(RconSpectator(), Path.c_str()));
+}
 
-static napi_value PingBatch(napi_env Env, napi_callback_info Info)
+static napi_value SetPingTargets(napi_env Env, napi_callback_info Info)
 {
-	auto pWork = std::make_unique<CLobbyPingWork>();
 	size_t Argc = 1;
 	napi_value Argument = nullptr;
 	if(napi_get_cb_info(Env, Info, &Argc, &Argument, nullptr, nullptr) != napi_ok || Argc != 1)
 	{
-		napi_throw_type_error(Env, nullptr, "Invalid ping batch");
+		napi_throw_type_error(Env, nullptr, "setPingTargets takes one string array");
 		return nullptr;
 	}
 	uint32_t Length = 0;
-	if(napi_get_array_length(Env, Argument, &Length) != napi_ok || Length == 0 || Length > LOBBY_PING_MAX_BATCH)
+	if(napi_get_array_length(Env, Argument, &Length) != napi_ok || Length > 2048)
 	{
-		napi_throw_type_error(Env, nullptr, "Invalid ping batch");
+		napi_throw_type_error(Env, nullptr, "Invalid ping targets array");
 		return nullptr;
 	}
-	pWork->m_Addresses.reserve(Length);
+	std::vector<std::string> Addresses;
+	std::vector<const char *> Pointers;
+	Addresses.reserve(Length);
+	Pointers.reserve(Length);
 	for(uint32_t i = 0; i < Length; i++)
 	{
 		napi_value Element = nullptr;
-		size_t ElementLength = 0;
-		if(napi_get_element(Env, Argument, i, &Element) != napi_ok ||
-			napi_typeof(Env, Element, nullptr) != napi_ok)
+		if(napi_get_element(Env, Argument, i, &Element) != napi_ok)
 		{
-			napi_throw_type_error(Env, nullptr, "Invalid ping batch");
-			return nullptr;
+			continue;
 		}
-		napi_valuetype Type;
-		napi_typeof(Env, Element, &Type);
-		if(Type != napi_string)
+		std::string Addr;
+		if(GetStringArgument(Env, Element, &Addr, 256) && !Addr.empty())
 		{
-			napi_throw_type_error(Env, nullptr, "Invalid ping batch");
-			return nullptr;
+			Addresses.push_back(std::move(Addr));
 		}
-		if(napi_get_value_string_utf8(Env, Element, nullptr, 0, &ElementLength) != napi_ok)
-		{
-			napi_throw_type_error(Env, nullptr, "Invalid ping batch");
-			return nullptr;
-		}
-		std::string Address(ElementLength, '\0');
-		size_t Copied = 0;
-		if(napi_get_value_string_utf8(Env, Element, Address.data(), Address.size() + 1, &Copied) != napi_ok)
-		{
-			napi_throw_type_error(Env, nullptr, "Invalid ping batch");
-			return nullptr;
-		}
-		Address.resize(Copied);
-		pWork->m_Addresses.push_back(std::move(Address));
 	}
-	pWork->m_pSpectator = RconSpectator();
-	napi_value Promise = nullptr;
-	napi_value Name = nullptr;
-	if(napi_create_promise(Env, &pWork->m_Deferred, &Promise) != napi_ok ||
-		napi_create_string_utf8(Env, "LobbyPingBatch", NAPI_AUTO_LENGTH, &Name) != napi_ok ||
-		napi_create_async_work(Env, nullptr, Name, [](napi_env, void *pData) {
-			auto *pRequest = static_cast<CLobbyPingWork *>(pData);
-			std::vector<const char *> Pointers;
-			Pointers.reserve(pRequest->m_Addresses.size());
-			for(const std::string &Address : pRequest->m_Addresses)
-			{
-				Pointers.push_back(Address.c_str());
-			}
-			pRequest->m_Pings.assign(pRequest->m_Addresses.size(), -1);
-			QmSpectatorPingResultsSnapshot Snapshot{};
-			Snapshot.struct_size = sizeof(Snapshot);
-			Snapshot.latencies_ms = pRequest->m_Pings.data();
-			Snapshot.capacity = static_cast<uint32_t>(pRequest->m_Pings.size());
-			pRequest->m_StatusOk = qm_spectator_server_browser_ping_measure(
-				pRequest->m_pSpectator, Pointers.data(), static_cast<uint32_t>(Pointers.size()),
-				LOBBY_PING_TIMEOUT_MS, &Snapshot) == QM_SPECTATOR_STATUS_OK; }, [](napi_env CallbackEnv, napi_status Status, void *pData) {
-			std::unique_ptr<CLobbyPingWork> pRequest(static_cast<CLobbyPingWork *>(pData));
-			napi_value Result = nullptr;
-			if(Status == napi_ok && pRequest->m_StatusOk)
-			{
-				napi_create_array_with_length(CallbackEnv, pRequest->m_Pings.size(), &Result);
-				for(size_t i = 0; i < pRequest->m_Pings.size(); i++)
-				{
-					napi_value Item = nullptr;
-					napi_create_int32(CallbackEnv, pRequest->m_Pings[i], &Item);
-					napi_set_element(CallbackEnv, Result, static_cast<uint32_t>(i), Item);
-				}
-			}
-			else
-			{
-				napi_create_array_with_length(CallbackEnv, 0, &Result);
-			}
-			napi_resolve_deferred(CallbackEnv, pRequest->m_Deferred, Result);
-			napi_delete_async_work(CallbackEnv, pRequest->m_Work); }, pWork.get(), &pWork->m_Work) != napi_ok)
+	for(const std::string &Addr : Addresses)
 	{
-		napi_throw_error(Env, nullptr, "Could not create ping batch");
+		Pointers.push_back(Addr.c_str());
+	}
+	return MakeInt32(Env, qm_spectator_server_browser_set_ping_targets(RconSpectator(), Pointers.data(), static_cast<uint32_t>(Pointers.size())));
+}
+
+static napi_value ClearPings(napi_env Env, napi_callback_info Info)
+{
+	size_t Count = 0;
+	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
+	{
+		napi_throw_type_error(Env, nullptr, "clearPings takes no arguments");
 		return nullptr;
 	}
-	if(napi_queue_async_work(Env, pWork->m_Work) != napi_ok)
+	return MakeInt32(Env, qm_spectator_server_browser_clear_pings(RconSpectator()));
+}
+
+static napi_value ResortServers(napi_env Env, napi_callback_info Info)
+{
+	size_t Count = 0;
+	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
 	{
-		napi_delete_async_work(Env, pWork->m_Work);
-		napi_throw_error(Env, nullptr, "Could not schedule ping batch");
+		napi_throw_type_error(Env, nullptr, "resortServers takes no arguments");
 		return nullptr;
 	}
-	pWork.release();
-	return Promise;
+	return MakeInt32(Env, qm_spectator_server_browser_resort(RconSpectator()));
+}
+
+static napi_value LobbyRevision(napi_env Env, napi_callback_info Info)
+{
+	size_t Count = 0;
+	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
+	{
+		napi_throw_type_error(Env, nullptr, "lobbyRevision takes no arguments");
+		return nullptr;
+	}
+	uint64_t ServerRev = 0;
+	uint64_t PingRev = 0;
+	uint32_t Loading = 0;
+	qm_spectator_lobby_revision(RconSpectator(), &ServerRev, &PingRev, &Loading);
+	napi_value Object = nullptr;
+	napi_create_object(Env, &Object);
+	napi_value Value = nullptr;
+	napi_create_int64(Env, static_cast<int64_t>(ServerRev), &Value);
+	napi_set_named_property(Env, Object, "serverRevision", Value);
+	napi_create_int64(Env, static_cast<int64_t>(PingRev), &Value);
+	napi_set_named_property(Env, Object, "pingRevision", Value);
+	napi_get_boolean(Env, Loading != 0, &Value);
+	napi_set_named_property(Env, Object, "loading", Value);
+	return Object;
 }
 
 struct CLookupPlayerWork
@@ -896,18 +917,22 @@ static bool ReadSpectatorJson(QmSpectator *pHandle, FJsonSnapshot Function, std:
 	{
 		return false;
 	}
-	uint32_t Length = 0;
-	if(Function(pHandle, nullptr, 0, &Length) != QM_SPECTATOR_STATUS_OK || Length == 0)
+	// 两次调用之间快照可能变大，失败时按新长度重试，避免偶发空结果。
+	for(int Attempt = 0; Attempt < 4; Attempt++)
 	{
-		return false;
+		uint32_t Length = 0;
+		if(Function(pHandle, nullptr, 0, &Length) != QM_SPECTATOR_STATUS_OK || Length == 0)
+		{
+			return false;
+		}
+		pOut->assign(Length, '\0');
+		if(Function(pHandle, pOut->data(), Length, &Length) == QM_SPECTATOR_STATUS_OK)
+		{
+			pOut->resize(Length);
+			return true;
+		}
 	}
-	pOut->assign(Length, '\0');
-	if(Function(pHandle, pOut->data(), Length, &Length) != QM_SPECTATOR_STATUS_OK)
-	{
-		return false;
-	}
-	pOut->resize(Length);
-	return true;
+	return false;
 }
 
 static napi_value ServerBrowserRefresh(napi_env Env, napi_callback_info Info)
@@ -935,6 +960,40 @@ static napi_value ServerBrowserSnapshot(napi_env Env, napi_callback_info Info)
 		napi_throw_error(Env, nullptr, "server browser snapshot unavailable");
 		return nullptr;
 	}
+	napi_value Result;
+	napi_create_string_utf8(Env, Json.c_str(), Json.size(), &Result);
+	return Result;
+}
+
+static napi_value ServerClients(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[1];
+	size_t Count = 1;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
+	{
+		napi_throw_type_error(Env, nullptr, "serverClients takes one address argument");
+		return nullptr;
+	}
+	std::string Address;
+	if(!GetStringArgument(Env, aArguments[0], &Address, 512))
+	{
+		napi_throw_range_error(Env, nullptr, "server address is too large");
+		return nullptr;
+	}
+	QmSpectator *pHandle = RconSpectator();
+	uint32_t Length = 0;
+	if(pHandle == nullptr || qm_spectator_server_clients_json(pHandle, Address.c_str(), nullptr, 0, &Length) != QM_SPECTATOR_STATUS_OK || Length == 0)
+	{
+		napi_throw_error(Env, nullptr, "server clients unavailable");
+		return nullptr;
+	}
+	std::string Json(Length, '\0');
+	if(qm_spectator_server_clients_json(pHandle, Address.c_str(), Json.data(), Length, &Length) != QM_SPECTATOR_STATUS_OK)
+	{
+		napi_throw_error(Env, nullptr, "server clients unavailable");
+		return nullptr;
+	}
+	Json.resize(Length);
 	napi_value Result;
 	napi_create_string_utf8(Env, Json.c_str(), Json.size(), &Result);
 	return Result;
@@ -995,11 +1054,260 @@ static napi_value FriendsReplace(napi_env Env, napi_callback_info Info)
 	return MakeInt32(Env, qm_spectator_friends_replace(RconSpectator(), Json.c_str()));
 }
 
+static napi_value SetUserRoot(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[1];
+	size_t Count = 1;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
+	{
+		napi_throw_type_error(Env, nullptr, "setUserRoot takes one string argument");
+		return nullptr;
+	}
+	std::string Path;
+	if(!GetStringArgument(Env, aArguments[0], &Path, 4096))
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid user root");
+		return nullptr;
+	}
+	return MakeInt32(Env, qm_spectator_set_user_root(RconSpectator(), Path.c_str()));
+}
+
+static napi_value ResourceRefresh(napi_env Env, napi_callback_info Info)
+{
+	size_t Count = 0;
+	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
+	{
+		napi_throw_type_error(Env, nullptr, "resourceRefresh takes no arguments");
+		return nullptr;
+	}
+	return MakeInt32(Env, qm_spectator_resource_refresh(RconSpectator()));
+}
+
+static napi_value ResourceCatalog(napi_env Env, napi_callback_info Info)
+{
+	size_t Count = 0;
+	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
+	{
+		napi_throw_type_error(Env, nullptr, "resourceCatalog takes no arguments");
+		return nullptr;
+	}
+	std::string Json;
+	if(!ReadSpectatorJson(RconSpectator(), qm_spectator_resource_catalog_json, &Json))
+	{
+		napi_throw_error(Env, nullptr, "resource catalog unavailable");
+		return nullptr;
+	}
+	napi_value Result;
+	napi_create_string_utf8(Env, Json.c_str(), Json.size(), &Result);
+	return Result;
+}
+
+static napi_value ResourceLibrary(napi_env Env, napi_callback_info Info)
+{
+	size_t Count = 0;
+	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
+	{
+		napi_throw_type_error(Env, nullptr, "resourceLibrary takes no arguments");
+		return nullptr;
+	}
+	std::string Json;
+	if(!ReadSpectatorJson(RconSpectator(), qm_spectator_resource_library_json, &Json))
+	{
+		napi_throw_error(Env, nullptr, "resource library unavailable");
+		return nullptr;
+	}
+	napi_value Result;
+	napi_create_string_utf8(Env, Json.c_str(), Json.size(), &Result);
+	return Result;
+}
+
+static napi_value ResourceDownload(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[1];
+	size_t Count = 1;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
+	{
+		napi_throw_type_error(Env, nullptr, "resourceDownload takes one hash argument");
+		return nullptr;
+	}
+	std::string Hash;
+	if(!GetStringArgument(Env, aArguments[0], &Hash, 128))
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid resource hash");
+		return nullptr;
+	}
+	return MakeInt32(Env, qm_spectator_resource_download(RconSpectator(), Hash.c_str()));
+}
+
+static napi_value ResourceApply(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[2];
+	size_t Count = 2;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 2)
+	{
+		napi_throw_type_error(Env, nullptr, "resourceApply takes slot and id arguments");
+		return nullptr;
+	}
+	int32_t Slot = 0;
+	std::string Id;
+	if(napi_get_value_int32(Env, aArguments[0], &Slot) != napi_ok || !GetStringArgument(Env, aArguments[1], &Id, 256))
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid resource apply arguments");
+		return nullptr;
+	}
+	return MakeInt32(Env, qm_spectator_resource_apply(RconSpectator(), Slot, Id.c_str()));
+}
+
+static napi_value ResourceClearActive(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[1];
+	size_t Count = 1;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
+	{
+		napi_throw_type_error(Env, nullptr, "resourceClearActive takes one slot argument");
+		return nullptr;
+	}
+	int32_t Slot = 0;
+	if(napi_get_value_int32(Env, aArguments[0], &Slot) != napi_ok)
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid resource slot");
+		return nullptr;
+	}
+	return MakeInt32(Env, qm_spectator_resource_clear_active(RconSpectator(), Slot));
+}
+
+static napi_value ResourceDelete(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[2];
+	size_t Count = 2;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 2)
+	{
+		napi_throw_type_error(Env, nullptr, "resourceDelete takes slot and id arguments");
+		return nullptr;
+	}
+	int32_t Slot = 0;
+	std::string Id;
+	if(napi_get_value_int32(Env, aArguments[0], &Slot) != napi_ok || !GetStringArgument(Env, aArguments[1], &Id, 256))
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid resource delete arguments");
+		return nullptr;
+	}
+	return MakeInt32(Env, qm_spectator_resource_delete(RconSpectator(), Slot, Id.c_str()));
+}
+
+static napi_value ResourceImport(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[3];
+	size_t Count = 3;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 3)
+	{
+		napi_throw_type_error(Env, nullptr, "resourceImport takes slot, path and name arguments");
+		return nullptr;
+	}
+	int32_t Slot = 0;
+	std::string Path;
+	std::string Name;
+	if(napi_get_value_int32(Env, aArguments[0], &Slot) != napi_ok || !GetStringArgument(Env, aArguments[1], &Path, 4096) || !GetStringArgument(Env, aArguments[2], &Name, 512))
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid resource import arguments");
+		return nullptr;
+	}
+	return MakeInt32(Env, qm_spectator_resource_import(RconSpectator(), Slot, Path.c_str(), Name.c_str()));
+}
+
+static napi_value SoundPackImport(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[1];
+	size_t Count = 1;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
+	{
+		napi_throw_type_error(Env, nullptr, "soundPackImport takes one path argument");
+		return nullptr;
+	}
+	std::string Path;
+	if(!GetStringArgument(Env, aArguments[0], &Path, 4096))
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid sound pack path");
+		return nullptr;
+	}
+	return MakeInt32(Env, qm_spectator_sound_pack_import(RconSpectator(), Path.c_str()));
+}
+
+static napi_value SoundPackClear(napi_env Env, napi_callback_info Info)
+{
+	size_t Count = 0;
+	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
+	{
+		napi_throw_type_error(Env, nullptr, "soundPackClear takes no arguments");
+		return nullptr;
+	}
+	return MakeInt32(Env, qm_spectator_sound_pack_clear(RconSpectator()));
+}
+
+static napi_value SoundPackActive(napi_env Env, napi_callback_info Info)
+{
+	size_t Count = 0;
+	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
+	{
+		napi_throw_type_error(Env, nullptr, "soundPackActive takes no arguments");
+		return nullptr;
+	}
+	int32_t Active = 0;
+	const QmSpectatorStatus Status = qm_spectator_sound_pack_active(RconSpectator(), &Active);
+	return MakeInt32(Env, Status == QM_SPECTATOR_STATUS_OK ? Active : 0);
+}
+
+static napi_value ResourcePreviewPath(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[2];
+	size_t Count = 2;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 2)
+	{
+		napi_throw_type_error(Env, nullptr, "resourcePreviewPath takes hash and url arguments");
+		return nullptr;
+	}
+	std::string Hash;
+	std::string Url;
+	if(!GetStringArgument(Env, aArguments[0], &Hash, 128) || !GetStringArgument(Env, aArguments[1], &Url, 4096))
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid preview arguments");
+		return nullptr;
+	}
+	QmSpectator *pHandle = RconSpectator();
+	if(pHandle == nullptr)
+	{
+		napi_throw_error(Env, nullptr, "resource preview unavailable");
+		return nullptr;
+	}
+	uint32_t Length = 0;
+	if(qm_spectator_resource_preview_path(pHandle, Hash.c_str(), Url.c_str(), nullptr, 0, &Length) != QM_SPECTATOR_STATUS_OK || Length == 0)
+	{
+		napi_value Empty;
+		napi_create_string_utf8(Env, "", 0, &Empty);
+		return Empty;
+	}
+	std::string Path(Length, '\0');
+	if(qm_spectator_resource_preview_path(pHandle, Hash.c_str(), Url.c_str(), Path.data(), Length, &Length) != QM_SPECTATOR_STATUS_OK)
+	{
+		napi_value Empty;
+		napi_create_string_utf8(Env, "", 0, &Empty);
+		return Empty;
+	}
+	Path.resize(Length);
+	napi_value Result;
+	napi_create_string_utf8(Env, Path.c_str(), Path.size(), &Result);
+	return Result;
+}
+
 static napi_value RegisterSession(napi_env Env, napi_value Exports)
 {
 	const napi_property_descriptor aDescriptors[] = {
 		{"prepareSession", nullptr, PrepareSession, nullptr, nullptr, nullptr, napi_default, nullptr},
-		{"pingBatch", nullptr, PingBatch, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"setCacheDir", nullptr, SetCacheDir, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"setPingTargets", nullptr, SetPingTargets, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"clearPings", nullptr, ClearPings, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"resortServers", nullptr, ResortServers, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"lobbyRevision", nullptr, LobbyRevision, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"getAbiVersion", nullptr, GetAbiVersion, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"lookupPlayer", nullptr, LookupPlayer, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"fetchFriendProfile", nullptr, FetchFriendProfile, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -1016,9 +1324,23 @@ static napi_value RegisterSession(napi_env Env, napi_value Exports)
 		{"gameStatus", nullptr, GameStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"serverBrowserRefresh", nullptr, ServerBrowserRefresh, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"serverBrowserSnapshot", nullptr, ServerBrowserSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"serverClients", nullptr, ServerClients, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"lobbyView", nullptr, LobbyView, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"setLobbyQuery", nullptr, LobbyQuerySet, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"friendsReplace", nullptr, FriendsReplace, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"setUserRoot", nullptr, SetUserRoot, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"resourceRefresh", nullptr, ResourceRefresh, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"resourceCatalog", nullptr, ResourceCatalog, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"resourceLibrary", nullptr, ResourceLibrary, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"resourceDownload", nullptr, ResourceDownload, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"resourceApply", nullptr, ResourceApply, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"resourceClearActive", nullptr, ResourceClearActive, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"resourceDelete", nullptr, ResourceDelete, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"resourceImport", nullptr, ResourceImport, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"resourcePreviewPath", nullptr, ResourcePreviewPath, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"soundPackImport", nullptr, SoundPackImport, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"soundPackClear", nullptr, SoundPackClear, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"soundPackActive", nullptr, SoundPackActive, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconConnect", nullptr, RconConnect, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconExecute", nullptr, RconExecute, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconDisconnect", nullptr, RconDisconnect, nullptr, nullptr, nullptr, napi_default, nullptr},

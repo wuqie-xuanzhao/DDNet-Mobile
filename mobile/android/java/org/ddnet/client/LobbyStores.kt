@@ -24,16 +24,18 @@ data class LobbySettings(
 	val autoSpectate: Boolean = true,
 	val hideHud: Boolean = false,
 	val sortByPing: Boolean = false,
-	val vsync: Boolean = false,
+	val vsync: Boolean = true,
 	val panelOpacity: Int = 70,
 	val themeMode: ThemeMode = ThemeMode.SYSTEM,
 	val dynamicColor: Boolean = true,
+	val oledDark: Boolean = false,
+	val useMisans: Boolean = true,
 	val playerName: String = "",
 	val playerClan: String = "",
 	val skinSource: SkinSourceMode = SkinSourceMode.OFFICIAL,
 	val skinUrl: String = "https://skins.ddnet.org/skin/",
 	val language: String = "system",
-	val backend: String = "GLES",
+	val backend: String = "Vulkan",
 	val accentColor: Int? = null,
 	val gameOptions: Map<GamePreference, Int> = emptyMap(),
 )
@@ -47,10 +49,12 @@ class LobbySettingsStore(context: Context) {
 			autoSpectate = prefs.getBoolean("auto_spectate", true),
 			hideHud = prefs.getBoolean("hide_spectator_icons", false),
 			sortByPing = prefs.getBoolean("sort_by_ping", false),
-			vsync = prefs.getBoolean("vsync", false),
+			vsync = prefs.getBoolean("vsync", true),
 			panelOpacity = prefs.getInt("panel_opacity", 70),
 			themeMode = ThemeMode.entries.getOrElse(prefs.getInt("theme_mode", 0)) { ThemeMode.SYSTEM },
 			dynamicColor = prefs.getBoolean("dynamic_color", true),
+			oledDark = prefs.getBoolean("oled_dark", false),
+			useMisans = prefs.getBoolean("use_misans", true),
 			playerName = prefs.getString("player_name", "") ?: "",
 			playerClan = prefs.getString("player_clan", "") ?: "",
 			skinSource = SkinSourceMode.entries.getOrElse(prefs.getInt("skin_source", 0)) { SkinSourceMode.OFFICIAL },
@@ -59,7 +63,7 @@ class LobbySettingsStore(context: Context) {
 			language = prefs.getString("language_file", null) ?: listOf("system",
 				"languages/simplified_chinese.txt", "languages/traditional_chinese.txt", "",
 				"languages/japanese.txt", "languages/korean.txt").getOrElse(prefs.getInt("language", 0)) { "system" },
-			backend = prefs.getString("gfx_backend", "GLES") ?: "GLES",
+			backend = prefs.getString("gfx_backend", "Vulkan") ?: "Vulkan",
 			accentColor = if(prefs.contains("accent_color")) prefs.getInt("accent_color", 0) else null,
 			gameOptions = GamePreference.entries.associateWith { option ->
 				prefs.getInt("game_${option.name}", option.default).coerceIn(option.range)
@@ -101,6 +105,8 @@ class LobbySettingsStore(context: Context) {
 			.putInt("panel_opacity", settings.panelOpacity)
 			.putInt("theme_mode", settings.themeMode.ordinal)
 			.putBoolean("dynamic_color", settings.dynamicColor)
+			.putBoolean("oled_dark", settings.oledDark)
+			.putBoolean("use_misans", settings.useMisans)
 			.putString("player_name", settings.playerName)
 			.putString("player_clan", settings.playerClan)
 			.putInt("skin_source", settings.skinSource.ordinal)

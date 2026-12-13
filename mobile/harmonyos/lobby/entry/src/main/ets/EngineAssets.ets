@@ -4,7 +4,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { resourceManager } from '@kit.LocalizationKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
-const ASSET_SCHEMA = '1';
+const ASSET_SCHEMA = '2'; // bumped for data/cacert.pem (lobby HTTPS CA bundle)
 const PREFERENCES_NAME = 'engine_assets';
 const INSTALLED_VERSION = 'installedVersion';
 const LOG_TAG = 'DDNetAssets';

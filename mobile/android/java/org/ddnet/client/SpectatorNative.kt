@@ -2,7 +2,14 @@ package org.ddnet.client
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
+
+internal data class LobbyRevisionSnapshot(
+	val serverRevision: Long,
+	val pingRevision: Long,
+	val loading: Boolean,
+)
 
 internal data class SpectatorSettingsSnapshot(
 	val frameRate: Int,
@@ -93,6 +100,9 @@ internal object SpectatorNative {
 	fun serverBrowserSnapshot(): String? =
 		nativeServerBrowserSnapshot(handle)?.toString(Charsets.UTF_8)
 
+	fun serverClients(address: String): String? =
+		nativeSpectatorServerClients(handle, address.toByteArray(Charsets.UTF_8))?.toString(Charsets.UTF_8)
+
 	fun replaceFriends(entries: List<FriendEntry>): Int {
 		val array = org.json.JSONArray()
 		for(entry in entries) {
@@ -180,12 +190,64 @@ internal object SpectatorNative {
 		)
 	}
 
-	// 批量测量：返回与输入同序的毫秒数组，-1 表示无响应/失败。阻塞调用，须在 IO 线程。
-	fun pingMeasure(addresses: List<String>, timeoutMs: Int): IntArray? {
-		if(addresses.isEmpty()) return IntArray(0)
-		val encoded = Array(addresses.size) { addresses[it].toByteArray(Charsets.UTF_8) }
-		return nativeSpectatorPingMeasure(handle, encoded, timeoutMs)
+	fun setCacheDir(cacheDir: File): Int =
+		nativeSpectatorSetCacheDir(handle, cacheDir.absolutePath.toByteArray(Charsets.UTF_8))
+
+	fun setUserRoot(userRoot: File): Int =
+		nativeSpectatorSetUserRoot(handle, userRoot.absolutePath.toByteArray(Charsets.UTF_8))
+
+	fun resourceRefresh(): Int = nativeResourceRefresh(handle)
+
+	fun resourceCatalog(): String? =
+		nativeResourceCatalog(handle)?.toString(Charsets.UTF_8)
+
+	fun resourceLibrary(): String? =
+		nativeResourceLibrary(handle)?.toString(Charsets.UTF_8)
+
+	fun resourceDownload(hash: String): Int =
+		nativeResourceDownload(handle, hash.toByteArray(Charsets.UTF_8))
+
+	fun resourceApply(slotIndex: Int, id: String): Int =
+		nativeResourceApply(handle, slotIndex, id.toByteArray(Charsets.UTF_8))
+
+	fun resourceClearActive(slotIndex: Int): Int =
+		nativeResourceClearActive(handle, slotIndex)
+
+	fun resourceClearPointer(slotIndex: Int): Int =
+		nativeResourceClearPointer(handle, slotIndex)
+
+	fun resourceDelete(slotIndex: Int, id: String): Int =
+		nativeResourceDelete(handle, slotIndex, id.toByteArray(Charsets.UTF_8))
+
+	// Blocking (validates up to 12/32 MB in C++); call from Dispatchers.IO.
+	fun resourceImport(slotIndex: Int, path: File, displayName: String): Int =
+		nativeResourceImport(handle, slotIndex, path.absolutePath.toByteArray(Charsets.UTF_8), displayName.toByteArray(Charsets.UTF_8))
+
+	// Blocking network fetch/cache in C++; call from Dispatchers.IO.
+	fun resourcePreviewPath(hash: String, url: String): String? =
+		nativeResourcePreviewPath(handle, hash.toByteArray(Charsets.UTF_8), url.toByteArray(Charsets.UTF_8))?.toString(Charsets.UTF_8)
+
+	fun lobbyRevision(): LobbyRevisionSnapshot? {
+		val values = nativeSpectatorLobbyRevision(handle) ?: return null
+		if(values.size < 3) return null
+		return LobbyRevisionSnapshot(
+			serverRevision = values[0],
+			pingRevision = values[1],
+			loading = values[2] != 0L,
+		)
 	}
+
+	fun setPingTargets(addresses: List<String>): Int {
+		val encoded = Array(addresses.take(2048).size) { addresses[it].toByteArray(Charsets.UTF_8) }
+		return nativeSpectatorSetPingTargets(handle, encoded)
+	}
+
+	fun clearPings(): Int = nativeSpectatorClearPings(handle)
+
+	fun resortServers(): Int = nativeSpectatorResortServers(handle)
+
+	fun serverBrowserPings(): String? =
+		nativeServerBrowserPings(handle)?.toString(Charsets.UTF_8)
 
 	data class RconPlayer(
 		val id: Int,
@@ -257,12 +319,20 @@ internal object SpectatorNative {
 	fun rconPollLog(maxBytes: Int = 8_192): String =
 		nativeSpectatorRconPollLog(handle, maxBytes)?.toString(Charsets.UTF_8) ?: ""
 
-	fun validateSound(data: ByteArray): Int = nativeValidateSound(data)
+	// Blocking (zip extract + WavPack decode in C++); call from Dispatchers.IO.
+	fun soundPackImport(path: File): Int =
+		nativeSoundPackImport(handle, path.absolutePath.toByteArray(Charsets.UTF_8))
+
+	fun soundPackClear(): Int = nativeSoundPackClear(handle)
+
+	fun soundPackActive(): Boolean = nativeSoundPackActive(handle) != 0
 	fun validateTexture(data: ByteArray, columns: Int, rows: Int, requireRgba: Boolean): Boolean =
 		nativeValidateTexture(data, columns, rows, requireRgba)
 	fun validateDemo(path: String): Boolean = nativeValidateDemo(path.toByteArray(Charsets.UTF_8))
 
-	private external fun nativeValidateSound(data: ByteArray): Int
+	private external fun nativeSoundPackImport(handle: Long, path: ByteArray): Int
+	private external fun nativeSoundPackClear(handle: Long): Int
+	private external fun nativeSoundPackActive(handle: Long): Int
 	private external fun nativeValidateTexture(data: ByteArray, columns: Int, rows: Int, requireRgba: Boolean): Boolean
 	private external fun nativeValidateDemo(path: ByteArray): Boolean
 	private external fun nativeSpectatorAbiVersion(): Int
@@ -271,6 +341,8 @@ internal object SpectatorNative {
 	private external fun nativeSpectatorFetchFriendProfile(name: ByteArray): ByteArray?
 	private external fun nativeServerBrowserRefresh(handle: Long): Int
 	private external fun nativeServerBrowserSnapshot(handle: Long): ByteArray?
+	private external fun nativeSpectatorServerClients(handle: Long, address: ByteArray): ByteArray?
+	private external fun nativeServerBrowserPings(handle: Long): ByteArray?
 	private external fun nativeSpectatorLobbyQuerySet(handle: Long, json: ByteArray): Int
 	private external fun nativeSpectatorLobbyView(handle: Long): ByteArray?
 	private external fun nativeFriendsReplace(handle: Long, json: ByteArray): Int
@@ -297,7 +369,22 @@ internal object SpectatorNative {
 		vsync: Boolean,
 	): Int
 	private external fun nativeSpectatorSettingsSnapshot(handle: Long): LongArray?
-	private external fun nativeSpectatorPingMeasure(handle: Long, addresses: Array<ByteArray>, timeoutMs: Int): IntArray?
+	private external fun nativeSpectatorSetCacheDir(handle: Long, cacheDir: ByteArray): Int
+	private external fun nativeSpectatorSetUserRoot(handle: Long, userRoot: ByteArray): Int
+	private external fun nativeResourceRefresh(handle: Long): Int
+	private external fun nativeResourceCatalog(handle: Long): ByteArray?
+	private external fun nativeResourceLibrary(handle: Long): ByteArray?
+	private external fun nativeResourceDownload(handle: Long, hash: ByteArray): Int
+	private external fun nativeResourceApply(handle: Long, slot: Int, id: ByteArray): Int
+	private external fun nativeResourceClearActive(handle: Long, slot: Int): Int
+	private external fun nativeResourceClearPointer(handle: Long, slot: Int): Int
+	private external fun nativeResourceDelete(handle: Long, slot: Int, id: ByteArray): Int
+	private external fun nativeResourceImport(handle: Long, slot: Int, path: ByteArray, name: ByteArray): Int
+	private external fun nativeResourcePreviewPath(handle: Long, hash: ByteArray, url: ByteArray): ByteArray?
+	private external fun nativeSpectatorLobbyRevision(handle: Long): LongArray?
+	private external fun nativeSpectatorSetPingTargets(handle: Long, addresses: Array<ByteArray>): Int
+	private external fun nativeSpectatorClearPings(handle: Long): Int
+	private external fun nativeSpectatorResortServers(handle: Long): Int
 	private external fun nativeSpectatorRconConnect(handle: Long, address: ByteArray, timeoutMs: Int, username: ByteArray, password: ByteArray): Int
 	private external fun nativeSpectatorRconExecute(handle: Long, command: ByteArray): Int
 	private external fun nativeSpectatorRconDisconnect(handle: Long): Int

@@ -35,7 +35,9 @@ export struct LobbyServerDetail {
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('sys.color.ohos_id_color_text_primary'))
                 .maxLines(2)
-              Text(`${this.server.map} · ${this.server.mode}`)
+              Text(this.server.mapDifficulty.length > 0 ?
+                `${this.server.map} · ${this.server.mapDifficulty} · ${this.server.mode}` :
+                `${this.server.map} · ${this.server.mode}`)
                 .fontSize(14)
                 .fontColor($r('sys.color.ohos_id_color_text_secondary'))
                 .maxLines(1)

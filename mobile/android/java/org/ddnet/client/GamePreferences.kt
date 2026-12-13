@@ -69,7 +69,7 @@ enum class GamePreference(val wireId: Int, val label: String, val default: Int, 
 	KillFeed(7, "击杀提示", 1, 0..1),
 	HighDetail(8, "地图高细节", 1, 0..1),
 	AutoDemo(9, "自动录制", 1, 0..1),
-	AutoDemoLimit(10, "保留回放数", 20, 1..1000),
+	AutoDemoLimit(10, "保留回放数", 20, 0..1000),
 	MainVolume(11, "主音量", 30, 0..100),
 	AmbientVolume(12, "环境音量", 100, 0..100),
 	EffectsVolume(13, "音效音量", 100, 0..100),
@@ -77,6 +77,7 @@ enum class GamePreference(val wireId: Int, val label: String, val default: Int, 
 	ShowMotd(15, "显示服务器 MOTD", 1, 0..1),
 	RenderFps(16, "渲染帧率上限", 0, 0..1000),
 	FreeViewSmooth(17, "自由视角拖拽平滑", 60, 0..100),
+	DragSpeed(18, "自由视角拖动速度", 100, 50..300),
 }
 
 internal fun Map<GamePreference, Int>.gameValue(option: GamePreference): Int =

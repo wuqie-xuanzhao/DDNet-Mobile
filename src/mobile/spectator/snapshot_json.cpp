@@ -1,5 +1,7 @@
 #include "snapshot_json.h"
 
+#include "map_difficulty.h"
+#include "ping_cache.h"
 #include "server_list.h"
 #include "spectator_util.h"
 
@@ -96,7 +98,75 @@ namespace
 
 } // namespace
 
-std::string qm_spectator_api::BuildServerSnapshotJson(const QmServerListData *pData, bool Loading, uint64_t Revision)
+void qm_spectator_api::AppendServerClientsJson(std::string *pOut, const QmSpectatorServerInfo &Server)
+{
+	if(pOut == nullptr)
+	{
+		return;
+	}
+	pOut->push_back('[');
+	for(uint32_t ClientIndex = 0; ClientIndex < Server.client_count; ClientIndex++)
+	{
+		if(Server.clients == nullptr)
+		{
+			break;
+		}
+		const QmSpectatorServerClient &Client = Server.clients[ClientIndex];
+		if(ClientIndex != 0)
+		{
+			pOut->push_back(',');
+		}
+		pOut->append("{\"name\":");
+		AppendString(pOut, Client.name);
+		pOut->append(",\"clan\":");
+		AppendString(pOut, Client.clan);
+		pOut->append(",\"skin\":");
+		AppendString(pOut, Client.skin_name);
+		pOut->append(",\"country\":");
+		AppendNumber(pOut, Client.country);
+		pOut->append(",\"score\":");
+		AppendNumber(pOut, Client.score);
+		pOut->append(",\"afk\":");
+		AppendBool(pOut, (Client.flags & QM_SPECTATOR_SERVER_CLIENT_FLAG_AFK) != 0);
+		if(Client.has_color_body != 0)
+		{
+			pOut->append(",\"color_body\":");
+			AppendUnsigned(pOut, Client.color_body);
+		}
+		if(Client.has_color_feet != 0)
+		{
+			pOut->append(",\"color_feet\":");
+			AppendUnsigned(pOut, Client.color_feet);
+		}
+		pOut->push_back('}');
+	}
+	pOut->push_back(']');
+}
+
+std::string qm_spectator_api::BuildServerClientsJson(const QmServerListData *pData, const char *pAddress)
+{
+	if(pData == nullptr || pAddress == nullptr || pAddress[0] == '\0')
+	{
+		return "{\"found\":false,\"clients\":[]}";
+	}
+	std::string Normalized;
+	NormalizeServerAddress(pAddress, &Normalized);
+	for(const QmServerListServer &Server : pData->m_Servers)
+	{
+		if(std::strcmp(Server.m_Info.address, pAddress) == 0 ||
+			(!Normalized.empty() && std::strcmp(Server.m_Info.address, Normalized.c_str()) == 0))
+		{
+			std::string Out = "{\"found\":true,\"clients\":";
+			AppendServerClientsJson(&Out, Server.m_Info);
+			Out.push_back('}');
+			return Out;
+		}
+	}
+	return "{\"found\":false,\"clients\":[]}";
+}
+
+std::string qm_spectator_api::BuildServerSnapshotJson(const QmServerListData *pData, bool Loading, uint64_t Revision,
+	const SPingCacheSnapshot *pPingCache, const SQmMapDifficultySnapshot *pDifficulty)
 {
 	std::string Out;
 	Out.reserve(pData != nullptr ? pData->m_PublicServers.size() * 320 + 256 : 128);
@@ -173,46 +243,22 @@ std::string qm_spectator_api::BuildServerSnapshotJson(const QmServerListData *pD
 			Out.append(",\"max_players\":");
 			AppendUnsigned(&Out, Server.max_players);
 			Out.append(",\"ping_ms\":");
-			AppendNumber(&Out, Server.ping_ms);
+			const int PingMs = pPingCache != nullptr ? pPingCache->Lookup(Server.address) : Server.ping_ms;
+			AppendNumber(&Out, PingMs);
 			Out.append(",\"flags\":");
 			AppendUnsigned(&Out, Server.flags);
-			Out.append(",\"clients\":[");
-			for(uint32_t ClientIndex = 0; ClientIndex < Server.client_count; ClientIndex++)
+			if(pDifficulty != nullptr && std::strcmp(Server.community, "ddnet") == 0)
 			{
-				if(Server.clients == nullptr)
+				const std::string Diff = ResolveMapDifficultyLabel(*pDifficulty, Server.map_name, Server.name);
+				if(!Diff.empty())
 				{
-					break;
+					Out.append(",\"map_difficulty\":");
+					AppendString(&Out, Diff.c_str());
 				}
-				const QmSpectatorServerClient &Client = Server.clients[ClientIndex];
-				if(ClientIndex != 0)
-				{
-					Out.push_back(',');
-				}
-				Out.append("{\"name\":");
-				AppendString(&Out, Client.name);
-				Out.append(",\"clan\":");
-				AppendString(&Out, Client.clan);
-				Out.append(",\"skin\":");
-				AppendString(&Out, Client.skin_name);
-				Out.append(",\"country\":");
-				AppendNumber(&Out, Client.country);
-				Out.append(",\"score\":");
-				AppendNumber(&Out, Client.score);
-				Out.append(",\"afk\":");
-				AppendBool(&Out, (Client.flags & QM_SPECTATOR_SERVER_CLIENT_FLAG_AFK) != 0);
-				if(Client.has_color_body != 0)
-				{
-					Out.append(",\"color_body\":");
-					AppendUnsigned(&Out, Client.color_body);
-				}
-				if(Client.has_color_feet != 0)
-				{
-					Out.append(",\"color_feet\":");
-					AppendUnsigned(&Out, Client.color_feet);
-				}
-				Out.push_back('}');
 			}
-			Out.append("]}");
+			Out.append(",\"clients\":");
+			AppendServerClientsJson(&Out, Server);
+			Out.push_back('}');
 		}
 	}
 	Out.append("]}");

@@ -134,6 +134,7 @@ internal fun AdminWorkspace(
 	initialAddress: String? = null,
 	onViewLive: ((String, String) -> Unit)? = null,
 	liveGame: Boolean = false,
+	active: Boolean = true,
 ) {
 	val context = LocalContext.current
 	val savedStore = remember(context) { SavedAdminServers(context) }
@@ -349,7 +350,7 @@ internal fun AdminWorkspace(
 		}
 	}
 
-	BackHandler { exitWorkspace() }
+	BackHandler(enabled = active) { exitWorkspace() }
 
 	DisposableEffect(Unit) {
 		onDispose {
@@ -522,31 +523,46 @@ internal fun AdminWorkspace(
 	}?.takeUnless { phase == AdminPhase.AuthFailed }
 	val canConnect = !sessionRunning && !updatingSaved && isAddressUsable(address.trim())
 
+	val topBarNeeded = liveGame || consoleVisible
 	Scaffold(
+		containerColor = MaterialTheme.colorScheme.surface,
 		topBar = {
-			TopAppBar(
-				title = { Text(if(consoleVisible) "RCON 控制台" else "RCON 管理") },
-				navigationIcon = {
-					IconButton(onClick = { exitWorkspace() }) {
-						Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回大厅")
-					}
-				},
-				actions = {
-					if(sessionRunning && consoleVisible) {
-						if(onViewLive != null && phase == AdminPhase.Connected)
-							TextButton(onClick = {
-								val token = liveToken ?: LiveAdminSession.open().also { liveToken = it }
-								LiveAdminSession.publish(token, logLines)
-								onViewLive(connectedAddress, token)
-							}) { Text("查看实时画面") }
-						TextButton(onClick = { cancelSession() }) { Text("断开") }
-					}
-				},
-			)
+			if(topBarNeeded) {
+				TopAppBar(
+					windowInsets = WindowInsets(0),
+					title = { Text(if(consoleVisible) "RCON 控制台" else "RCON 管理") },
+					navigationIcon = {
+						IconButton(onClick = {
+							if(consoleVisible && !liveGame) cancelSession() else exitWorkspace()
+						}) {
+							Icon(
+								Icons.AutoMirrored.Filled.ArrowBack,
+								contentDescription = if(liveGame) "返回观战菜单" else "断开连接",
+							)
+						}
+					},
+					actions = {
+						if(sessionRunning && consoleVisible) {
+							if(onViewLive != null && phase == AdminPhase.Connected) {
+								TextButton(onClick = {
+									val token = liveToken ?: LiveAdminSession.open().also { liveToken = it }
+									LiveAdminSession.publish(token, logLines)
+									onViewLive(connectedAddress, token)
+								}) { Text("查看实时画面") }
+							}
+							TextButton(onClick = { cancelSession() }) { Text("断开") }
+						}
+					},
+				)
+			}
 		},
 		snackbarHost = { SnackbarHost(snackbarHostState) },
 	) { padding ->
-		Box(Modifier.fillMaxSize().padding(padding)) {
+		Column(Modifier.fillMaxSize().padding(padding)) {
+			if(!topBarNeeded) {
+				ScreenHeader("管理", "RCON 远程控制台")
+			}
+			Box(Modifier.weight(1f).fillMaxWidth()) {
 			if(consoleVisible) {
 				AdminConsoleScreen(
 					address = connectedAddress.ifBlank { address.trim() },
@@ -614,6 +630,7 @@ internal fun AdminWorkspace(
 					},
 				)
 			}
+			}
 		}
 	}
 	if(saveOpen) {
@@ -621,8 +638,14 @@ internal fun AdminWorkspace(
 			onDismissRequest = { saveOpen = false },
 			title = { Text("保存管理服务器") },
 			text = {
-				Column {
-					OutlinedTextField(alias, { alias = it.take(48) }, label = { Text("别名") }, singleLine = true)
+				Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+					OutlinedTextField(
+						value = alias,
+						onValueChange = { alias = it.take(48) },
+						label = { Text("别名") },
+						singleLine = true,
+						modifier = Modifier.fillMaxWidth(),
+					)
 					Row(verticalAlignment = Alignment.CenterVertically) {
 						Text("加密保存密码", Modifier.weight(1f))
 						Switch(checked = savePassword, onCheckedChange = { savePassword = it }, enabled = password.isNotEmpty())
@@ -630,8 +653,8 @@ internal fun AdminWorkspace(
 				}
 			},
 			confirmButton = {
-				TextButton(enabled = isAddressUsable(address) && !updatingSaved, onClick = {
-					val target = adminAddress(address) ?: return@TextButton
+				Button(enabled = isAddressUsable(address) && !updatingSaved, onClick = {
+					val target = adminAddress(address) ?: return@Button
 					val label = alias.trim().ifEmpty { target.substringAfter("://") }
 					val secret = password.takeIf { savePassword }
 					saveOpen = false

@@ -22,13 +22,20 @@ export function friendServers(viewFriend: LobbyViewFriend, servers: LobbyServer[
       enriched.pingMs = entry.pingMs;
       enriched.flags = server.flags;
       enriched.location = server.location;
+      enriched.mapDifficulty = server.mapDifficulty;
       result.push(enriched);
     }
   }
   return result;
 }
 
-export function friendSkin(friendProfiles: FriendProfile[], servers: LobbyServer[], friend: string): string {
+export function friendSkin(friendProfiles: FriendProfile[], servers: LobbyServer[], friend: string,
+  viewFriend?: LobbyViewFriend): string {
+  for (const entry of viewFriend?.servers ?? []) {
+    if (entry.clientSkin && entry.clientSkin.trim().length > 0) {
+      return entry.clientSkin.trim();
+    }
+  }
   const profile = friendProfile(friendProfiles, friend);
   const key = friend.toLowerCase();
   for (const server of servers) {
@@ -41,8 +48,14 @@ export function friendSkin(friendProfiles: FriendProfile[], servers: LobbyServer
   return skin.length > 0 ? skin : 'default';
 }
 
-export function friendColorBody(friendProfiles: FriendProfile[], servers: LobbyServer[], friend: string): number {
+export function friendColorBody(friendProfiles: FriendProfile[], servers: LobbyServer[], friend: string,
+  viewFriend?: LobbyViewFriend): number {
   const profile = friendProfile(friendProfiles, friend);
+  for (const entry of viewFriend?.servers ?? []) {
+    if (entry.clientColorBody !== undefined) {
+      return entry.clientColorBody;
+    }
+  }
   const key = friend.toLowerCase();
   for (const server of servers) {
     const client = server.clients.find((entry: LobbyClient) => entry.name.toLowerCase() === key);
@@ -53,8 +66,14 @@ export function friendColorBody(friendProfiles: FriendProfile[], servers: LobbyS
   return profile?.colorBody ?? -1;
 }
 
-export function friendColorFeet(friendProfiles: FriendProfile[], servers: LobbyServer[], friend: string): number {
+export function friendColorFeet(friendProfiles: FriendProfile[], servers: LobbyServer[], friend: string,
+  viewFriend?: LobbyViewFriend): number {
   const profile = friendProfile(friendProfiles, friend);
+  for (const entry of viewFriend?.servers ?? []) {
+    if (entry.clientColorFeet !== undefined) {
+      return entry.clientColorFeet;
+    }
+  }
   const key = friend.toLowerCase();
   for (const server of servers) {
     const client = server.clients.find((entry: LobbyClient) => entry.name.toLowerCase() === key);
@@ -65,7 +84,13 @@ export function friendColorFeet(friendProfiles: FriendProfile[], servers: LobbyS
   return profile?.colorFeet ?? -1;
 }
 
-export function friendClan(friendProfiles: FriendProfile[], servers: LobbyServer[], friend: string): string {
+export function friendClan(friendProfiles: FriendProfile[], servers: LobbyServer[], friend: string,
+  viewFriend?: LobbyViewFriend): string {
+  for (const entry of viewFriend?.servers ?? []) {
+    if (entry.clientClan.trim().length > 0) {
+      return entry.clientClan.trim();
+    }
+  }
   const key = friend.toLowerCase();
   for (const server of servers) {
     const client = server.clients.find((entry: LobbyClient) => entry.name.toLowerCase() === key);
