@@ -9,7 +9,7 @@
 #include <memory>
 #include <string>
 
-QmSpectatorStatus qm_spectator_friends_lookup_player(const char *pName, char *pOut, uint32_t Capacity)
+QmSpectatorStatus qm_spectator_api::LookupFriendPlayerWithCa(const char *pName, char *pOut, uint32_t Capacity, const char *pCaBundlePath)
 {
 	constexpr size_t MAX_NAME = 128;
 	const size_t Length = qm_spectator_api::BoundedLength(pName, MAX_NAME + 1);
@@ -28,7 +28,7 @@ QmSpectatorStatus qm_spectator_friends_lookup_player(const char *pName, char *pO
 	}
 
 	std::string Body, Error;
-	if(!qm_spectator_api::FetchJson(Url.c_str(), 2 * 1024 * 1024, 5000, nullptr, nullptr, &Body, &Error))
+	if(!qm_spectator_api::FetchJson(Url.c_str(), 2 * 1024 * 1024, 5000, nullptr, pCaBundlePath, &Body, &Error))
 		return QM_SPECTATOR_STATUS_NETWORK_ERROR;
 	const std::unique_ptr<json_value, decltype(&json_value_free)> pRoot(JsonParse(Body.data(), Body.size()), json_value_free);
 	if(!pRoot || pRoot->type != json_object)
@@ -41,4 +41,9 @@ QmSpectatorStatus qm_spectator_friends_lookup_player(const char *pName, char *pO
 	std::memcpy(pOut, Player.u.string.ptr, Player.u.string.length);
 	pOut[Player.u.string.length] = '\0';
 	return QM_SPECTATOR_STATUS_OK;
+}
+
+extern "C" QmSpectatorStatus qm_spectator_friends_lookup_player(const char *pName, char *pOut, uint32_t Capacity)
+{
+	return qm_spectator_api::LookupFriendPlayerWithCa(pName, pOut, Capacity, nullptr);
 }

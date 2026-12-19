@@ -25,6 +25,9 @@ final class RconModel: ObservableObject {
 
     @Published var address: String
     @Published var password = ""
+    @Published var alias = ""
+    @Published var savedServers: [RconSavedServer] = []
+    @Published var savedNotice = ""
     @Published var state: Int32 = 0
     @Published var connected = false
     @Published var errorText = ""
@@ -64,6 +67,7 @@ final class RconModel: ObservableObject {
 
     func start() {
         guard handle == nil else { return }
+        savedServers = RconSavedServerStore.load()
         handle = DDNetRconCreate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
@@ -85,11 +89,45 @@ final class RconModel: ObservableObject {
         address = Self.normalize(address)
         _ = DDNetRconDisconnect(handle)
         errorText = ""
+        savedNotice = ""
         log.removeAll()
         players.removeAll()
         // 连接时带密码，会话线程在 Ready 后自动鉴权，不再需要单独登录一步。
         let status = DDNetRconConnect(handle, address, 5000, password)
         if status != 0 { errorText = "连接请求失败（\(status)）" }
+    }
+
+    func saveCurrentServer() {
+        let value = Self.normalize(address)
+        guard !value.isEmpty, value.contains(":") else {
+            errorText = "请填写有效的服务器地址"
+            return
+        }
+        let trimmedAlias = alias.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayAlias = trimmedAlias.isEmpty ? value : trimmedAlias
+        if let index = savedServers.firstIndex(where: { $0.address == value }) {
+            savedServers[index] = RconSavedServer(alias: displayAlias, address: value)
+        } else {
+            savedServers.append(RconSavedServer(alias: displayAlias, address: value))
+        }
+        RconSavedServerStore.save(savedServers)
+        RconSavedServerStore.savePassword(password, address: value)
+        savedNotice = "已保存服务器（密码存于系统钥匙串）"
+        errorText = ""
+    }
+
+    func connectSaved(_ server: RconSavedServer) {
+        address = server.address
+        alias = server.alias
+        password = RconSavedServerStore.password(address: server.address)
+        connect()
+    }
+
+    func deleteSaved(_ server: RconSavedServer) {
+        savedServers.removeAll { $0.address == server.address }
+        RconSavedServerStore.save(savedServers)
+        RconSavedServerStore.deletePassword(address: server.address)
+        savedNotice = ""
     }
 
     func refreshPlayers() {
@@ -195,12 +233,15 @@ struct RconView: View {
     private let close: () -> Void
     private let showClose: Bool
     private let stopOnDisappear: Bool
+    private let onWatchLive: ((String) -> Void)?
 
-    init(initialAddress: String, showClose: Bool = true, stopOnDisappear: Bool = true, close: @escaping () -> Void) {
+    init(initialAddress: String, showClose: Bool = true, stopOnDisappear: Bool = true,
+         onWatchLive: ((String) -> Void)? = nil, close: @escaping () -> Void) {
         _model = StateObject(wrappedValue: RconModel(address: initialAddress))
         self.close = close
         self.showClose = showClose
         self.stopOnDisappear = stopOnDisappear
+        self.onWatchLive = onWatchLive
     }
 
     var body: some View {
@@ -217,7 +258,14 @@ struct RconView: View {
                     }
                 }
                 if model.authenticated {
-                    ToolbarItem(placement: .primaryAction) {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        if let onWatchLive {
+                            Button("查看实时画面", systemImage: "eye") {
+                                let address = RconModel.normalize(model.address)
+                                onWatchLive(address)
+                                if showClose { close() }
+                            }
+                        }
                         Button("刷新玩家", systemImage: "arrow.clockwise") { model.refreshPlayers() }
                     }
                 }
@@ -232,22 +280,53 @@ struct RconView: View {
 
     private var connectForm: some View {
         Form {
+            if !model.savedServers.isEmpty {
+                Section("已保存的服务器") {
+                    ForEach(model.savedServers) { server in
+                        HStack(spacing: 10) {
+                            Button {
+                                model.connectSaved(server)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(server.alias)
+                                    Text(server.address)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            Spacer()
+                            Button("删除", role: .destructive) { model.deleteSaved(server) }
+                                .buttonStyle(.borderless)
+                        }
+                    }
+                }
+            }
             Section("服务器") {
                 TextField("地址，例如 1.2.3.4:8303", text: $model.address)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                 SecureField("RCON 密码", text: $model.password)
+                TextField("别名（可选）", text: $model.alias)
             }
             Section {
                 Button("连接并登录") { model.connect() }
                     .disabled(!model.canConnect || model.connected)
+                Button("保存服务器") {
+                    model.address = RconModel.normalize(model.address)
+                    model.saveCurrentServer()
+                }
+                .disabled(!model.canConnect)
                 LabeledContent("状态", value: model.stateText)
+                if !model.savedNotice.isEmpty {
+                    Text(model.savedNotice).foregroundStyle(.secondary)
+                }
                 if !model.errorText.isEmpty {
                     Text(model.errorText).foregroundStyle(.red)
                 }
             } footer: {
-                Text("只填密码，用户名留空；官方服务端会按 admin / mod / helper 的默认 key 校验。")
+                Text("只填密码，用户名留空；官方服务端会按 admin / mod / helper 的默认 key 校验。保存服务器时密码写入系统钥匙串。")
             }
         }
     }
@@ -369,6 +448,10 @@ private struct RconPlayerSheet: View {
                     }
                     Button("解除禁言") {
                         send("unmuteid \(player.id)")
+                        dismiss()
+                    }
+                    Button("移入观战") {
+                        send("set_team \(player.id) -1")
                         dismiss()
                     }
                 }

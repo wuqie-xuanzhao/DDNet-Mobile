@@ -22,6 +22,9 @@ export function friendServers(viewFriend: LobbyViewFriend, servers: LobbyServer[
       enriched.pingMs = entry.pingMs;
       enriched.flags = server.flags;
       enriched.location = server.location;
+      enriched.displayName = server.displayName;
+      enriched.regionCode = server.regionCode;
+      enriched.regionLabel = server.regionLabel;
       enriched.mapDifficulty = server.mapDifficulty;
       result.push(enriched);
     }

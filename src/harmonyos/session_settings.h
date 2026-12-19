@@ -21,5 +21,7 @@ napi_value HarmonyQuickSettingsSnapshot(napi_env Env, napi_callback_info Info);
 napi_value HarmonySetQuickSetting(napi_env Env, napi_callback_info Info);
 napi_value HarmonyValidateTexture(napi_env Env, napi_callback_info Info);
 napi_value HarmonyValidateDemo(napi_env Env, napi_callback_info Info);
+napi_value NormalizeServerAddress(napi_env Env, napi_callback_info Info);
+napi_value ResourceCatalogQuery(napi_env Env, napi_callback_info Info);
 
 #endif

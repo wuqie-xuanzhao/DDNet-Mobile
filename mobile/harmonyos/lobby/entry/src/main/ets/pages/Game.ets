@@ -1,4 +1,5 @@
 import { common, Want } from '@kit.AbilityKit';
+import { preferences } from '@kit.ArkData';
 import { accentHexFor } from '../LobbyTheme';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import pointer from '@ohos.multimodalInput.pointer';
@@ -110,10 +111,16 @@ struct Game {
   @State private quickCrosshair: boolean = true;
   @State private spectatorAddress: string = '';
   @State private spectatorInfo: string = '';
+  @State private timeoutReached: boolean = false;
 
   private context?: common.UIAbilityContext;
   private timer: number = -1;
   private loadingStart: number = Date.now();
+  private lastProgressAt: number = Date.now();
+  private lastStatusState: number = -1;
+  private lastLoadingDetail: number = -1;
+  private lastDownloadBucket: number = -1;
+  private retrying: boolean = false;
   private endHandled: boolean = false;
 
   aboutToAppear(): void {
@@ -217,12 +224,25 @@ struct Game {
     }
     if (status.ready) {
       this.ready = true;
+      this.timeoutReached = false;
       this.loadingProgress = -1;
       this.loadingHint = '';
       return;
     }
     this.ready = false;
-    this.loadingSeconds = Math.max(0, Math.floor((Date.now() - this.loadingStart) / 1000));
+    const now = Date.now();
+    const downloadBucket = status.downloadTotal > 0 ? Math.floor(Math.max(0, status.downloadAmount) / 4096) : -1;
+    if (status.state !== this.lastStatusState || status.loadingDetail !== this.lastLoadingDetail ||
+      downloadBucket !== this.lastDownloadBucket) {
+      this.lastStatusState = status.state;
+      this.lastLoadingDetail = status.loadingDetail;
+      this.lastDownloadBucket = downloadBucket;
+      this.lastProgressAt = now;
+    }
+    this.loadingSeconds = Math.max(0, Math.floor((now - this.loadingStart) / 1000));
+    if (!this.timeoutReached && this.isServerSession() && now - this.lastProgressAt >= 15000) {
+      this.timeoutReached = true;
+    }
 
     if (status.downloadTotal > 0) {
       const amount = Math.max(0, status.downloadAmount);
@@ -269,6 +289,41 @@ struct Game {
       this.loadingHint = '正在初始化渲染与游戏组件';
       this.loadingProgress = -1;
     }
+  }
+
+  private isServerSession(): boolean {
+    try {
+      const raw = AppStorage.get<string>('gameLaunchParams') ?? '';
+      if (raw.length === 0) {
+        return false;
+      }
+      const params = JSON.parse(raw) as Record<string, Object>;
+      const server = typeof params['server'] === 'string' ? params['server'] as string : '';
+      const demo = typeof params['demo'] === 'string' ? params['demo'] as string : '';
+      return server.length > 0 && demo.length === 0;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  private retrySession(): void {
+    if (this.retrying) {
+      return;
+    }
+    this.retrying = true;
+    const raw = AppStorage.get<string>('gameLaunchParams') ?? '';
+    if (raw.length === 0) {
+      void this.returnToLobby();
+      return;
+    }
+    try {
+      const store = preferences.getPreferencesSync(this.context as common.UIAbilityContext, { name: 'lobby' });
+      store.putSync('pendingGameRetry', raw);
+      store.flushSync();
+    } catch (error) {
+      hilog.error(0, 'DDNet', 'Could not persist game retry: %{public}s', String(error));
+    }
+    void this.returnToLobby();
   }
 
   private async returnToLobby(): Promise<void> {
@@ -346,7 +401,41 @@ struct Game {
 
   @Builder
   private loadingOverlay() {
-    Column({ space: 14 }) {
+    if (this.timeoutReached) {
+      Column({ space: 14 }) {
+        Text('连接超时')
+          .fontFamily((this.useMisans ? 'MiSansSemibold' : ''))
+          .fontSize(20)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.ohos_id_color_text_primary'))
+        Text('连接或加载已停滞 15 秒。请检查网络后重试。')
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
+          .fontSize(14)
+          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+          .textAlign(TextAlign.Center)
+        Row({ space: 12 }) {
+          Button('重试', { buttonStyle: ButtonStyleMode.EMPHASIZED })
+            .height(40)
+            .backgroundColor(accentHexFor(this.accentIndex))
+            .onClick(() => {
+              this.retrySession();
+            })
+          Button('返回大厅', { buttonStyle: ButtonStyleMode.NORMAL })
+            .height(40)
+            .fontColor($r('sys.color.ohos_id_color_text_primary'))
+            .onClick(() => {
+              void this.returnToLobby();
+            })
+        }
+        .margin({ top: 6 })
+      }
+      .width('100%')
+      .height('100%')
+      .justifyContent(FlexAlign.Center)
+      .backgroundColor('#CC000000')
+      .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK)
+    } else {
+      Column({ space: 14 }) {
       LoadingProgress()
         .width(48)
         .height(48)
@@ -391,6 +480,7 @@ struct Game {
     .justifyContent(FlexAlign.Center)
     .backgroundColor('#CC000000')
     .backgroundBlurStyle(BlurStyle.BACKGROUND_THICK)
+    }
   }
 
   @Builder

@@ -733,32 +733,21 @@ static jbyteArray SpectatorJson(JNIEnv *pEnv, const QmSpectator *pHandle, FJsonS
 	return nullptr;
 }
 
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeNormalizeServerAddress)(
+	JNIEnv *pEnv, jobject Object, jbyteArray Input)
+{
+	const std::string Raw = CopyUtf8(pEnv, Input, 512);
+	char aOut[512];
+	if(qm_spectator_normalize_server_address(Raw.c_str(), aOut, sizeof(aOut)) != QM_SPECTATOR_STATUS_OK || aOut[0] == '\0')
+	{
+		return nullptr;
+	}
+	return BytesFromString(pEnv, aOut);
+}
+
 extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeServerBrowserSnapshot)(JNIEnv *pEnv, jobject Object, jlong Handle)
 {
 	return SpectatorJson(pEnv, SpectatorFromJlong(Handle), qm_spectator_server_browser_snapshot_json);
-}
-
-extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorServerClients)(
-	JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Address)
-{
-	const QmSpectator *pHandle = SpectatorFromJlong(Handle);
-	if(pHandle == nullptr || Address == nullptr)
-	{
-		return nullptr;
-	}
-	const std::string Target = CopyUtf8(pEnv, Address, 512);
-	uint32_t Length = 0;
-	if(qm_spectator_server_clients_json(pHandle, Target.c_str(), nullptr, 0, &Length) != QM_SPECTATOR_STATUS_OK || Length == 0)
-	{
-		return nullptr;
-	}
-	std::string Json(Length, '\0');
-	if(qm_spectator_server_clients_json(pHandle, Target.c_str(), Json.data(), Length, &Length) != QM_SPECTATOR_STATUS_OK)
-	{
-		return nullptr;
-	}
-	Json.resize(Length);
-	return BytesFromString(pEnv, Json);
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeServerBrowserPings)(JNIEnv *pEnv, jobject Object, jlong Handle)
@@ -785,6 +774,32 @@ extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, 
 extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeResourceCatalog)(JNIEnv *pEnv, jobject Object, jlong Handle)
 {
 	return SpectatorJson(pEnv, SpectatorFromJlong(Handle), qm_spectator_resource_catalog_json);
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeResourceCatalogQuery)(JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Folder, jbyteArray Search, jint Sort)
+{
+	const QmSpectator *pHandle = SpectatorFromJlong(Handle);
+	if(pHandle == nullptr)
+	{
+		return nullptr;
+	}
+	const std::string FolderValue = CopyUtf8(pEnv, Folder, 128);
+	const std::string SearchValue = CopyUtf8(pEnv, Search, 512);
+	for(int Attempt = 0; Attempt < 4; Attempt++)
+	{
+		uint32_t Length = 0;
+		if(qm_spectator_resource_catalog_query_json(pHandle, FolderValue.c_str(), SearchValue.c_str(), Sort, nullptr, 0, &Length) != QM_SPECTATOR_STATUS_OK || Length == 0)
+		{
+			return nullptr;
+		}
+		std::string Json(Length, '\0');
+		if(qm_spectator_resource_catalog_query_json(pHandle, FolderValue.c_str(), SearchValue.c_str(), Sort, Json.data(), Length, &Length) == QM_SPECTATOR_STATUS_OK)
+		{
+			Json.resize(Length);
+			return BytesFromString(pEnv, Json);
+		}
+	}
+	return nullptr;
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeResourceLibrary)(JNIEnv *pEnv, jobject Object, jlong Handle)
@@ -863,11 +878,11 @@ extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, 
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeLookupPlayer)(
-	JNIEnv *pEnv, jobject Object, jbyteArray Name)
+	JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Name)
 {
 	const std::string Player = CopyUtf8(pEnv, Name, 129);
 	char aResult[129];
-	const auto Status = qm_spectator_friends_lookup_player(Player.c_str(), aResult, sizeof(aResult));
+	const auto Status = qm_spectator_friends_lookup_player_ex(SpectatorFromJlong(Handle), Player.c_str(), aResult, sizeof(aResult));
 	if(Status == QM_SPECTATOR_STATUS_OK)
 		return BytesFromString(pEnv, aResult);
 	return Status == QM_SPECTATOR_STATUS_NOT_FOUND ? pEnv->NewByteArray(0) : nullptr;
@@ -906,12 +921,12 @@ static void AppendJsonString(std::string *pOut, const char *pValue, size_t MaxLe
  * status OK carries country/flags/colors/last_seen/skin_name/clan; for other
  * statuses only status is meaningful and the rest are neutral defaults. */
 extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorFetchFriendProfile)(
-	JNIEnv *pEnv, jobject Object, jbyteArray Name)
+	JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Name)
 {
 	QmSpectatorFriendProfile Profile{};
 	Profile.struct_size = sizeof(Profile);
 	const std::string Player = CopyUtf8(pEnv, Name);
-	const QmSpectatorStatus Status = Player.empty() ? QM_SPECTATOR_STATUS_INVALID_ARGUMENT : qm_spectator_friends_fetch_profile(Player.c_str(), &Profile);
+	const QmSpectatorStatus Status = Player.empty() ? QM_SPECTATOR_STATUS_INVALID_ARGUMENT : qm_spectator_friends_fetch_profile_ex(SpectatorFromJlong(Handle), Player.c_str(), &Profile);
 	char aJson[1024];
 	if(Status == QM_SPECTATOR_STATUS_OK)
 	{

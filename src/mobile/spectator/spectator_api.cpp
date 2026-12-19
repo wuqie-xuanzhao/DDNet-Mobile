@@ -1,6 +1,7 @@
 #include "spectator_api.h"
 
 #include "friends_service.h"
+#include "lobby_format.h"
 #include "lobby_view.h"
 #include "map_difficulty.h"
 #include "ping_cache.h"
@@ -92,6 +93,7 @@ struct QmSpectator
 	std::string SpectateServerAddress;
 	std::string SpectateFollowName;
 	std::string SpectateFollowClan;
+	std::string CaBundlePath;
 };
 
 template<typename T>
@@ -191,8 +193,46 @@ extern "C" QmSpectatorStatus qm_spectator_set_cache_dir(QmSpectator *p_self, con
 	p_self->ServerBrowser.SetCacheDir(p_cache_dir);
 	p_self->MapDifficulty.OpenCacheDir(p_cache_dir);
 	p_self->Resources.SetCacheDir(p_cache_dir);
-	qm_spectator_api::RememberCaBundlePathForCacheDir(p_cache_dir);
+	p_self->CaBundlePath = qm_spectator_api::CaBundlePathForCacheDir(p_cache_dir);
 	return PingOk ? QM_SPECTATOR_STATUS_OK : QM_SPECTATOR_STATUS_INTERNAL_ERROR;
+}
+
+extern "C" QmSpectatorStatus qm_spectator_friends_lookup_player_ex(const QmSpectator *p_self, const char *p_name, char *p_out, uint32_t capacity)
+{
+	if(p_self == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return qm_spectator_api::LookupFriendPlayerWithCa(p_name, p_out, capacity, p_self->CaBundlePath.c_str());
+}
+
+extern "C" QmSpectatorStatus qm_spectator_friends_fetch_profile_ex(const QmSpectator *p_self, const char *p_name, QmSpectatorFriendProfile *p_out)
+{
+	if(p_self == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return qm_spectator_api::FetchFriendProfileWithCa(p_name, p_out, p_self->CaBundlePath.c_str());
+}
+
+extern "C" QmSpectatorStatus qm_spectator_normalize_server_address(const char *p_input, char *p_out, uint32_t capacity)
+{
+	if(p_out == nullptr || capacity == 0)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	p_out[0] = '\0';
+	if(p_input == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	const std::string Normalized = qm_spectator_api::NormalizeBookmarkAddress(p_input);
+	if(Normalized.size() >= capacity)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	std::memcpy(p_out, Normalized.c_str(), Normalized.size() + 1);
+	return QM_SPECTATOR_STATUS_OK;
 }
 
 extern "C" QmSpectatorStatus qm_spectator_server_browser_refresh(QmSpectator *p_self)
@@ -234,6 +274,15 @@ extern "C" QmSpectatorStatus qm_spectator_resource_catalog_json(const QmSpectato
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
 	return CopyJsonToBuffer(p_self->Resources.CatalogJson(), p_out, capacity, p_length);
+}
+
+extern "C" QmSpectatorStatus qm_spectator_resource_catalog_query_json(const QmSpectator *p_self, const char *p_folder, const char *p_search, int32_t sort, char *p_out, uint32_t capacity, uint32_t *p_length)
+{
+	if(p_self == nullptr || p_length == nullptr || sort < 0 || sort > 4)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return CopyJsonToBuffer(p_self->Resources.CatalogQueryJson(p_folder == nullptr ? "" : p_folder, p_search == nullptr ? "" : p_search, sort), p_out, capacity, p_length);
 }
 
 extern "C" QmSpectatorStatus qm_spectator_resource_library_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length)
@@ -486,18 +535,6 @@ extern "C" QmSpectatorStatus qm_spectator_server_browser_pings_json(const QmSpec
 	std::shared_ptr<const CQmServerBrowserService::SData> p_data;
 	p_self->ServerBrowser.SnapshotState(&p_data, nullptr, nullptr);
 	const std::string Json = p_self->PingCache.BuildPingsJson(p_data);
-	return CopyJsonToBuffer(Json, p_out, capacity, p_length);
-}
-
-extern "C" QmSpectatorStatus qm_spectator_server_clients_json(const QmSpectator *p_self, const char *p_address, char *p_out, uint32_t capacity, uint32_t *p_length)
-{
-	if(p_self == nullptr || p_address == nullptr || p_address[0] == '\0' || p_length == nullptr)
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-	std::shared_ptr<const CQmServerBrowserService::SData> p_data;
-	p_self->ServerBrowser.SnapshotState(&p_data, nullptr, nullptr);
-	const std::string Json = qm_spectator_api::BuildServerClientsJson(p_data.get(), p_address);
 	return CopyJsonToBuffer(Json, p_out, capacity, p_length);
 }
 

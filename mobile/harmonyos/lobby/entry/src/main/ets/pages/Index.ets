@@ -2,14 +2,15 @@ import { common, ConfigurationConstant, Want } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { display, SymbolGlyphModifier, window } from '@kit.ArkUI';
 import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
-import { i18n } from '@kit.LocalizationKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import session from 'libmain.so';
 import { buildLobbyQueryJson, CountryFilterOption, FriendProfile, LobbyClient, LobbyCommunity, LobbyServer, LobbyView,
   LobbyViewFriend, LobbyViewGroup, GameLanguageOption, loadCachedServers, loadFriendProfile, loadServers, lookupPlayer, PinnedChip,
   parseLobbyView, replaceFriends } from '../LobbyData';
-import { bookmarkKey, buildSettingsSnapshot, DisplayChangeListener, formatServerLocation, migrateLegacyHistory,
+import { languageLabelFor, loadGameLanguageOptions, resolveLanguageFile } from '../LobbyLanguage';
+import { startGameWithParameters, takePendingGameRetry } from '../GameRetry';
+import { bookmarkKey, buildSettingsSnapshot, DisplayChangeListener, fitGameUtf8, migrateLegacyHistory,
   normalizeServerAddress, parseBookmarks, parseStoredProfiles, registerDisplayRefresh, resolveFrameRate,
   roundRefreshRate, ServerBookmark, unregisterDisplayRefresh } from '../LobbyLogic';
 import { collectDemos, demoDirectoryFor, exportDemoFile, importDemoFile } from '../DemoFiles';
@@ -198,7 +199,7 @@ struct Index {
         'languages/traditional_chinese.txt', 'english', 'languages/japanese.txt', 'languages/korean.txt'];
       this.languageFileSel = savedLanguageSel === 'english' ? '' :
         (savedLanguageSel.length > 0 ? savedLanguageSel : legacyFiles[legacyLanguage]);
-      this.loadLanguageOptions(context);
+      this.languageOptions = loadGameLanguageOptions(context);
       this.friendProfiles = this.loadStoredProfiles(this.store.getSync('friendProfiles', '[]') as string);
       if (this.friendProfiles.length === 0) {
         this.friendProfiles = migrateLegacyHistory(this.store.getSync('friendLastSeen', '[]') as string);
@@ -272,6 +273,41 @@ struct Index {
       this.refreshDemos();
     } catch {
       this.notify('无法读取回放库');
+    }
+    this.tryResumePendingGameRetry();
+  }
+
+  private tryResumePendingGameRetry(): void {
+    if (this.store === undefined) {
+      return;
+    }
+    const parameters = takePendingGameRetry(this.store);
+    if (parameters === undefined) {
+      return;
+    }
+    // Wait for the previous GameAbility process to finish tearing down.
+    setTimeout(() => {
+      void this.launchGameWithParameters(parameters);
+    }, 1500);
+  }
+
+  private async launchGameWithParameters(parameters: Record<string, Object>): Promise<void> {
+    if (this.launching) {
+      return;
+    }
+    this.launching = true;
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    try {
+      await startGameWithParameters(context, parameters);
+      const server = typeof parameters['server'] === 'string' ? parameters['server'] as string : '';
+      if (server.length > 0) {
+        const live = this.findLiveServer(server);
+        this.recordRecentServer(server, live?.name ?? '');
+      }
+    } catch (error) {
+      this.notify('无法启动观战引擎');
+    } finally {
+      this.launching = false;
     }
   }
 
@@ -403,55 +439,13 @@ struct Index {
     return this.isLandscape() && this.viewportWidth >= 600;
   }
 
-  private loadLanguageOptions(context: common.UIAbilityContext): void {
-    const fallback: GameLanguageOption[] = [
-      { file: 'system', label: '跟随系统' },
-      { file: '', label: 'English' },
-      { file: 'languages/simplified_chinese.txt', label: '简体中文' },
-      { file: 'languages/traditional_chinese.txt', label: '繁體中文' },
-      { file: 'languages/japanese.txt', label: '日本語' },
-      { file: 'languages/korean.txt', label: '한국어' },
-    ];
-    try {
-      const path = `${context.filesDir}/engine/data/languages/index.txt`;
-      const file = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
-      let text = '';
-      try {
-        const stat = fileIo.statSync(path);
-        const buffer = new ArrayBuffer(Math.min(stat.size, 65536));
-        const bytesRead = fileIo.readSync(file.fd, buffer, { offset: 0, length: buffer.byteLength });
-        const decoder = new util.TextDecoder('utf-8');
-        text = decoder.decode(new Uint8Array(buffer, 0, bytesRead));
-      } finally {
-        fileIo.closeSync(file);
-      }
-      const lines = text.split('\n').map((line: string) => line.trim()).filter((line: string) => line.length > 0 && !line.startsWith('#'));
-      if (lines.length >= 4) {
-        const options: GameLanguageOption[] = [
-          { file: 'system', label: '跟随系统' },
-          { file: '', label: 'English' },
-        ];
-        for (let i = 0; i + 3 < lines.length; i += 4) {
-          const label = lines[i + 1].startsWith('== ') ? lines[i + 1].substring(3) : lines[i + 1];
-          options.push({ file: `languages/${lines[i]}.txt`, label });
-        }
-        if (options.length > 2) {
-          this.languageOptions = options;
-          return;
-        }
-      }
-    } catch {
-    }
-    this.languageOptions = fallback;
-  }
-
   // 设置以 ABI 快照为运行时真值；preferences 只做持久化镜像（与 Android/iOS 同模式）。
   private applySettingsToAbi(): boolean {
     try {
       return (session.settingsApply(buildSettingsSnapshot({
         frameRate: this.frameRate, autoSpectate: this.autoSpectate, hideHud: this.hideHud, vsync: this.vsync,
-        skinSource: this.skinSource, playerName: this.playerName, playerClan: this.playerClan,
-        skinUrl: this.skinUrl, languageFile: this.languageFile(), backend: '',
+        skinSource: this.skinSource, playerName: fitGameUtf8(this.playerName, 15), playerClan: fitGameUtf8(this.playerClan, 11),
+        skinUrl: this.skinUrl, languageFile: resolveLanguageFile(this.languageFileSel), backend: '',
         showFps: this.gameShowFps, nameplates: this.gameNameplates, nameplatesClan: this.gameNameplatesClan,
         showGuide: this.gameHookGuide, showOthers: this.gameOtherTeams, showChat: this.gameShowChat,
         showKillfeed: this.gameShowKillfeed, highDetail: this.gameHighDetail, showMotd: this.gameShowMotd,
@@ -472,40 +466,6 @@ struct Index {
 
   private syncSettings(): void {
     this.settingsInitialized = this.applySettingsToAbi();
-  }
-
-  private languageLabel(): string {
-    for (const option of this.languageOptions) {
-      if (option.file === this.languageFileSel) {
-        return option.label;
-      }
-    }
-    return this.languageFileSel === 'system' ? '跟随系统' : 'English';
-  }
-
-  private languageFile(): string {
-    if (this.languageFileSel === 'english') {
-      return '';
-    }
-    if (this.languageFileSel !== 'system') {
-      return this.languageFileSel;
-    }
-    try {
-      const language = i18n.System.getSystemLanguage().toLowerCase();
-      const region = i18n.System.getSystemRegion().toUpperCase();
-      if (language.startsWith('zh')) {
-        return region === 'TW' || region === 'HK' || region === 'MO' || language.includes('hant') ?
-          'languages/traditional_chinese.txt' : 'languages/simplified_chinese.txt';
-      }
-      if (language.startsWith('ja')) {
-        return 'languages/japanese.txt';
-      }
-      if (language.startsWith('ko')) {
-        return 'languages/korean.txt';
-      }
-    } catch {
-    }
-    return '';
   }
 
   private isCompact(): boolean { return this.viewportWidth < 600; }
@@ -584,14 +544,12 @@ struct Index {
     const counts = new Map<string, number>();
     const unknownCodes = new Set<string>();
     for (const server of this.servers) {
-      const raw = server.location.trim();
-      const sep = raw.lastIndexOf(':');
-      const code = (sep >= 0 ? raw.substring(sep + 1) : raw).trim().toLowerCase();
+      const code = server.regionCode;
       if (code.length === 0) {
         unknownCodes.add('__unknown__');
         continue;
       }
-      const label = formatServerLocation(code);
+      const label = server.regionLabel.length > 0 ? server.regionLabel : code.toUpperCase();
       if (label === code.toUpperCase()) {
         unknownCodes.add(code);
         continue;
@@ -1153,10 +1111,10 @@ struct Index {
         bundleName: context.abilityInfo.bundleName,
         abilityName: 'GameAbility',
         parameters: { server, followName, demo, frameRate: this.frameRate, autoSpectate: this.autoSpectate,
-          hideHud: this.hideHud, vsync: this.vsync, playerName: this.playerName, playerClan: this.playerClan,
+          hideHud: this.hideHud, vsync: this.vsync, playerName: fitGameUtf8(this.playerName, 15), playerClan: fitGameUtf8(this.playerClan, 11),
           accent: accentSelectedIndex(), useMisans: AppStorage.get<boolean>('lobbyUseMisans') ?? true,
           appearance: this.appearance,
-          skinSource: this.skinSource, skinUrl: this.skinUrl, languageFile: this.languageFile(),
+          skinSource: this.skinSource, skinUrl: this.skinUrl, languageFile: resolveLanguageFile(this.languageFileSel),
           autoDemo: this.autoDemoRecord, autoDemoMax: this.autoDemoMax,
           gameOptions: this.gameOptionsWire() }
       };
@@ -1406,7 +1364,7 @@ struct Index {
       appearance: $appearance,
       languageFileSel: $languageFileSel,
       languages: this.languageOptions,
-      languageLabel: this.languageLabel(),
+      languageLabel: languageLabelFor(this.languageOptions, this.languageFileSel),
       skinSource: $skinSource,
       skinUrl: $skinUrl,
       playerName: $playerName,

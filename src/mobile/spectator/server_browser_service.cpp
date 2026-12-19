@@ -358,10 +358,9 @@ bool qm_spectator_api::FetchJson(const char *pUrl, size_t Limit, long TimeoutMs,
 #if defined(CONF_PLATFORM_ANDROID)
 	curl_easy_setopt(pCurl, CURLOPT_CAPATH, "/system/etc/security/cacerts");
 #endif
-	const std::string EffectiveCaBundlePath = (pCaBundlePath != nullptr && pCaBundlePath[0] != '\0') ? pCaBundlePath : qm_spectator_api::GlobalCaBundlePath();
-	if(!EffectiveCaBundlePath.empty())
+	if(pCaBundlePath != nullptr && pCaBundlePath[0] != '\0')
 	{
-		curl_easy_setopt(pCurl, CURLOPT_CAINFO, EffectiveCaBundlePath.c_str());
+		curl_easy_setopt(pCurl, CURLOPT_CAINFO, pCaBundlePath);
 	}
 #if defined(CONF_PLATFORM_IOS)
 	else

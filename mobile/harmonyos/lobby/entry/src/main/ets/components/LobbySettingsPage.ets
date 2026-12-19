@@ -3,6 +3,7 @@ import { accentHexFor, ACCENT_PRESETS, AccentPreset, accentSelectedIndex, lobbyF
 import { fileIo, picker } from '@kit.CoreFileKit';
 import session from 'libmain.so';
 import { GameLanguageOption } from '../LobbyData';
+import { fitGameUtf8 } from '../LobbyLogic';
 import { LobbyStorageAboutPage } from './LobbyStorageAboutPage';
 import { LobbyWorkshopPage } from './LobbyWorkshopPage';
 import { LobbyAccentRow, LobbyBackHeader, LobbyBadgeRow, LobbyChoiceRow, LobbySectionHeader } from './LobbySettingsRows';
@@ -280,7 +281,7 @@ export struct LobbySettingsPage {
   private selectMenuContent(kind: string) {
     Menu() {
       ForEach(kind === 'frameRate' ? this.frameRates.map((rate: number): string => `${rate} Hz`) :
-        (kind === 'autoDemoMax' ? ['无限', '5 个', '10 个', '20 个', '50 个', '100 个'] : ['关闭', '开启', '仅同队']),
+        (kind === 'autoDemoMax' ? ['无限', '5 个', '10 个', '20 个', '50 个', '100 个'] : ['隐藏', '显示', '半透明']),
         (label: string, optionIndex: number) => {
           MenuItem() {
             Row({ space: 8 }) {
@@ -342,7 +343,7 @@ export struct LobbySettingsPage {
       return this.autoDemoMaxLabel();
     }
     if (kind === 'otherTeams') {
-      return ['关闭', '开启', '仅同队'][this.gameOtherTeams] ?? '开启';
+      return ['隐藏', '显示', '半透明'][this.gameOtherTeams] ?? '显示';
     }
     return '';
   }
@@ -548,8 +549,9 @@ export struct LobbySettingsPage {
             .layoutWeight(1)
             .maxLength(16)
             .onChange((value: string) => {
-              this.playerName = value;
-              this.onSettingChanged('playerName', value);
+              const fitted = fitGameUtf8(value, 15);
+              this.playerName = fitted;
+              this.onSettingChanged('playerName', fitted);
             })
         }
         .width('100%')
@@ -565,8 +567,9 @@ export struct LobbySettingsPage {
             .layoutWeight(1)
             .maxLength(12)
             .onChange((value: string) => {
-              this.playerClan = value;
-              this.onSettingChanged('playerClan', value);
+              const fitted = fitGameUtf8(value, 11);
+              this.playerClan = fitted;
+              this.onSettingChanged('playerClan', fitted);
             })
         }
         .width('100%')

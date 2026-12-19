@@ -37,10 +37,9 @@ namespace qm_mobile_spectator
 		NEXT,
 		// 跟随当前视野中心最近的 Tee：拖着画面看人时不用再去列表里按 ID 找人。
 		NEAREST_TEE,
-		// 观战端专用：计分板面板、实体层循环、取景方式切换。
+		// 观战端专用：计分板面板、实体层循环。
 		SCOREBOARD,
 		ENTITY_LAYER,
-		CAMERA_MODE,
 		MENU,
 		CHAT,
 		PAUSE,
@@ -77,14 +76,6 @@ namespace qm_mobile_spectator
 		}
 		return Best;
 	}
-
-	// 取景方式已统一为拖动（单指拖画面）：保留枚举与 CAMERA_MODE 动作位仅为
-	// 历史布局/动作序号兼容，轮盘绘制、摇杆推进与切换行为在全平台移除。
-	enum ECameraMode
-	{
-		CAMERA_MODE_JOYSTICK = 0,
-		CAMERA_MODE_DRAG = 1,
-	};
 
 	// 实体层循环：背景层（只看地图）→ 叠加 → 游戏层（实体铺满）。
 	// cl_overlay_entities 就是这三档：0 只画地图瓦片，100 只画实体层，中间值两者叠加。
@@ -144,8 +135,7 @@ namespace qm_mobile_spectator
 			Result.m_aButtons[i] = {Screen.x - 180.0f + (i % 3) * 54.0f, Screen.y - 118.0f, 48.0f, 38.0f};
 		for(int i = NEAREST_TEE; i <= ENTITY_LAYER; ++i)
 			Result.m_aButtons[i] = {Screen.x - 180.0f + (i - NEAREST_TEE) * 54.0f, Screen.y - 74.0f, 48.0f, 38.0f};
-		// 右上：取景方式、暂停、聊天、菜单。
-		Result.m_aButtons[CAMERA_MODE] = {Screen.x - 212.0f, 16.0f, 44.0f, 34.0f};
+		// 右上：暂停、聊天、菜单。
 		Result.m_aButtons[MENU] = {Screen.x - 62.0f, 16.0f, 44.0f, 34.0f};
 		Result.m_aButtons[CHAT] = {Screen.x - 112.0f, 16.0f, 44.0f, 34.0f};
 		if(Demo)

@@ -26,10 +26,12 @@ int DDNetIosQuickSettingsSnapshot(void);
 void DDNetIosSetQuickSetting(int Flag, int Enabled);
 /* 一次取全菜单状态：地址填入缓冲，HUD/垂直同步经出参返回。 */
 int DDNetIosMenuSnapshot(char *pAddress, int AddressCapacity, int *pHideHud, int *pVsync, char *pInfo, int InfoCapacity);
+/* Thread-safe loading snapshot for the native connection watchdog. */
+int DDNetLobbyGameStatus(int *pState, int *pDetail, int *pDownloadAmount, int *pReady);
 
+int DDNetLobbyNormalizeServerAddress(const char *pInput, char *pOut, int Capacity);
 int DDNetLobbyServerRefresh(void);
 int DDNetLobbyServerSnapshot(char *pOut, int Capacity, int *pLength);
-int DDNetLobbyServerClients(const char *pAddress, char *pOut, int Capacity, int *pLength);
 int DDNetLobbyFriendsReplace(const char *pJson);
 int DDNetLobbyQuerySet(const char *pJson);
 int DDNetLobbyView(char *pOut, int Capacity, int *pLength);
@@ -69,6 +71,7 @@ int DDNetLobbyFullRevision(uint64_t *pServerRevision, uint64_t *pPingRevision, i
 int DDNetLobbySetUserRoot(const char *pUserRoot);
 int DDNetLobbyResourceRefresh(void);
 int DDNetLobbyResourceCatalog(char *pOut, int Capacity, int *pLength);
+int DDNetLobbyResourceCatalogQuery(const char *pFolder, const char *pSearch, int Sort, char *pOut, int Capacity, int *pLength);
 int DDNetLobbyResourceLibrary(char *pOut, int Capacity, int *pLength);
 int DDNetLobbyResourceDownload(const char *pHash);
 int DDNetLobbyResourceApply(int SlotIndex, const char *pId);

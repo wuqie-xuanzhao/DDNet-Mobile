@@ -29,7 +29,10 @@ private struct LobbyRoot: View {
                 }
             }
             .alert("观战", isPresented: Binding(get: { session.error != nil }, set: { if !$0 { session.error = nil } })) {
-                Button("好", role: .cancel) {}
+                if session.canRetry {
+                    Button("重试") { session.retry() }
+                }
+                Button("返回大厅", role: .cancel) {}
             } message: { Text(session.error ?? "") }
             .alert("版本不兼容", isPresented: $session.abiMismatch) {
                 Button("好", role: .cancel) {}
@@ -69,6 +72,7 @@ func lobbyDidReturn(_ controller: UnsafeMutableRawPointer, _ error: UnsafePointe
 struct LobbyTabs: View {
     private enum Tab { case servers, friends, demos, admin, settings }
 
+    @EnvironmentObject private var session: LobbySession
     @State private var selectedTab = Tab.servers
     @State private var servers: [Server] = []
     @State private var directoryLoaded = false
@@ -97,7 +101,8 @@ struct LobbyTabs: View {
                 .tabItem { Label("回放", systemImage: "play.rectangle") }
                 .tag(Tab.demos)
 
-            RconView(initialAddress: "", showClose: false, stopOnDisappear: false) {}
+            RconView(initialAddress: "", showClose: false, stopOnDisappear: false,
+                     onWatchLive: { address in session.start(server: address) }) {}
                 .tabItem { Label("管理", systemImage: "wrench.and.screwdriver") }
                 .tag(Tab.admin)
 
@@ -333,24 +338,66 @@ private struct LobbySettings: View {
     }
 
     private func compareReleaseVersions(_ a: String, _ b: String) -> ComparisonResult {
-        func splitVersion(_ value: String) -> [String] {
-            value.dropFirst(value.hasPrefix("v") ? 1 : 0).split(separator: "-").map(String.init)
+        func isAsciiDigit(_ character: Character) -> Bool { character.isASCII && character.isNumber }
+        func parseVersion(_ value: String) -> (core: [String], suffix: [String])? {
+            var raw = value
+            if raw.hasPrefix("v") { raw.removeFirst() }
+            let dash = raw.firstIndex(of: "-")
+            let coreText = dash.map { String(raw[..<$0]) } ?? raw
+            let suffixText = dash.map { String(raw[raw.index(after: $0)...]) }
+            let core = coreText.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+            guard !core.isEmpty, core.allSatisfy({ !$0.isEmpty && $0.allSatisfy(isAsciiDigit) }) else { return nil }
+            if let suffixText {
+                let suffix = suffixText.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+                guard !suffix.isEmpty, suffix.allSatisfy({ part in
+                    !part.isEmpty && part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+                }) else { return nil }
+                return (core, suffix)
+            }
+            return (core, [])
         }
-        let left = splitVersion(a)
-        let right = splitVersion(b)
-        let leftCore = (left.first ?? "").split(separator: ".").map(String.init)
-        let rightCore = (right.first ?? "").split(separator: ".").map(String.init)
-        for index in 0..<max(leftCore.count, rightCore.count) {
-            let x = index < leftCore.count ? Int(leftCore[index]) ?? 0 : 0
-            let y = index < rightCore.count ? Int(rightCore[index]) ?? 0 : 0
-            if x != y { return x < y ? .orderedAscending : .orderedDescending }
+        func compareNumbers(_ x: String, _ y: String) -> ComparisonResult {
+            let left = x.drop(while: { $0 == "0" })
+            let right = y.drop(while: { $0 == "0" })
+            if left.count != right.count { return left.count < right.count ? .orderedAscending : .orderedDescending }
+            if left == right { return .orderedSame }
+            return left < right ? .orderedAscending : .orderedDescending
         }
-        let leftSuffix = left.count > 1 ? left[1] : ""
-        let rightSuffix = right.count > 1 ? right[1] : ""
-        if leftSuffix == rightSuffix { return .orderedSame }
-        if leftSuffix.isEmpty { return .orderedDescending }
-        if rightSuffix.isEmpty { return .orderedAscending }
-        return leftSuffix < rightSuffix ? .orderedAscending : .orderedDescending
+        let left = parseVersion(a)
+        let right = parseVersion(b)
+        if left == nil || right == nil {
+            if left == nil && right == nil { return .orderedSame }
+            return left == nil ? .orderedAscending : .orderedDescending
+        }
+        guard let left, let right else { return .orderedSame }
+        for index in 0..<max(left.core.count, right.core.count) {
+            let result = compareNumbers(index < left.core.count ? left.core[index] : "0",
+                                        index < right.core.count ? right.core[index] : "0")
+            if result != .orderedSame { return result }
+        }
+        if left.suffix.isEmpty || right.suffix.isEmpty {
+            if left.suffix.isEmpty && right.suffix.isEmpty { return .orderedSame }
+            return left.suffix.isEmpty ? .orderedDescending : .orderedAscending
+        }
+        for index in 0..<min(left.suffix.count, right.suffix.count) {
+            let l = left.suffix[index]
+            let r = right.suffix[index]
+            let lNumeric = l.allSatisfy(isAsciiDigit)
+            let rNumeric = r.allSatisfy(isAsciiDigit)
+            let result: ComparisonResult
+            if lNumeric && rNumeric {
+                result = compareNumbers(l, r)
+            } else if lNumeric {
+                result = .orderedAscending
+            } else if rNumeric {
+                result = .orderedDescending
+            } else {
+                result = l == r ? .orderedSame : (l < r ? .orderedAscending : .orderedDescending)
+            }
+            if result != .orderedSame { return result }
+        }
+        if left.suffix.count == right.suffix.count { return .orderedSame }
+        return left.suffix.count < right.suffix.count ? .orderedAscending : .orderedDescending
     }
 
     private func checkForUpdates() {
@@ -410,11 +457,13 @@ private struct LobbySettings: View {
             Section("玩家") {
                 TextField("玩家名", text: $playerName)
                     .onChange(of: playerName) { _, value in
-                        if value.count > 15 { playerName = String(value.prefix(15)) }
+                        let fitted = fitGameUtf8(value, capacity: 15)
+                        if fitted != value { playerName = fitted }
                     }
                 TextField("战队名", text: $playerClan)
                     .onChange(of: playerClan) { _, value in
-                        if value.count > 11 { playerClan = String(value.prefix(11)) }
+                        let fitted = fitGameUtf8(value, capacity: 11)
+                        if fitted != value { playerClan = fitted }
                     }
             }
             Section("他人皮肤") {
@@ -495,6 +544,7 @@ private struct LobbySettings: View {
                     hideHud = seeded.hideHud
                     vsync = seeded.vsync
                 }
+                applyLobbySettings(frameRate: frameRate, autoSpectate: autoSpectate, hideHud: hideHud, vsync: vsync)
                 var soundFlag: Int32 = 0
                 if DDNetLobbySoundPackActive(&soundFlag) == 0 {
                     soundActive = soundFlag != 0
@@ -517,9 +567,9 @@ private struct LobbySettings: View {
                 Toggle("他人钩索辅助线", isOn: $gameHookGuide)
                     .onChange(of: gameHookGuide) { _, _ in applyLobbyGameOptions() }
                 Picker("非同队玩家", selection: $gameOtherTeams) {
-                    Text("关闭").tag(0)
-                    Text("开启").tag(1)
-                    Text("仅同队").tag(2)
+                    Text("隐藏").tag(0)
+                    Text("显示").tag(1)
+                    Text("半透明").tag(2)
                 }
                 .onChange(of: gameOtherTeams) { _, _ in applyLobbyGameOptions() }
                 Toggle("聊天框", isOn: $gameShowChat)
@@ -744,18 +794,33 @@ private func lobbyDiagnosticLogTail() -> String {
     return String(decoding: data, as: UTF8.self)
 }
 
-private func lobbyResourceData(catalog: Bool) throws -> Data {
+private func lobbyResourceData(catalog: Bool, folder: String = "", search: String = "", sort: Int = 0) throws -> Data {
     for _ in 0..<3 {
         var length: Int32 = 0
-        let queryStatus = catalog ? DDNetLobbyResourceCatalog(nil, 0, &length) : DDNetLobbyResourceLibrary(nil, 0, &length)
+        let queryStatus: Int32
+        if catalog {
+            queryStatus = folder.withCString { folderPointer in
+                search.withCString { searchPointer in
+                    DDNetLobbyResourceCatalogQuery(folderPointer, searchPointer, Int32(sort), nil, 0, &length)
+                }
+            }
+        } else {
+            queryStatus = DDNetLobbyResourceLibrary(nil, 0, &length)
+        }
         guard queryStatus == 0, length > 0 else {
             throw URLError(.cannotParseResponse)
         }
         let capacity = Int(length) + 65536
         var buffer = [CChar](repeating: 0, count: capacity)
-        let status = buffer.withUnsafeMutableBufferPointer { pointer in
-            catalog ? DDNetLobbyResourceCatalog(pointer.baseAddress, Int32(capacity), &length)
-                    : DDNetLobbyResourceLibrary(pointer.baseAddress, Int32(capacity), &length)
+        let status: Int32 = buffer.withUnsafeMutableBufferPointer { pointer in
+            if catalog {
+                return folder.withCString { folderPointer in
+                    search.withCString { searchPointer in
+                        DDNetLobbyResourceCatalogQuery(folderPointer, searchPointer, Int32(sort), pointer.baseAddress, Int32(capacity), &length)
+                    }
+                }
+            }
+            return DDNetLobbyResourceLibrary(pointer.baseAddress, Int32(capacity), &length)
         }
         if status == 0 {
             return Data(bytes: buffer, count: Int(length))
@@ -1016,11 +1081,11 @@ private struct LobbyCatalogLightbox: View {
                     title: entry.name,
                     subtitle: "\(entry.author.isEmpty ? "" : entry.author + " · ")下载 \(entry.downloads)",
                     path: path,
-                    actionTitle: local == nil ? "下载到本地库" : local!.active ? "回滚" : "应用",
+                    actionTitle: local == nil ? "下载到本地库" : local!.active ? "恢复默认" : "应用",
                     onAction: {
                         if let local {
                             onAction(local.active
-                                ? DDNetLobbyResourceClearPointer(Int32(slotIndex))
+                                ? DDNetLobbyResourceClearActive(Int32(slotIndex))
                                 : DDNetLobbyResourceApply(Int32(slotIndex), local.id))
                         } else {
                             onAction(DDNetLobbyResourceDownload(entry.hash))
@@ -1048,10 +1113,10 @@ private struct LobbyLocalLightbox: View {
             title: entry.name,
             subtitle: "\(entry.author.isEmpty ? "" : entry.author + " · ")\(entry.source == "workshop" ? "工坊下载" : "本地导入") · \(max(1, entry.size / 1024)) KB",
             path: path,
-            actionTitle: entry.active ? "回滚" : "应用",
+            actionTitle: entry.active ? "恢复默认" : "应用",
             onAction: {
                 onAction(entry.active
-                    ? DDNetLobbyResourceClearPointer(Int32(slotIndex))
+                    ? DDNetLobbyResourceClearActive(Int32(slotIndex))
                     : DDNetLobbyResourceApply(Int32(slotIndex), entry.id))
             })
     }
@@ -1088,20 +1153,14 @@ private struct LobbyWorkshop: View {
         return slotIndex == 2
     }
 
+    private var catalogSortWire: Int {
+        if sortIndex == 1 { return 3 }
+        if sortIndex == 2 { return 4 }
+        return 1
+    }
+
     private var visibleEntries: [WsCatalogEntry] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filtered = catalog.filter {
-            $0.folder == currentFolder
-                && (needle.isEmpty || $0.name.lowercased().contains(needle) || $0.author.lowercased().contains(needle))
-        }
-        switch sortIndex {
-        case 1:
-            return filtered.sorted { $0.author != $1.author ? $0.author < $1.author : $0.name < $1.name }
-        case 2:
-            return filtered.sorted { $0.downloads != $1.downloads ? $0.downloads > $1.downloads : $0.name < $1.name }
-        default:
-            return filtered.sorted { $0.name < $1.name }
-        }
+        catalog
     }
 
     private func refreshLocals() {
@@ -1136,7 +1195,10 @@ private struct LobbyWorkshop: View {
     private func pollCatalog() {
         Task {
             for _ in 0..<80 {
-                guard let data = try? lobbyResourceData(catalog: true),
+                let folder = currentFolder
+                let search = query
+                let sort = catalogSortWire
+                guard let data = try? lobbyResourceData(catalog: true, folder: folder, search: search, sort: sort),
                       let snapshot = try? JSONDecoder().decode(WsCatalogSnapshot.self, from: data) else {
                     await MainActor.run { busy = false }
                     return
@@ -1227,7 +1289,7 @@ private struct LobbyWorkshop: View {
                         if !entry.active {
                             Button("应用") { workshopAction(DDNetLobbyResourceApply(Int32(slotIndex), entry.id)) }
                         } else {
-                            Button("回滚") { workshopAction(DDNetLobbyResourceClearPointer(Int32(slotIndex))) }
+                            Button("恢复默认") { workshopAction(DDNetLobbyResourceClearActive(Int32(slotIndex))) }
                         }
                         Button("删除", role: .destructive) { workshopAction(DDNetLobbyResourceDelete(Int32(slotIndex), entry.id)) }
                     }
@@ -1288,6 +1350,8 @@ private struct LobbyWorkshop: View {
         .navigationTitle("资源与工坊")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "搜索名称或作者")
+        .onChange(of: query) { _, _ in pollCatalog() }
+        .onChange(of: sortIndex) { _, _ in pollCatalog() }
         .sheet(item: $lightbox) { target in
             switch target {
             case let .catalog(entry, local):

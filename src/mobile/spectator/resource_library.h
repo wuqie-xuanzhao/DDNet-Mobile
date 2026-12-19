@@ -77,6 +77,8 @@ namespace qm_spectator_api
 		void RefreshCatalog();
 		QmSpectatorStatus Download(const char *pHash);
 		std::string CatalogJson() const;
+		// Filter by slot folder (empty = all) and name/author search; sort 0 default, 1 name asc, 2 name desc, 3 author, 4 downloads.
+		std::string CatalogQueryJson(const std::string &Folder, const std::string &Search, int32_t Sort) const;
 		std::string LibraryJson() const;
 
 		QmSpectatorStatus Apply(int SlotIndex, const char *pId);
@@ -128,6 +130,7 @@ namespace qm_spectator_api
 		std::string m_CacheDir;
 		std::string m_UserRoot;
 		std::string m_WorkshopDir;
+		std::string m_CaBundlePath;
 		std::thread m_Thread;
 	};
 

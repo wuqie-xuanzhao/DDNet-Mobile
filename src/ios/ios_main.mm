@@ -6,6 +6,7 @@
 #include <base/io.h>
 #include <engine/shared/protocol.h>
 #include <mobile/spectator/mobile_menu.h>
+#include <mobile/spectator/mobile_status.h>
 #include <mobile/spectator/spectator_api.h>
 #include <mobile/spectator/spectator_util.h>
 
@@ -72,30 +73,49 @@ static void SeedLobbySettings(QmSpectator *pHandle)
 	NSUserDefaults *pDefaults = [NSUserDefaults standardUserDefaults];
 	NSNumber *pAuto = [pDefaults objectForKey:@"autoSpectate"];
 	const bool AutoSpectate = pAuto != nil ? [pAuto boolValue] : true;
-	NSString *pLanguage = [pDefaults stringForKey:@"languageFile"];
-	if(pLanguage == nil)
-	{
-		// Follow-system fallback (mirrors lobbyLanguageFile in LobbyApp.swift)
-		// until the user makes an explicit language pick.
+	const auto SystemLanguageFile = []() -> NSString * {
 		NSString *pPreferred = [NSLocale preferredLanguages].firstObject ?: @"";
 		NSString *pLower = [pPreferred lowercaseString];
 		if([pLower hasPrefix:@"zh"])
 		{
-			pLanguage = ([pPreferred containsString:@"Hant"] || [pPreferred containsString:@"TW"] || [pPreferred containsString:@"HK"] || [pPreferred containsString:@"MO"]) ? @"languages/traditional_chinese.txt" : @"languages/simplified_chinese.txt";
+			return ([pPreferred containsString:@"Hant"] || [pPreferred containsString:@"TW"] || [pPreferred containsString:@"HK"] || [pPreferred containsString:@"MO"]) ? @"languages/traditional_chinese.txt" : @"languages/simplified_chinese.txt";
 		}
-		else if([pLower hasPrefix:@"ja"])
-		{
-			pLanguage = @"languages/japanese.txt";
-		}
-		else if([pLower hasPrefix:@"ko"])
-		{
-			pLanguage = @"languages/korean.txt";
-		}
-		else
-		{
+		if([pLower hasPrefix:@"ja"])
+			return @"languages/japanese.txt";
+		if([pLower hasPrefix:@"ko"])
+			return @"languages/korean.txt";
+		return @"";
+	};
+	// The Swift picker stores "system" / "english" / a language path in
+	// languageFileSel; legacy installs stored languageFile or languageIndex.
+	NSString *pLanguage = nil;
+	NSString *pSelection = [pDefaults stringForKey:@"languageFileSel"];
+	if(pSelection != nil)
+	{
+		if([pSelection isEqualToString:@"system"])
+			pLanguage = SystemLanguageFile();
+		else if([pSelection isEqualToString:@"english"])
 			pLanguage = @"";
+		else if(pSelection.length > 0)
+			pLanguage = pSelection;
+	}
+	if(pLanguage == nil)
+		pLanguage = [pDefaults stringForKey:@"languageFile"];
+	if(pLanguage == nil && [pDefaults objectForKey:@"languageIndex"] != nil)
+	{
+		NSArray<NSString *> *pLegacyFiles = @[
+			@"system", @"languages/simplified_chinese.txt", @"languages/traditional_chinese.txt",
+			@"english", @"languages/japanese.txt", @"languages/korean.txt"];
+		const NSInteger LegacyIndex = [[pDefaults objectForKey:@"languageIndex"] integerValue];
+		if(LegacyIndex >= 0 && LegacyIndex < static_cast<NSInteger>(pLegacyFiles.count))
+		{
+			NSString *pLegacy = pLegacyFiles[LegacyIndex];
+			pLanguage = [pLegacy isEqualToString:@"system"] ? SystemLanguageFile() :
+				    ([pLegacy isEqualToString:@"english"] ? @"" : pLegacy);
 		}
 	}
+	if(pLanguage == nil)
+		pLanguage = SystemLanguageFile();
 	NSNumber *pAutoDemo = [pDefaults objectForKey:@"autoDemoRecord"];
 	const bool AutoDemoRecord = pAutoDemo != nil ? [pAutoDemo boolValue] : true;
 	NSNumber *pAutoDemoMax = [pDefaults objectForKey:@"autoDemoMax"];
@@ -149,7 +169,7 @@ extern "C" int DDNetLobbyLookupPlayer(const char *pName, char *pOut, int Capacit
 {
 	if(pName == nullptr || pOut == nullptr || Capacity <= 0)
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	return qm_spectator_friends_lookup_player(pName, pOut, static_cast<uint32_t>(Capacity));
+	return qm_spectator_friends_lookup_player_ex(LobbySpectator(), pName, pOut, static_cast<uint32_t>(Capacity));
 }
 
 extern "C" int DDNetLobbyFetchFriendProfile(const char *pName, char *pLastSeen, int LastSeenCapacity,
@@ -161,7 +181,7 @@ extern "C" int DDNetLobbyFetchFriendProfile(const char *pName, char *pLastSeen, 
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	QmSpectatorFriendProfile Profile{};
 	Profile.struct_size = sizeof(Profile);
-	const QmSpectatorStatus Status = qm_spectator_friends_fetch_profile(pName, &Profile);
+	const QmSpectatorStatus Status = qm_spectator_friends_fetch_profile_ex(LobbySpectator(), pName, &Profile);
 	if(Status != QM_SPECTATOR_STATUS_OK)
 		return Status;
 	std::strncpy(pLastSeen, Profile.last_seen, static_cast<size_t>(LastSeenCapacity) - 1);
@@ -294,6 +314,13 @@ static int LobbyJson(FLobbyJson Function, char *pOut, int Capacity, int *pLength
 	return Status;
 }
 
+extern "C" int DDNetLobbyNormalizeServerAddress(const char *pInput, char *pOut, int Capacity)
+{
+	if(pInput == nullptr || pOut == nullptr || Capacity <= 0)
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	return qm_spectator_normalize_server_address(pInput, pOut, static_cast<uint32_t>(Capacity));
+}
+
 extern "C" int DDNetLobbyServerRefresh(void)
 {
 	QmSpectator *pHandle = LobbySpectator();
@@ -307,20 +334,6 @@ extern "C" int DDNetLobbyServerRefresh(void)
 extern "C" int DDNetLobbyServerSnapshot(char *pOut, int Capacity, int *pLength)
 {
 	return LobbyJson(qm_spectator_server_browser_snapshot_json, pOut, Capacity, pLength);
-}
-
-extern "C" int DDNetLobbyServerClients(const char *pAddress, char *pOut, int Capacity, int *pLength)
-{
-	QmSpectator *pHandle = LobbySpectator();
-	if(pHandle == nullptr || pAddress == nullptr || pLength == nullptr)
-	{
-		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	}
-	uint32_t Length = 0;
-	const QmSpectatorStatus Status = qm_spectator_server_clients_json(
-		pHandle, pAddress, pOut, Capacity > 0 ? static_cast<uint32_t>(Capacity) : 0, &Length);
-	*pLength = static_cast<int>(Length);
-	return Status;
 }
 
 extern "C" int DDNetLobbyFriendsReplace(const char *pJson)
@@ -366,6 +379,16 @@ extern "C" int DDNetLobbyResourceRefresh(void)
 extern "C" int DDNetLobbyResourceCatalog(char *pOut, int Capacity, int *pLength)
 {
 	return LobbyJson(qm_spectator_resource_catalog_json, pOut, Capacity, pLength);
+}
+
+extern "C" int DDNetLobbyResourceCatalogQuery(const char *pFolder, const char *pSearch, int Sort, char *pOut, int Capacity, int *pLength)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return qm_spectator_resource_catalog_query_json(pHandle, pFolder == nullptr ? "" : pFolder, pSearch == nullptr ? "" : pSearch, Sort, pOut, Capacity, pLength);
 }
 
 extern "C" int DDNetLobbyResourceLibrary(char *pOut, int Capacity, int *pLength)
@@ -612,6 +635,21 @@ extern "C" int DDNetIosQuickSettingsSnapshot(void)
 extern "C" void DDNetIosSetQuickSetting(int Flag, int Enabled)
 {
 	QmMobileSetQuickSetting(Flag, Enabled != 0);
+}
+
+// Thread-safe game loading snapshot for the native connection watchdog.
+extern "C" int DDNetLobbyGameStatus(int *pState, int *pDetail, int *pDownloadAmount, int *pReady)
+{
+	const SQmMobileGameStatus Status = QmMobileGameStatusSnapshot();
+	if(pState != nullptr)
+		*pState = Status.m_State;
+	if(pDetail != nullptr)
+		*pDetail = Status.m_LoadingDetail;
+	if(pDownloadAmount != nullptr)
+		*pDownloadAmount = Status.m_MapDownloadAmount;
+	if(pReady != nullptr)
+		*pReady = Status.m_Ready ? 1 : 0;
+	return QM_SPECTATOR_STATUS_OK;
 }
 
 // 一次锁取全：地址与服务器信息文本填进调用方缓冲，HUD/垂直同步经出参返回。

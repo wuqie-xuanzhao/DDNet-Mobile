@@ -24,7 +24,6 @@ namespace qm_spectator_api
 	};
 
 	void AppendServerClientsJson(std::string *pOut, const QmSpectatorServerInfo &Server);
-	std::string BuildServerClientsJson(const QmServerListData *pData, const char *pAddress);
 	std::string BuildServerSnapshotJson(const QmServerListData *pData, bool Loading, uint64_t Revision,
 		const SPingCacheSnapshot *pPingCache = nullptr, const SQmMapDifficultySnapshot *pDifficulty = nullptr);
 	std::string BuildFriendsSnapshotJson(const QmSpectatorFriendInfo *pFriends, uint32_t FriendCount, bool Loading, uint64_t Revision);

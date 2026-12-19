@@ -1,5 +1,6 @@
 #include "lobby_view.h"
 
+#include "lobby_format.h"
 #include "ping_cache.h"
 #include "snapshot_json.h"
 #include "spectator_util.h"
@@ -424,7 +425,8 @@ namespace qm_spectator_api
 			return true;
 		}
 		return ContainsNoCase(Server.name, Needle) || ContainsNoCase(Server.map_name, Needle) ||
-		       ContainsNoCase(Server.game_type, Needle);
+		       ContainsNoCase(Server.game_type, Needle) ||
+		       ContainsNoCase(qm_spectator_api::ServerDisplayName(Server.name, Server.game_type), Needle);
 	}
 
 	int LobbyPingForDisplay(const std::map<std::string, int> &Pings, const char *pAddress, const SPingCacheSnapshot *pPingCache)
@@ -665,6 +667,15 @@ namespace qm_spectator_api
 			AppendStringField(&Out, Server.community);
 			Out.append(",\"location\":");
 			AppendStringField(&Out, Server.location);
+			const std::string DisplayName = qm_spectator_api::ServerDisplayName(Server.name, Server.game_type);
+			const std::string RegionCode = qm_spectator_api::ServerRegionCode(Server.location);
+			const std::string RegionLabel = qm_spectator_api::ServerRegionLabel(RegionCode);
+			Out.append(",\"display_name\":");
+			AppendStringField(&Out, DisplayName.c_str());
+			Out.append(",\"region_code\":");
+			AppendStringField(&Out, RegionCode.c_str());
+			Out.append(",\"region_label\":");
+			AppendStringField(&Out, RegionLabel.c_str());
 			Out.append(",\"players\":");
 			AppendUnsigned(&Out, Server.num_players);
 			Out.append(",\"max_players\":");

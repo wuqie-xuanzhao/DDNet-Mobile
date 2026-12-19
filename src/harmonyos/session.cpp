@@ -556,6 +556,7 @@ static napi_value LobbyRevision(napi_env Env, napi_callback_info Info)
 
 struct CLookupPlayerWork
 {
+	QmSpectator *m_pHandle = nullptr;
 	char m_aName[129] = {};
 	char m_aResult[129] = {};
 	int m_Status = QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
@@ -570,6 +571,7 @@ struct CLookupPlayerWork
 static napi_value LookupPlayer(napi_env Env, napi_callback_info Info)
 {
 	auto pWork = std::make_unique<CLookupPlayerWork>();
+	pWork->m_pHandle = RconSpectator();
 	napi_value aArguments[1];
 	size_t Count = 1;
 	napi_value Promise, Name;
@@ -584,7 +586,7 @@ static napi_value LookupPlayer(napi_env Env, napi_callback_info Info)
 		napi_create_string_utf8(Env, "LobbyLookupPlayer", NAPI_AUTO_LENGTH, &Name) != napi_ok ||
 		napi_create_async_work(Env, nullptr, Name, [](napi_env, void *pData) {
 			auto *pRequest = static_cast<CLookupPlayerWork *>(pData);
-			pRequest->m_Status = static_cast<int>(qm_spectator_friends_lookup_player(pRequest->m_aName, pRequest->m_aResult, sizeof(pRequest->m_aResult))); }, [](napi_env CallbackEnv, napi_status WorkStatus, void *pData) {
+			pRequest->m_Status = static_cast<int>(qm_spectator_friends_lookup_player_ex(pRequest->m_pHandle, pRequest->m_aName, pRequest->m_aResult, sizeof(pRequest->m_aResult))); }, [](napi_env CallbackEnv, napi_status WorkStatus, void *pData) {
 			std::unique_ptr<CLookupPlayerWork> pRequest(static_cast<CLookupPlayerWork *>(pData));
 			if(WorkStatus == napi_ok && pRequest->m_Status == QM_SPECTATOR_STATUS_OK)
 			{
@@ -626,6 +628,7 @@ static napi_value LookupPlayer(napi_env Env, napi_callback_info Info)
 
 struct CFetchFriendProfileWork
 {
+	QmSpectator *m_pHandle = nullptr;
 	char m_aName[256] = {};
 	QmSpectatorFriendProfile m_Profile{};
 	int32_t m_Status = QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
@@ -640,6 +643,7 @@ struct CFetchFriendProfileWork
 static napi_value FetchFriendProfile(napi_env Env, napi_callback_info Info)
 {
 	auto pWork = std::make_unique<CFetchFriendProfileWork>();
+	pWork->m_pHandle = RconSpectator();
 	napi_value aArguments[1];
 	size_t Count = 1;
 	napi_value Promise, Name;
@@ -657,7 +661,7 @@ static napi_value FetchFriendProfile(napi_env Env, napi_callback_info Info)
 			QmSpectatorFriendProfile Profile{};
 			Profile.struct_size = sizeof(Profile);
 			Profile.abi_version = QM_SPECTATOR_ABI_VERSION;
-			pRequest->m_Status = static_cast<int32_t>(qm_spectator_friends_fetch_profile(pRequest->m_aName, &Profile));
+			pRequest->m_Status = static_cast<int32_t>(qm_spectator_friends_fetch_profile_ex(pRequest->m_pHandle, pRequest->m_aName, &Profile));
 			Profile.last_seen[sizeof(Profile.last_seen) - 1] = '\0';
 			Profile.skin_name[sizeof(Profile.skin_name) - 1] = '\0';
 			Profile.clan[sizeof(Profile.clan) - 1] = '\0';
@@ -991,40 +995,6 @@ static napi_value ServerBrowserSnapshot(napi_env Env, napi_callback_info Info)
 		napi_throw_error(Env, nullptr, "server browser snapshot unavailable");
 		return nullptr;
 	}
-	napi_value Result;
-	napi_create_string_utf8(Env, Json.c_str(), Json.size(), &Result);
-	return Result;
-}
-
-static napi_value ServerClients(napi_env Env, napi_callback_info Info)
-{
-	napi_value aArguments[1];
-	size_t Count = 1;
-	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
-	{
-		napi_throw_type_error(Env, nullptr, "serverClients takes one address argument");
-		return nullptr;
-	}
-	std::string Address;
-	if(!HarmonyGetStringArgument(Env, aArguments[0], &Address, 512))
-	{
-		napi_throw_range_error(Env, nullptr, "server address is too large");
-		return nullptr;
-	}
-	QmSpectator *pHandle = RconSpectator();
-	uint32_t Length = 0;
-	if(pHandle == nullptr || qm_spectator_server_clients_json(pHandle, Address.c_str(), nullptr, 0, &Length) != QM_SPECTATOR_STATUS_OK || Length == 0)
-	{
-		napi_throw_error(Env, nullptr, "server clients unavailable");
-		return nullptr;
-	}
-	std::string Json(Length, '\0');
-	if(qm_spectator_server_clients_json(pHandle, Address.c_str(), Json.data(), Length, &Length) != QM_SPECTATOR_STATUS_OK)
-	{
-		napi_throw_error(Env, nullptr, "server clients unavailable");
-		return nullptr;
-	}
-	Json.resize(Length);
 	napi_value Result;
 	napi_create_string_utf8(Env, Json.c_str(), Json.size(), &Result);
 	return Result;
@@ -1414,15 +1384,16 @@ static napi_value RegisterSession(napi_env Env, napi_value Exports)
 		{"demoAdjustSpeed", nullptr, DemoAdjustSpeed, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"demoClose", nullptr, DemoClose, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"gameStatus", nullptr, GameStatus, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"normalizeServerAddress", nullptr, NormalizeServerAddress, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"serverBrowserRefresh", nullptr, ServerBrowserRefresh, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"serverBrowserSnapshot", nullptr, ServerBrowserSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
-		{"serverClients", nullptr, ServerClients, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"lobbyView", nullptr, LobbyView, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"setLobbyQuery", nullptr, LobbyQuerySet, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"friendsReplace", nullptr, FriendsReplace, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"setUserRoot", nullptr, SetUserRoot, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"resourceRefresh", nullptr, ResourceRefresh, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"resourceCatalog", nullptr, ResourceCatalog, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"resourceCatalogQuery", nullptr, ResourceCatalogQuery, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"resourceLibrary", nullptr, ResourceLibrary, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"resourceDownload", nullptr, ResourceDownload, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"resourceApply", nullptr, ResourceApply, nullptr, nullptr, nullptr, napi_default, nullptr},

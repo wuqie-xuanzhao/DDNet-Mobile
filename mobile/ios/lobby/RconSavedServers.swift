@@ -1,0 +1,63 @@
+import Foundation
+import Security
+
+struct RconSavedServer: Codable, Identifiable, Hashable {
+    let alias: String
+    let address: String
+    var id: String { address }
+}
+
+enum RconSavedServerStore {
+    private static let defaultsKey = "rconSavedServers"
+    private static let service = "org.ddnet.client.rcon"
+
+    static func load() -> [RconSavedServer] {
+        guard let data = UserDefaults.standard.data(forKey: defaultsKey),
+              let items = try? JSONDecoder().decode([RconSavedServer].self, from: data) else { return [] }
+        return items
+    }
+
+    static func save(_ servers: [RconSavedServer]) {
+        if let data = try? JSONEncoder().encode(servers) {
+            UserDefaults.standard.set(data, forKey: defaultsKey)
+        }
+    }
+
+    static func savePassword(_ password: String, address: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: address,
+        ]
+        SecItemDelete(query as CFDictionary)
+        guard !password.isEmpty, let data = password.data(using: .utf8) else { return }
+        var item = query
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(item as CFDictionary, nil)
+    }
+
+    static func password(address: String) -> String {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: address,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data,
+              let value = String(data: data, encoding: .utf8) else { return "" }
+        return value
+    }
+
+    static func deletePassword(address: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: address,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+}

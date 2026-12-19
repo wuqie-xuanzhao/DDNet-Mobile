@@ -1,7 +1,6 @@
 package org.ddnet.client
 
 import android.content.Context
-import java.net.URI
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -28,13 +27,4 @@ internal class ServerBookmarks(context: Context) {
 	}
 }
 
-internal fun normalizeServerAddress(input: String): String? {
-	val raw = input.trim()
-	val scheme = raw.substringBefore("://", "tw-0.6+udp")
-	if(scheme != "tw-0.6+udp" && scheme != "tw-0.7+udp") return null
-	val uri = runCatching { URI("$scheme://${raw.substringAfter("://")}") }.getOrNull() ?: return null
-	if(uri.host == null || uri.port !in 1..65535 || uri.userInfo != null ||
-		!uri.path.isNullOrEmpty() || uri.query != null || uri.fragment != null
-	) return null
-	return "$scheme://${uri.host.lowercase()}:${uri.port}"
-}
+internal fun normalizeServerAddress(input: String): String? = SpectatorNative.normalizeServerAddress(input)

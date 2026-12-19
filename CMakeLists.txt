@@ -3117,8 +3117,10 @@ if(CLIENT)
       mobile/ios/lobby/LobbyApp.swift
       mobile/ios/lobby/LobbyModels.swift
       mobile/ios/lobby/LobbyPages.swift
+      mobile/ios/lobby/FriendSearchView.swift
       mobile/ios/lobby/SpectatorOverlay.swift
       mobile/ios/lobby/RconView.swift
+      mobile/ios/lobby/RconSavedServers.swift
       mobile/ios/lobby/TeeAvatar.swift
     )
     set_target_properties(ios-lobby PROPERTIES
@@ -3629,6 +3631,7 @@ if((GTEST_FOUND OR DOWNLOAD_GTEST) AND SERVER)
     src/mobile/spectator/friends_profile.cpp
     src/mobile/spectator/friends_profile_parse.cpp
     src/mobile/spectator/friends_service.cpp
+    src/mobile/spectator/lobby_format.cpp
     src/mobile/spectator/lobby_view.cpp
     src/mobile/spectator/map_difficulty.cpp
     src/mobile/spectator/ping_cache.cpp

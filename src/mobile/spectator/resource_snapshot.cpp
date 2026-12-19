@@ -69,6 +69,11 @@ namespace qm_spectator_api
 
 	std::string CQmResourceService::CatalogJson() const
 	{
+		return CatalogQueryJson("", "", 0);
+	}
+
+	std::string CQmResourceService::CatalogQueryJson(const std::string &FolderFilter, const std::string &Search, int32_t Sort) const
+	{
 		std::vector<SWorkshopEntry> Entries;
 		std::string Error;
 		bool Loading = false;
@@ -101,6 +106,54 @@ namespace qm_spectator_api
 				}
 			}
 		}
+		std::string Needle = Search;
+		while(!Needle.empty() && (Needle.front() == ' ' || Needle.front() == '\t' || Needle.front() == '\r' || Needle.front() == '\n'))
+			Needle.erase(Needle.begin());
+		while(!Needle.empty() && (Needle.back() == ' ' || Needle.back() == '\t' || Needle.back() == '\r' || Needle.back() == '\n'))
+			Needle.pop_back();
+		Needle = LowerAscii(Needle);
+		struct SFilteredEntry
+		{
+			const SWorkshopEntry *pEntry;
+			std::string Folder;
+			std::string LowerName;
+			std::string LowerAuthor;
+		};
+		std::vector<SFilteredEntry> Filtered;
+		Filtered.reserve(Entries.size());
+		for(const SWorkshopEntry &Entry : Entries)
+		{
+			const int SlotIndex = TextureSlotIndexByCategory(Entry.m_Category);
+			const std::string EntryFolder = SlotIndex >= 0 ? TextureSlots(nullptr)[SlotIndex].m_pFolder : "";
+			if(!FolderFilter.empty() && EntryFolder != FolderFilter)
+				continue;
+			const std::string LowerName = LowerAscii(Entry.m_Name);
+			const std::string LowerAuthor = LowerAscii(Entry.m_Author);
+			if(!Needle.empty() && LowerName.find(Needle) == std::string::npos && LowerAuthor.find(Needle) == std::string::npos)
+				continue;
+			Filtered.push_back({&Entry, EntryFolder, LowerName, LowerAuthor});
+		}
+		switch(Sort)
+		{
+		case 1:
+			std::stable_sort(Filtered.begin(), Filtered.end(), [](const SFilteredEntry &A, const SFilteredEntry &B) { return A.LowerName < B.LowerName; });
+			break;
+		case 2:
+			std::stable_sort(Filtered.begin(), Filtered.end(), [](const SFilteredEntry &A, const SFilteredEntry &B) { return A.LowerName > B.LowerName; });
+			break;
+		case 3:
+			std::stable_sort(Filtered.begin(), Filtered.end(), [](const SFilteredEntry &A, const SFilteredEntry &B) {
+				if(A.LowerAuthor != B.LowerAuthor)
+					return A.LowerAuthor < B.LowerAuthor;
+				return A.LowerName < B.LowerName;
+			});
+			break;
+		case 4:
+			std::stable_sort(Filtered.begin(), Filtered.end(), [](const SFilteredEntry &A, const SFilteredEntry &B) { return A.pEntry->m_Downloads > B.pEntry->m_Downloads; });
+			break;
+		default:
+			break;
+		}
 		std::string Out = "{\"revision\": ";
 		Out.append(std::to_string(Revision));
 		Out.append(", \"loading\": ");
@@ -109,16 +162,15 @@ namespace qm_spectator_api
 		AppendJsonString(&Out, Error);
 		Out.append(", \"entries\": [");
 		bool First = true;
-		for(const SWorkshopEntry &Entry : Entries)
+		for(const SFilteredEntry &FilteredEntry : Filtered)
 		{
+			const SWorkshopEntry &Entry = *FilteredEntry.pEntry;
 			if(!First)
 			{
 				Out.append(", ");
 			}
 			First = false;
-			const int SlotIndex = TextureSlotIndexByCategory(Entry.m_Category);
-			const std::string Folder = SlotIndex >= 0 ? TextureSlots(nullptr)[SlotIndex].m_pFolder : "";
-			const bool Downloaded = DownloadedIds.count(LowerAscii(Entry.m_Hash) + "@" + Folder) > 0;
+			const bool Downloaded = DownloadedIds.count(LowerAscii(Entry.m_Hash) + "@" + FilteredEntry.Folder) > 0;
 			const bool Active = ActiveIds.count(Entry.m_Hash) > 0;
 			Out.append("{");
 			AppendJsonField(&Out, "key", Entry.m_Key);
@@ -131,7 +183,7 @@ namespace qm_spectator_api
 			Out.append(", ");
 			AppendJsonField(&Out, "category", Entry.m_Category);
 			Out.append(", ");
-			AppendJsonField(&Out, "folder", Folder);
+			AppendJsonField(&Out, "folder", FilteredEntry.Folder);
 			Out.append(", ");
 			AppendJsonField(&Out, "original", Entry.m_Original);
 			Out.append(", ");

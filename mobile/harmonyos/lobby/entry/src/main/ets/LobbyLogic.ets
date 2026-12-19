@@ -1,5 +1,6 @@
 import { display } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import session from 'libmain.so';
 import { FriendProfile, LobbyServer } from './LobbyData';
 
 export interface LegacyFriendHistory {
@@ -117,59 +118,27 @@ export function pingPillColors(pingMs: number): [string, string] {
   return ['#9AA3AD', '#FFFFFF'];
 }
 
+// Mirror of Android fitGameUtf8: engine config fields are byte-bounded.
+export function fitGameUtf8(text: string, capacity: number): string {
+  let end = 0;
+  let bytes = 0;
+  while (end < text.length) {
+    const codePoint = text.codePointAt(end);
+    if (codePoint === undefined || codePoint === 0 || (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
+      break;
+    }
+    const nextBytes = codePoint <= 0x7F ? 1 : codePoint <= 0x7FF ? 2 : codePoint <= 0xFFFF ? 3 : 4;
+    if (bytes + nextBytes > capacity) {
+      break;
+    }
+    bytes += nextBytes;
+    end += codePoint > 0xFFFF ? 2 : 1;
+  }
+  return text.substring(0, end);
+}
+
 export function summarizeFilters(occupied: boolean, communityName: string | undefined, sortLabel: string): string {
   return [occupied ? '仅看有人' : '全部服务器', communityName ?? '全部社区', sortLabel].join(' · ');
-}
-
-const COUNTRY_LABELS = new Map<string, string>([
-  ['cn', '中国'], ['hk', '香港'], ['tw', '台湾'], ['mo', '澳门'], ['jp', '日本'], ['kr', '韩国'], ['sg', '新加坡'],
-  ['de', '德国'], ['fr', '法国'], ['nl', '荷兰'], ['fi', '芬兰'], ['pl', '波兰'], ['ru', '俄罗斯'], ['tr', '土耳其'],
-  ['gb', '英国'], ['uk', '英国'], ['us', '美国'], ['ca', '加拿大'], ['br', '巴西'], ['cl', '智利'], ['ar', '阿根廷'],
-  ['au', '澳大利亚'], ['za', '南非'], ['ua', '乌克兰'], ['se', '瑞典'], ['es', '西班牙'], ['it', '意大利'],
-  ['cz', '捷克'], ['at', '奥地利'], ['ch', '瑞士'], ['be', '比利时'], ['dk', '丹麦'], ['no', '挪威'],
-]);
-
-export function countryLabelForCode(code: string): string {
-  const normalized = code.trim().toLowerCase();
-  if (normalized.length === 0) {
-    return '';
-  }
-  const known = COUNTRY_LABELS.get(normalized);
-  if (known !== undefined) {
-    return known;
-  }
-  return normalized.toUpperCase();
-}
-
-export function formatServerLocation(location: string): string {
-  const trimmed = location.trim();
-  if (trimmed.length === 0) {
-    return '';
-  }
-  const sep = trimmed.lastIndexOf(':');
-  const rawCode = (sep >= 0 ? trimmed.substring(sep + 1) : trimmed).trim().toLowerCase();
-  if (rawCode.length === 0) {
-    return '';
-  }
-  if (rawCode === 'eu') {
-    return '欧洲';
-  }
-  if (rawCode === 'as') {
-    return '亚洲';
-  }
-  if (rawCode === 'na') {
-    return '北美洲';
-  }
-  if (rawCode === 'sa') {
-    return '南美洲';
-  }
-  if (rawCode === 'af') {
-    return '非洲';
-  }
-  if (rawCode === 'oc') {
-    return '大洋洲';
-  }
-  return countryLabelForCode(rawCode);
 }
 
 export interface ServerBookmark {
@@ -207,39 +176,13 @@ export function parseBookmarks(raw: string): ServerBookmark[] {
   }
 }
 
-// 与 Android ServerBookmarks.normalizeServerAddress 同口径。
 export function normalizeServerAddress(input: string): string | null {
   const raw = input.trim();
-  const schemeEnd = raw.indexOf('://');
-  const scheme = schemeEnd >= 0 ? raw.substring(0, schemeEnd) : 'tw-0.6+udp';
-  if (scheme !== 'tw-0.6+udp' && scheme !== 'tw-0.7+udp') {
+  if (raw.length === 0) {
     return null;
   }
-  const authority = schemeEnd >= 0 ? raw.substring(schemeEnd + 3) : raw;
-  if (authority.length === 0 || /[/?#@\s]/.test(authority)) {
-    return null;
-  }
-  const colon = authority.lastIndexOf(':');
-  if (colon <= 0 || colon === authority.length - 1) {
-    return null;
-  }
-  const host = authority.substring(0, colon).toLowerCase();
-  if (host.startsWith('[')) {
-    if (!host.endsWith(']') || host.length <= 2 || !/^[0-9a-f:.]+$/.test(host.substring(1, host.length - 1))) {
-      return null;
-    }
-  } else if (host.length === 0 || /[:\[\]]/.test(host) || !/^[a-z0-9._-]+$/.test(host)) {
-    return null;
-  }
-  const portText = authority.substring(colon + 1);
-  if (!/^\d+$/.test(portText)) {
-    return null;
-  }
-  const port = Number(portText);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    return null;
-  }
-  return `${scheme}://${host}:${port}`;
+  const normalized = session.normalizeServerAddress(raw) as string;
+  return normalized.length > 0 ? normalized : null;
 }
 
 export function shortcutServers(bookmarks: ServerBookmark[], servers: LobbyServer[]): LobbyServer[] {
@@ -316,6 +259,10 @@ export interface LobbySettingsInput {
 
 export function buildSettingsSnapshot(input: LobbySettingsInput): LobbySettingsSnapshot {
   const on = (value: boolean): number => value ? 1 : 0;
+  // Wire value 0/1/2 = hidden / visible / semi-transparent, matching
+  // ApplyGameOptionsWire and the Android labels.
+  const showOthers = input.showOthers === 0 ? 2 : 1;
+  const showOthersAlpha = input.showOthers === 0 ? 0 : input.showOthers === 2 ? 40 : 100;
   return {
     frameRate: input.frameRate,
     autoSpectate: input.autoSpectate,
@@ -326,8 +273,8 @@ export function buildSettingsSnapshot(input: LobbySettingsInput): LobbySettingsS
     nameplates: on(input.nameplates),
     nameplatesClan: on(input.nameplatesClan),
     showGuide: on(input.showGuide),
-    showOthers: input.showOthers,
-    showOthersAlpha: 40,
+    showOthers,
+    showOthersAlpha,
     showChat: on(input.showChat),
     showKillfeed: on(input.showKillfeed),
     highDetail: on(input.highDetail),

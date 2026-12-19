@@ -7,6 +7,9 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <zlib.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
 
 extern "C" {
 #include <wavpack.h>
@@ -52,7 +55,11 @@ namespace
 					Current += "/";
 				}
 				Current += Part;
+#ifdef _WIN32
+				if(_mkdir(Current.c_str()) != 0)
+#else
 				if(mkdir(Current.c_str(), 0755) != 0)
+#endif
 				{
 					struct stat Statbuf{};
 					if(stat(Current.c_str(), &Statbuf) != 0 || !S_ISDIR(Statbuf.st_mode))
@@ -422,20 +429,22 @@ namespace qm_spectator_api
 			const uint16_t CommentLength = ReadLe16(pZip + CentralPos + 32);
 			const uint32_t LocalOffset = ReadLe32(pZip + CentralPos + 42);
 			const size_t NameOffset = CentralPos + 46;
-			if(NameOffset + NameLength > Size || LocalOffset + 30 > Size || ReadLe32(pZip + LocalOffset) != 0x04034b50)
+			if(NameOffset + NameLength > Size ||
+				static_cast<uint64_t>(LocalOffset) + 30 > Size ||
+				ReadLe32(pZip + LocalOffset) != 0x04034b50)
 			{
 				return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 			}
 			const std::string EntryName(reinterpret_cast<const char *>(pZip + NameOffset), NameLength);
 			const uint16_t LocalNameLength = ReadLe16(pZip + LocalOffset + 26);
 			const uint16_t LocalExtraLength = ReadLe16(pZip + LocalOffset + 28);
-			const size_t DataOffset = static_cast<size_t>(LocalOffset) + 30 + LocalNameLength + LocalExtraLength;
-			if(DataOffset + CompressedSize > Size)
+			const uint64_t DataOffset = static_cast<uint64_t>(LocalOffset) + 30 + LocalNameLength + LocalExtraLength;
+			if(DataOffset > Size || CompressedSize > Size - DataOffset)
 			{
 				return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 			}
 			std::string Inflated;
-			if(!InflateZipEntry(pZip + DataOffset, CompressedSize, Method, MAX_SOUND_ENTRY_BYTES, &Inflated))
+			if(!InflateZipEntry(pZip + static_cast<size_t>(DataOffset), CompressedSize, Method, MAX_SOUND_ENTRY_BYTES, &Inflated))
 			{
 				return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 			}

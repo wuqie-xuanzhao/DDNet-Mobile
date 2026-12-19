@@ -39,156 +39,6 @@ data class ServerClient(
 	val colorFeet: Int? = null,
 )
 
-private val ChinaServerShortNameRegex = Regex("""^DDNet\s+CHN\s*(\d+)\s+(.+?)\s+[-–—]\s+.+$""", RegexOption.IGNORE_CASE)
-
-internal fun shortenChinaServerName(name: String): String {
-	if(!name.startsWith("DDNet CHN", ignoreCase = true)) return name
-	val match = ChinaServerShortNameRegex.matchEntire(name) ?: return name
-	return "CHN ${match.groupValues[1]} ${match.groupValues[2]}"
-}
-
-// 与 QmClient 菜单 GetServerbrowserDisplayName 的 Axiom 分支同口径：
-// 「Axiom ⌬ 上海 ✦ 困难 - CHN4 钩累死」→「困难 - CHN4 上海」；
-// 钩累死/AXRace 是玩法模式不进短名，尾部只保留区段标记，城市取 ✦ 前的词或 Axiom 后的词。
-private fun axiomDifficultyKey(name: String): String? {
-	val lower = name.lowercase()
-	if("ddmax" in lower) {
-		return when {
-			"easy" in lower -> "DDmaX Easy"
-			"next" in lower -> "DDmaX Next"
-			"pro" in lower -> "DDmaX Pro"
-			"nut" in lower -> "DDmaX Nut"
-			else -> "DDmaX"
-		}
-	}
-	return when {
-		"oldschool" in lower || "传统" in name -> "Oldschool"
-		"novice" in lower || "普通" in name || "简单" in name -> "Novice"
-		"moderate" in lower || "中阶" in name -> "Moderate"
-		"brutal" in lower || "高阶" in name || "困难" in name -> "Brutal"
-		"insane" in lower || "疯狂" in name -> "Insane"
-		"dummy" in lower || "分身" in name -> "Dummy"
-		"solo" in lower || "单人" in name -> "Solo"
-		"event" in lower || "活动" in name -> "活动"
-		"极限" in name -> "极限"
-		"训练" in name -> "训练"
-		"娱乐" in name -> "娱乐"
-		else -> null
-	}
-}
-
-private fun axiomShortType(type: String): String = when(type) {
-	"Novice" -> "简单"
-	"Moderate" -> "普通"
-	"Brutal" -> "困难"
-	"Insane" -> "疯狂"
-	"Solo" -> "单人"
-	"Dummy" -> "分身"
-	else -> type
-}
-
-private fun axiomAxraceShortType(type: String): String = when(type) {
-	"DDmaX Easy" -> "古典 Easy"
-	"DDmaX Next" -> "古典 Next"
-	"DDmaX Pro" -> "古典 Pro"
-	"DDmaX Nut" -> "古典 Nut"
-	"DDmaX" -> "古典"
-	"Oldschool" -> "传统"
-	else -> axiomShortType(type)
-}
-
-internal fun shortenServerDisplayName(name: String, gameType: String): String {
-	if(!name.contains("Axiom", ignoreCase = true)) return shortenChinaServerName(name)
-	var difficulty = axiomDifficultyKey(name) ?: return name
-	// Axiom 的「普通」对应 Moderate；旧通用解析会归为 Novice，这里单独修正。
-	if("普通" in name && !name.contains("Novice", ignoreCase = true) && !name.contains("简单")) difficulty = "Moderate"
-	val dash = name.indexOf(" - ")
-	if(dash < 0) return name
-	val tail = name.substring(dash + 3).trimStart()
-	if(tail.isEmpty()) return name
-	val tailFirst = tail.substringBefore(' ')
-	val location = axiomLocation(name)
-	val shortDifficulty = if(gameType.contains("axrace", ignoreCase = true)) axiomAxraceShortType(difficulty) else axiomShortType(difficulty)
-	return if(location != null) "$shortDifficulty - $tailFirst $location" else "$shortDifficulty - $tailFirst"
-}
-
-private fun axiomLocation(name: String): String? {
-	fun String.isCjkStart(): Boolean = isNotEmpty() && this[0].code in 0x4E00..0x9FFF
-	val star = name.indexOf('✦')
-	if(star >= 0) {
-		var end = star
-		while(end > 0 && name[end - 1] == ' ') end--
-		var start = end
-		while(start > 0 && name[start - 1] != ' ') start--
-		val token = name.substring(start, end)
-		if(!token.isCjkStart()) return null
-		return token.ifEmpty { null }
-	}
-	val brand = name.indexOf("Axiom", ignoreCase = true)
-	if(brand < 0) return null
-	val candidate = name.substring(brand + 5).trimStart()
-	if(!candidate.isCjkStart()) return null
-	return candidate.substringBefore(' ').ifEmpty { null }
-}
-
-private val ServerLocationLabels = mapOf(
-	"cn" to "中国",
-	"hk" to "香港",
-	"tw" to "台湾",
-	"mo" to "澳门",
-	"jp" to "日本",
-	"kr" to "韩国",
-	"sg" to "新加坡",
-	"de" to "德国",
-	"fr" to "法国",
-	"nl" to "荷兰",
-	"fi" to "芬兰",
-	"pl" to "波兰",
-	"ru" to "俄罗斯",
-	"tr" to "土耳其",
-	"gb" to "英国",
-	"uk" to "英国",
-	"us" to "美国",
-	"ca" to "加拿大",
-	"br" to "巴西",
-	"cl" to "智利",
-	"ar" to "阿根廷",
-	"au" to "澳大利亚",
-	"za" to "南非",
-	"ua" to "乌克兰",
-	"se" to "瑞典",
-)
-
-internal fun formatServerLocation(location: String): String {
-	val trimmed = location.trim()
-	if(trimmed.isEmpty()) return ""
-	val rawCode = trimmed.substringAfter(':', trimmed).trim().lowercase(Locale.ROOT)
-	if(rawCode.isEmpty()) return ""
-	return when(rawCode) {
-		"eu" -> "欧洲"
-		"as" -> "亚洲"
-		"na" -> "北美洲"
-		"sa" -> "南美洲"
-		"af" -> "非洲"
-		"oc" -> "大洋洲"
-		else -> countryLabelForCode(rawCode)
-	}
-}
-
-internal fun countryLabelForCode(code: String): String {
-	val normalized = code.trim().lowercase(Locale.ROOT)
-	if(normalized.isEmpty()) return ""
-	ServerLocationLabels[normalized]?.let { return it }
-	if(normalized.length == 2) {
-		val display = runCatching {
-			Locale.Builder().setRegion(normalized.uppercase(Locale.ROOT)).build()
-				.getDisplayCountry(Locale.SIMPLIFIED_CHINESE)
-		}.getOrDefault("")
-		if(display.isNotBlank() && display != normalized.uppercase(Locale.ROOT)) return display
-	}
-	return normalized.uppercase(Locale.ROOT)
-}
-
 @Immutable
 data class ServerInfo(
 	val address: String,
@@ -205,8 +55,9 @@ data class ServerInfo(
 	val pingMs: Int = -2,
 	// QM_SPECTATOR_SERVER_FLAG_PASSWORD (1u << 0) lives in this bit.
 	val flags: Int = 0,
-	val displayName: String = shortenServerDisplayName(name, gameType),
-	val regionLabel: String = formatServerLocation(location),
+	val displayName: String = name,
+	val regionCode: String = "",
+	val regionLabel: String = "",
 ) {
 	val hasPassword: Boolean get() = flags and 1 != 0
 }
@@ -412,6 +263,9 @@ object LobbyRepository {
 				mapDifficultyLabel = item.optString("map_difficulty").trim(),
 				pingMs = item.optInt("ping_ms", -2),
 				flags = item.optInt("flags", 0),
+				displayName = item.optString("display_name").trim().ifEmpty { name },
+				regionCode = item.optString("region_code").trim(),
+				regionLabel = item.optString("region_label").trim(),
 			)
 		}
 

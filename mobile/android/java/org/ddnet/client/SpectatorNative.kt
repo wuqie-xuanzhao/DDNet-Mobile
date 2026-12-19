@@ -84,7 +84,7 @@ internal object SpectatorNative {
 	suspend fun lookupPlayer(name: String): String? = withContext(Dispatchers.IO) {
 		val bytes = name.toByteArray(Charsets.UTF_8)
 		if(bytes.size !in 1..128) return@withContext null
-		val result = nativeLookupPlayer(bytes) ?: throw IOException("无法查询 DDNet 官方档案")
+		val result = nativeLookupPlayer(handle, bytes) ?: throw IOException("无法查询 DDNet 官方档案")
 		result.toString(Charsets.UTF_8).takeIf(String::isNotEmpty)
 	}
 
@@ -92,16 +92,16 @@ internal object SpectatorNative {
 	suspend fun fetchFriendProfile(name: String): ByteArray? = withContext(Dispatchers.IO) {
 		val bytes = name.toByteArray(Charsets.UTF_8)
 		if(bytes.size !in 1..128) return@withContext ByteArray(0)
-		nativeSpectatorFetchFriendProfile(bytes)
+		nativeSpectatorFetchFriendProfile(handle, bytes)
 	}
+
+	fun normalizeServerAddress(input: String): String? =
+		nativeNormalizeServerAddress(input.toByteArray(Charsets.UTF_8))?.toString(Charsets.UTF_8)?.takeIf(String::isNotEmpty)
 
 	fun serverBrowserRefresh(): Int = nativeServerBrowserRefresh(handle)
 
 	fun serverBrowserSnapshot(): String? =
 		nativeServerBrowserSnapshot(handle)?.toString(Charsets.UTF_8)
-
-	fun serverClients(address: String): String? =
-		nativeSpectatorServerClients(handle, address.toByteArray(Charsets.UTF_8))?.toString(Charsets.UTF_8)
 
 	fun replaceFriends(entries: List<FriendEntry>): Int {
 		val array = org.json.JSONArray()
@@ -200,6 +200,14 @@ internal object SpectatorNative {
 
 	fun resourceCatalog(): String? =
 		nativeResourceCatalog(handle)?.toString(Charsets.UTF_8)
+
+	fun resourceCatalogQuery(folder: String, search: String, sort: Int): String? =
+		nativeResourceCatalogQuery(
+			handle,
+			folder.toByteArray(Charsets.UTF_8),
+			search.toByteArray(Charsets.UTF_8),
+			sort,
+		)?.toString(Charsets.UTF_8)
 
 	fun resourceLibrary(): String? =
 		nativeResourceLibrary(handle)?.toString(Charsets.UTF_8)
@@ -337,11 +345,11 @@ internal object SpectatorNative {
 	private external fun nativeValidateDemo(path: ByteArray): Boolean
 	private external fun nativeSpectatorAbiVersion(): Int
 	private external fun nativeSpectatorCreate(): Long
-	private external fun nativeLookupPlayer(name: ByteArray): ByteArray?
-	private external fun nativeSpectatorFetchFriendProfile(name: ByteArray): ByteArray?
+	private external fun nativeLookupPlayer(handle: Long, name: ByteArray): ByteArray?
+	private external fun nativeSpectatorFetchFriendProfile(handle: Long, name: ByteArray): ByteArray?
+	private external fun nativeNormalizeServerAddress(input: ByteArray): ByteArray?
 	private external fun nativeServerBrowserRefresh(handle: Long): Int
 	private external fun nativeServerBrowserSnapshot(handle: Long): ByteArray?
-	private external fun nativeSpectatorServerClients(handle: Long, address: ByteArray): ByteArray?
 	private external fun nativeServerBrowserPings(handle: Long): ByteArray?
 	private external fun nativeSpectatorLobbyQuerySet(handle: Long, json: ByteArray): Int
 	private external fun nativeSpectatorLobbyView(handle: Long): ByteArray?
@@ -373,6 +381,7 @@ internal object SpectatorNative {
 	private external fun nativeSpectatorSetUserRoot(handle: Long, userRoot: ByteArray): Int
 	private external fun nativeResourceRefresh(handle: Long): Int
 	private external fun nativeResourceCatalog(handle: Long): ByteArray?
+	private external fun nativeResourceCatalogQuery(handle: Long, folder: ByteArray, search: ByteArray, sort: Int): ByteArray?
 	private external fun nativeResourceLibrary(handle: Long): ByteArray?
 	private external fun nativeResourceDownload(handle: Long, hash: ByteArray): Int
 	private external fun nativeResourceApply(handle: Long, slot: Int, id: ByteArray): Int

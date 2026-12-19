@@ -18,6 +18,9 @@ interface AbiServer {
   game_type: string;
   community: string;
   location: string;
+  display_name?: string;
+  region_code?: string;
+  region_label?: string;
   players: number;
   max_players: number;
   map_difficulty?: string;
@@ -96,111 +99,6 @@ export interface LobbyClient {
   colorFeet?: number;
 }
 
-// 国服短名：与 Android LobbyModels.shortenChinaServerName 同口径，
-// 「DDNet CHN 1 <中段> - <后段>」显示为「CHN 1 <中段>」，其余原名。
-const CHINA_SERVER_SHORT_NAME = /^DDNet\s+CHN\s*(\d+)\s+(.+?)\s+[-–—]\s+.+$/i;
-
-export function shortenChinaServerName(name: string): string {
-  if (!name.toLowerCase().startsWith('ddnet chn')) {
-    return name;
-  }
-  const match = CHINA_SERVER_SHORT_NAME.exec(name);
-  return match ? `CHN ${match[1]} ${match[2]}` : name;
-}
-
-// 与 QmClient 菜单 GetServerbrowserDisplayName 的 Axiom 分支同口径（Android 同步）：
-// 「Axiom ⌬ 上海 ✦ 困难 - CHN4 钩累死」→「困难 - CHN4 上海」。
-function axiomDifficultyKey(name: string): string | null {
-  const lower = name.toLowerCase();
-  if (lower.includes('ddmax')) {
-    if (lower.includes('easy')) { return 'DDmaX Easy'; }
-    if (lower.includes('next')) { return 'DDmaX Next'; }
-    if (lower.includes('pro')) { return 'DDmaX Pro'; }
-    if (lower.includes('nut')) { return 'DDmaX Nut'; }
-    return 'DDmaX';
-  }
-  if (lower.includes('oldschool') || name.includes('传统')) { return 'Oldschool'; }
-  if (lower.includes('novice') || name.includes('普通') || name.includes('简单')) { return 'Novice'; }
-  if (lower.includes('moderate') || name.includes('中阶')) { return 'Moderate'; }
-  if (lower.includes('brutal') || name.includes('高阶') || name.includes('困难')) { return 'Brutal'; }
-  if (lower.includes('insane') || name.includes('疯狂')) { return 'Insane'; }
-  if (lower.includes('dummy') || name.includes('分身')) { return 'Dummy'; }
-  if (lower.includes('solo') || name.includes('单人')) { return 'Solo'; }
-  if (lower.includes('event') || name.includes('活动')) { return '活动'; }
-  if (name.includes('极限')) { return '极限'; }
-  if (name.includes('训练')) { return '训练'; }
-  if (name.includes('娱乐')) { return '娱乐'; }
-  return null;
-}
-
-function axiomShortType(type: string): string {
-  switch (type) {
-    case 'Novice': return '简单';
-    case 'Moderate': return '普通';
-    case 'Brutal': return '困难';
-    case 'Insane': return '疯狂';
-    case 'Solo': return '单人';
-    case 'Dummy': return '分身';
-    default: return type;
-  }
-}
-
-function axiomAxraceShortType(type: string): string {
-  switch (type) {
-    case 'DDmaX Easy': return '古典 Easy';
-    case 'DDmaX Next': return '古典 Next';
-    case 'DDmaX Pro': return '古典 Pro';
-    case 'DDmaX Nut': return '古典 Nut';
-    case 'DDmaX': return '古典';
-    case 'Oldschool': return '传统';
-    default: return axiomShortType(type);
-  }
-}
-
-function isCjkStart(text: string): boolean {
-  if (text.length === 0) { return false; }
-  const code = text.charCodeAt(0);
-  return code >= 0x4E00 && code <= 0x9FFF;
-}
-
-function axiomLocation(name: string): string | null {
-  const star = name.indexOf('✦');
-  if (star >= 0) {
-    let end = star;
-    while (end > 0 && name[end - 1] === ' ') { end--; }
-    let start = end;
-    while (start > 0 && name[start - 1] !== ' ') { start--; }
-    const token = name.substring(start, end);
-    return token.length > 0 && isCjkStart(token) ? token : null;
-  }
-  const brand = name.toLowerCase().indexOf('axiom');
-  if (brand < 0) { return null; }
-  const candidate = name.substring(brand + 5).trimStart();
-  if (!isCjkStart(candidate)) { return null; }
-  const token = candidate.split(' ')[0];
-  return token.length > 0 ? token : null;
-}
-
-export function shortenServerDisplayName(name: string, gameType: string): string {
-  const lower = name.toLowerCase();
-  if (!lower.includes('axiom')) {
-    return shortenChinaServerName(name);
-  }
-  let difficulty = axiomDifficultyKey(name);
-  if (difficulty === null) { return name; }
-  if (name.includes('普通') && !lower.includes('novice') && !name.includes('简单')) {
-    difficulty = 'Moderate';
-  }
-  const dash = name.indexOf(' - ');
-  if (dash < 0) { return name; }
-  const tail = name.substring(dash + 3).trimStart();
-  if (tail.length === 0) { return name; }
-  const tailFirst = tail.split(' ')[0];
-  const location = axiomLocation(name);
-  const shortDifficulty = gameType.toLowerCase().includes('axrace') ? axiomAxraceShortType(difficulty) : axiomShortType(difficulty);
-  return location !== null ? `${shortDifficulty} - ${tailFirst} ${location}` : `${shortDifficulty} - ${tailFirst}`;
-}
-
 export class LobbyServer {
   address: string;
   name: string;
@@ -216,6 +114,8 @@ export class LobbyServer {
   pingMs: number = -2;
   flags: number = 0;
   location: string = '';
+  regionCode: string = '';
+  regionLabel: string = '';
   mapDifficulty: string = '';
 
   constructor(address: string, name: string, map: string, mode: string, players: number,
@@ -224,7 +124,7 @@ export class LobbyServer {
     this.name = name;
     this.map = map;
     this.mode = mode;
-    this.displayName = shortenServerDisplayName(name, mode);
+    this.displayName = name;
     this.players = players;
     this.capacity = capacity;
     this.clients = clients;
@@ -294,6 +194,10 @@ function decodeDirectorySnapshot(snapshot: AbiSnapshot): LobbyDirectory {
     server.pingMs = typeof entry.ping_ms === 'number' ? entry.ping_ms : -2;
     server.flags = typeof entry.flags === 'number' ? entry.flags : 0;
     server.location = typeof entry.location === 'string' ? entry.location : '';
+    server.displayName = typeof entry.display_name === 'string' && entry.display_name.trim().length > 0 ?
+      entry.display_name.trim() : name;
+    server.regionCode = typeof entry.region_code === 'string' ? entry.region_code.trim() : '';
+    server.regionLabel = typeof entry.region_label === 'string' ? entry.region_label.trim() : '';
     server.mapDifficulty = typeof entry.map_difficulty === 'string' ? entry.map_difficulty.trim() : '';
     result.push(server);
   }
@@ -429,6 +333,10 @@ export function parseLobbyView(raw: string): LobbyView {
     server.pingMs = typeof entry.ping_ms === 'number' ? entry.ping_ms : -2;
     server.flags = typeof entry.flags === 'number' ? entry.flags : 0;
     server.location = typeof entry.location === 'string' ? entry.location : '';
+    server.displayName = typeof entry.display_name === 'string' && entry.display_name.trim().length > 0 ?
+      entry.display_name.trim() : name;
+    server.regionCode = typeof entry.region_code === 'string' ? entry.region_code.trim() : '';
+    server.regionLabel = typeof entry.region_label === 'string' ? entry.region_label.trim() : '';
     server.mapDifficulty = typeof entry.map_difficulty === 'string' ? entry.map_difficulty.trim() : '';
     servers.push(server);
   }

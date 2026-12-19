@@ -226,14 +226,13 @@ internal fun ServersScreen(
 		val unknownCodes = linkedSetOf<String>()
 		var unknownCount = 0
 		for(server in allServers) {
-			val raw = server.location.trim()
-			val code = raw.substringAfter(':', raw).trim().lowercase(Locale.ROOT)
+			val code = server.regionCode
 			if(code.isEmpty()) {
 				unknownCodes.add("__unknown__")
 				unknownCount++
 				continue
 			}
-			val label = formatServerLocation(code)
+			val label = server.regionLabel.ifEmpty { code.uppercase(Locale.ROOT) }
 			if(label == code.uppercase(Locale.ROOT)) {
 				unknownCodes.add(code)
 				unknownCount++

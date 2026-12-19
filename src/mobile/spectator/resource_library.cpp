@@ -12,6 +12,9 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -125,7 +128,11 @@ namespace
 					Current += "/";
 				}
 				Current += Part;
+#ifdef _WIN32
+				if(_mkdir(Current.c_str()) != 0)
+#else
 				if(mkdir(Current.c_str(), 0755) != 0)
+#endif
 				{
 					struct stat Statbuf{};
 					if(stat(Current.c_str(), &Statbuf) != 0 || !S_ISDIR(Statbuf.st_mode))
@@ -573,6 +580,7 @@ namespace qm_spectator_api
 		const std::lock_guard<std::mutex> Lock(m_Mutex);
 		m_CacheDir = Path;
 		m_WorkshopDir = Path + "/workshop";
+		m_CaBundlePath = CaBundlePathForCacheDir(Path);
 	}
 
 	void CQmResourceService::SetUserRoot(const char *pUserRoot)
@@ -993,7 +1001,7 @@ namespace qm_spectator_api
 			std::string Body;
 			std::string FetchError;
 			const std::string Url = std::string(WORKSHOP_BASE_URL) + "/meta";
-			if(FetchJson(Url.c_str(), 128 * 1024, 8000, &m_Cancel, nullptr, &Body, &FetchError))
+			if(FetchJson(Url.c_str(), 128 * 1024, 8000, &m_Cancel, m_CaBundlePath.c_str(), &Body, &FetchError))
 			{
 				const std::unique_ptr<json_value, decltype(&json_value_free)> pRoot(
 					JsonParse(reinterpret_cast<const json_char *>(Body.data()), Body.size()),
@@ -1023,7 +1031,7 @@ namespace qm_spectator_api
 			std::string Body;
 			std::string FetchError;
 			const std::string Url = std::string(WORKSHOP_BASE_URL) + "/textures";
-			if(FetchJson(Url.c_str(), MAX_CATALOG_BYTES, 12000, &m_Cancel, nullptr, &Body, &FetchError))
+			if(FetchJson(Url.c_str(), MAX_CATALOG_BYTES, 12000, &m_Cancel, m_CaBundlePath.c_str(), &Body, &FetchError))
 			{
 				ResponseText = Body;
 				if(!WorkshopDir.empty() && MakeDirs(WorkshopDir))
@@ -1070,7 +1078,7 @@ namespace qm_spectator_api
 			std::string AssetsBody;
 			std::string AssetsError;
 			const std::string Url = std::string(WORKSHOP_BASE_URL) + "/assets";
-			if(FetchJson(Url.c_str(), MAX_CATALOG_BYTES, 12000, &m_Cancel, nullptr, &AssetsBody, &AssetsError))
+			if(FetchJson(Url.c_str(), MAX_CATALOG_BYTES, 12000, &m_Cancel, m_CaBundlePath.c_str(), &AssetsBody, &AssetsError))
 			{
 				std::vector<std::pair<std::string, int32_t>> Downloads;
 				if(ParseWorkshopDownloadsJson(AssetsBody, &Downloads) && !Downloads.empty())
@@ -1132,7 +1140,7 @@ namespace qm_spectator_api
 		{
 			std::string FetchError;
 			const size_t Limit = g_aSlots[SlotIndex].m_IsMap ? MAX_MAP_BYTES : MAX_TEXTURE_BYTES;
-			if(!FetchJson(Entry.m_Original.c_str(), Limit, 15000, &m_Cancel, nullptr, &Bytes, &FetchError) || Bytes.empty())
+			if(!FetchJson(Entry.m_Original.c_str(), Limit, 15000, &m_Cancel, m_CaBundlePath.c_str(), &Bytes, &FetchError) || Bytes.empty())
 			{
 				Error = FetchError.empty() ? "下载失败" : FetchError;
 			}
@@ -1158,7 +1166,7 @@ namespace qm_spectator_api
 			if(!Entry.m_Preview.empty())
 			{
 				std::string PreviewError;
-				if(FetchJson(Entry.m_Preview.c_str(), MAX_PREVIEW_BYTES, 10000, &m_Cancel, nullptr, &PreviewBytes, &PreviewError) && !PreviewBytes.empty())
+				if(FetchJson(Entry.m_Preview.c_str(), MAX_PREVIEW_BYTES, 10000, &m_Cancel, m_CaBundlePath.c_str(), &PreviewBytes, &PreviewError) && !PreviewBytes.empty())
 				{
 					pPreview = &PreviewBytes;
 				}
@@ -1389,7 +1397,7 @@ namespace qm_spectator_api
 		}
 		std::string Bytes;
 		std::string Error;
-		if(!FetchJson(Url.c_str(), MAX_PREVIEW_BYTES, 10000, &m_Cancel, nullptr, &Bytes, &Error) || Bytes.empty())
+		if(!FetchJson(Url.c_str(), MAX_PREVIEW_BYTES, 10000, &m_Cancel, m_CaBundlePath.c_str(), &Bytes, &Error) || Bytes.empty())
 		{
 			return;
 		}

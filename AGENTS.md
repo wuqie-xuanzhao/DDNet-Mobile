@@ -188,7 +188,7 @@ iOS：
 - 移动端 Debug 不启用 `_GLIBCXX_DEBUG` / `_LIBCPP_DEBUG=1`：Android NDK 与 OHOS 的预编译 libc++ 没有开启 debug mode，`CMakeLists.txt` 在 `TARGET_OS_MOBILE` 下退回 release 级断言。不要为单个平台重新打开。
 - Android RCON 使用已注册的 `g_UuidManager` 发送 `NETMSG_CLIENTVER`，沿用官方客户端的识别流程。其他平台当前保持原握手路径。
 - 大厅头像产品范围为 0.6 图集 `data/skins/*.png`，按 body / feet 分区调制颜色。游戏引擎继续负责会话内皮肤绘制。
-- 鸿蒙大厅头像固定走官方 `skins.ddnet.org`；设置里的「他人皮肤来源」只影响引擎内下载。官方库没有的皮肤（如 `洛天依` 返回 404）会回退 `default`，Android 同样如此。
+- 三端大厅头像统一按 0.6 图集解析；离线好友档案的 DDStats 皮肤优先走 `skins.ddstats.tw`，随后回退官方 `skins.ddnet.org`，两侧都没有时使用 `default`；设置里的「他人皮肤来源」只影响引擎内下载。
 - Android `SkinRepository` 的远程皮肤名需要先清洗再编码，空格要转 `%20` 而不是 `+`。
 - Compose `LazyColumn` 预取 + 复杂 item 曾触发 reuse 崩溃；修掉 HSL 崩溃后未复现。若再现，优先给该列表禁用 prefetch。
 - DevEco 可能把本机签名证书与口令写进 `mobile/harmonyos/lobby/build-profile.json5`；绝对不要提交该文件的签名段，构建统一使用 `HARMONY_*` 环境变量注入。

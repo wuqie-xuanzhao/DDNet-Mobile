@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <mobile/spectator/friends_profile.h>
 #include <mobile/spectator/friends_service.h>
+#include <mobile/spectator/lobby_format.h>
 #include <mobile/spectator/lobby_view.h>
 #include <mobile/spectator/map_difficulty.h>
 #include <mobile/spectator/mobile_touch_rules.h>
@@ -546,6 +547,14 @@ TEST(MobileSpectator, LobbyViewServerFilterAndCanonicalSort)
 
 	EXPECT_TRUE(qm_spectator_api::LobbyServerMatches(pData->m_Servers[0].m_Info, Query));
 	EXPECT_FALSE(qm_spectator_api::LobbyServerMatches(pData->m_Servers[1].m_Info, Query)) << "空服与非 ddnet 社区应被过滤";
+	EXPECT_EQ(qm_spectator_api::ServerDisplayName("DDNet CHN 1 华东 - 测试", "DDraceNetwork"), "CHN 1 华东");
+	EXPECT_EQ(qm_spectator_api::ServerDisplayName("Axiom ⌬ 上海 ✦ 困难 - CHN4 钩累死", "DDraceNetwork"), "困难 - CHN4 上海");
+	EXPECT_EQ(qm_spectator_api::ServerRegionLabel(qm_spectator_api::ServerRegionCode("ddnet:cn")), "中国");
+	char aNormalized[64];
+	EXPECT_EQ(qm_spectator_normalize_server_address("tw-0.6+udp://Example.COM:8303", aNormalized, sizeof(aNormalized)), QM_SPECTATOR_STATUS_OK);
+	EXPECT_STREQ(aNormalized, "tw-0.6+udp://example.com:8303");
+	EXPECT_EQ(qm_spectator_normalize_server_address("udp://example.com:8303", aNormalized, sizeof(aNormalized)), QM_SPECTATOR_STATUS_OK);
+	EXPECT_STREQ(aNormalized, "");
 
 	const std::string View = qm_spectator_api::BuildLobbyViewJson(pData.get(), {}, false, 1, Query);
 	EXPECT_EQ(View.find("\"name\":\"Beta\""), std::string::npos);
@@ -561,6 +570,7 @@ TEST(MobileSpectator, LobbyViewServerFilterAndCanonicalSort)
 	EXPECT_NE(View.find("\"ping_ms\":30"), std::string::npos);
 	EXPECT_NE(View.find("\"ping_ms\":-1"), std::string::npos) << "已测无响应输出 -1";
 	EXPECT_NE(View.find("\"ping_ms\":-2"), std::string::npos) << "未测量输出 -2";
+	EXPECT_NE(View.find("\"display_name\":\"Gamma\""), std::string::npos);
 
 	// 搜索词大小写不敏感地命中地图名与模式名。
 	qm_spectator_api::SLobbyQuery SearchQuery;
@@ -863,7 +873,8 @@ TEST(MobileSpectator, GameOptionsWireAppliesSharedMapping)
 		1, 1, // show fps on
 		2, 0, // nameplates off
 		3, 1, // clan on
-		5, 2, // other teams: team only
+		5, 2, // other teams: semi-transparent
+		10, 0, // auto demo limit 0 = unlimited
 		11, 55, // main volume
 		12, 250, // ambient volume clamped to 100
 		15, 0, // motd off
@@ -877,6 +888,7 @@ TEST(MobileSpectator, GameOptionsWireAppliesSharedMapping)
 	EXPECT_EQ(Settings.nameplates_clan, 1);
 	EXPECT_EQ(Settings.show_others, 1);
 	EXPECT_EQ(Settings.show_others_alpha, 40);
+	EXPECT_EQ(Settings.auto_demo_max, 0);
 	EXPECT_EQ(Settings.snd_volume, 55);
 	EXPECT_EQ(Settings.snd_volume_ambient, 100);
 	EXPECT_EQ(Settings.show_motd, 0);
@@ -1313,10 +1325,6 @@ TEST(MobileSpectator, LobbyViewSlimClientsFriendAvatarsAndOfflineCache)
 	EXPECT_NE(View.find("\"client_color_body\":123456"), std::string::npos);
 	EXPECT_NE(View.find("\"client_color_feet\":654321"), std::string::npos);
 
-	const std::string ClientsJson = qm_spectator_api::BuildServerClientsJson(pData.get(), "10.0.0.1:8303");
-	EXPECT_NE(ClientsJson.find("\"name\":\"Alice\""), std::string::npos);
-	EXPECT_NE(ClientsJson.find("\"skin\":\"pinky\""), std::string::npos);
-
 	const auto TempDir = std::filesystem::temp_directory_path() / "ddnet_mobile_server_cache_test";
 	std::filesystem::remove_all(TempDir);
 	std::filesystem::create_directories(TempDir);
@@ -1454,6 +1462,7 @@ TEST(MobileSpectator, SoundPackImportExtractsAndValidates)
 	ExtractedBytes.assign(std::istreambuf_iterator<char>(ExtractedFile), std::istreambuf_iterator<char>());
 	EXPECT_EQ(ExtractedBytes, WvBytes);
 	EXPECT_FALSE(std::filesystem::exists(SoundDir / PackId / "unknown.wv"));
+	PointerFile.close(); ExtractedFile.close();
 
 	ASSERT_EQ(qm_spectator_sound_pack_clear(pHandle), QM_SPECTATOR_STATUS_OK);
 	ASSERT_EQ(qm_spectator_sound_pack_active(pHandle, &Active), QM_SPECTATOR_STATUS_OK);

@@ -848,10 +848,6 @@ void CQmMobileSpectator::PerformAction(int Action)
 		str_format(aBuf, sizeof(aBuf), "%s %d%%", Localize("Entity layer"), g_Config.m_ClOverlayEntities);
 		ShowToast(aBuf);
 	}
-	else if(Action == CAMERA_MODE)
-	{
-		// 取景方式已全平台统一为拖动：该动作位保留但无效果（按钮在全部平台跳过绘制）。
-	}
 	else if(Action == MENU)
 	{
 		QmMobileRequestMenu();
@@ -1125,7 +1121,6 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 
 	// 取景统一为拖动：不存在摇杆命中，整块空白画面都是拖面（含左上/左下区域）。
 	auto Geometry = SafeControlLayout(Screen, Demo, false);
-	Geometry.m_aButtons[CAMERA_MODE] = {};
 	if(Demo)
 	{
 		// 回放没有观战 HUD：只保留画面拖动与捏合缩放。
@@ -1335,14 +1330,12 @@ void CQmMobileSpectator::OnRender()
 
 	const char *apLabels[NUM_ACTIONS] = {
 		"\xEE\x96\xA4", "\xEE\x93\x96", "\xEE\x96\xA6", "\xEE\x88\xA0",
-		"\xEE\x8B\xB0", "\xEE\x91\xA6", "\xEE\xAC\x84",
+		"\xEE\x8B\xB0", "\xEE\x91\xA6",
 		"\xEE\x89\xB0", "\xEE\x85\x9C",
 		Client()->State() == IClient::STATE_DEMOPLAYBACK && DemoPlayer()->BaseInfo()->m_Paused ? "\xEE\x8F\x90" : "\xEE\x8E\x9E",
 		"\xEE\x93\xB6"};
 	for(int i = 0; i < NUM_ACTIONS; ++i)
 	{
-		if(i == CAMERA_MODE)
-			continue; // 取景模式按钮已全平台移除（恒拖动）
 		if(g_Config.m_ClSpectateHideTouchControls && i != MENU && i != CLOSE_DEMO)
 			continue;
 		if((i == PAUSE || i == CLOSE_DEMO) && Client()->State() != IClient::STATE_DEMOPLAYBACK)

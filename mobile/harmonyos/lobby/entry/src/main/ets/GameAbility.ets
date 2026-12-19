@@ -9,6 +9,10 @@ import { ensureEngineAssets } from './EngineAssets';
 
 export default class GameAbility extends UIAbility {
   onCreate(want: Want): void {
+    try {
+      AppStorage.setOrCreate('gameLaunchParams', JSON.stringify(want.parameters ?? {}));
+    } catch (error) {
+    }
     const server = want.parameters?.['server'];
     const followName = want.parameters?.['followName'];
     const demo = want.parameters?.['demo'];

@@ -3,6 +3,7 @@ set(MOBILE_SPECTATOR_SRC
   "${CMAKE_CURRENT_SOURCE_DIR}/friends_profile.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/friends_profile_parse.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/friends_service.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/lobby_format.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/lobby_view.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/map_difficulty.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/mobile_spectator.cpp"

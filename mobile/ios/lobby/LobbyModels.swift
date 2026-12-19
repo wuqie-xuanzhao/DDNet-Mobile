@@ -2,10 +2,6 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-import SwiftUI
-import UIKit
-import UniformTypeIdentifiers
-
 // Settings, ping and session organisation all go through the C ABI bridges
 // in EngineBridge.h; Swift only renders and forwards user intent.
 // Literals below mirror spectator_api.h (QM_SPECTATOR_ABI_VERSION = 5,
@@ -96,6 +92,19 @@ func loadLobbyLanguages() -> [GameLanguageOption] {
     return fallback
 }
 
+func fitGameUtf8(_ text: String, capacity: Int) -> String {
+    var bytes = 0
+    var result = ""
+    for scalar in text.unicodeScalars {
+        if scalar.value == 0 || (0xD800...0xDFFF).contains(scalar.value) { break }
+        let next = scalar.value <= 0x7F ? 1 : scalar.value <= 0x7FF ? 2 : scalar.value <= 0xFFFF ? 3 : 4
+        if bytes + next > capacity { break }
+        bytes += next
+        result.unicodeScalars.append(scalar)
+    }
+    return result
+}
+
 func lobbyResolvedLanguageFile(selection: String) -> String {
     if selection == "system" {
         return lobbyLanguageFile(index: 0)
@@ -108,6 +117,11 @@ func lobbyResolvedLanguageFile(selection: String) -> String {
 
 func applyLobbySettings(frameRate: Int, autoSpectate: Bool, hideHud: Bool, vsync: Bool) {
     let defaults = UserDefaults.standard
+    // SeedLobbySettings reads these keys on cold start; persist every change.
+    defaults.set(frameRate, forKey: "frameRate")
+    defaults.set(autoSpectate, forKey: "autoSpectate")
+    defaults.set(hideHud, forKey: "hideHud")
+    defaults.set(vsync, forKey: "vsync")
     let languageSelection = defaults.string(forKey: "languageFileSel") ?? "system"
     let languageFile = lobbyResolvedLanguageFile(selection: languageSelection)
     let autoDemo = (defaults.object(forKey: "autoDemoRecord") as? NSNumber)?.boolValue ?? true
@@ -233,12 +247,23 @@ func supportedFrameRates() -> [Int] {
     return Set([30, 60, maximum].filter { $0 <= maximum }).sorted(by: >)
 }
 
+private struct LobbyStartRequest {
+    var server = ""
+    var followName = ""
+    var followClan = ""
+    var demo: URL?
+}
+
 @MainActor
 final class LobbySession: ObservableObject {
     @Published var error: String?
     @Published var abiMismatch = false
     @Published private(set) var demoRevision = 0
+    @Published private(set) var canRetry = false
     private var pending = false
+    private var lastRequest: LobbyStartRequest?
+    private var timeoutTask: Task<Void, Never>?
+    private var timedOut = false
 
     init() {
         abiMismatch = DDNetLobbyAbiVersion() != lobbyAbiExpectedVersion
@@ -254,8 +279,8 @@ final class LobbySession: ObservableObject {
         // frame rate, auto-spectate, hide-HUD and vsync are read from the ABI
         // settings snapshot inside the bridge.
         let defaults = UserDefaults.standard
-        let playerName = String((defaults.string(forKey: "playerName") ?? "").prefix(15))
-        let playerClan = String((defaults.string(forKey: "playerClan") ?? "").prefix(11))
+        let playerName = fitGameUtf8(defaults.string(forKey: "playerName") ?? "", capacity: 15)
+        let playerClan = fitGameUtf8(defaults.string(forKey: "playerClan") ?? "", capacity: 11)
         let skinSource = Int32(max(0, min(4, defaults.integer(forKey: "skinSource"))))
         let skinUrl = defaults.string(forKey: "skinUrl") ?? ""
         let accepted: Bool
@@ -283,13 +308,69 @@ final class LobbySession: ObservableObject {
             }
         }
         pending = accepted
-        if !accepted { error = "无法启动观战或回放。" }
+        if accepted {
+            error = nil
+            canRetry = false
+            timedOut = false
+            lastRequest = LobbyStartRequest(server: server, followName: followName, followClan: followClan, demo: demo)
+            timeoutTask?.cancel()
+            timeoutTask = nil
+            if demo == nil { startConnectionWatchdog() }
+        } else {
+            error = "无法启动观战或回放。"
+        }
+    }
+
+    private func startConnectionWatchdog() {
+        timeoutTask = Task { [weak self] in
+            var lastState: Int32 = -1
+            var lastDetail: Int32 = -1
+            var lastAmount: Int32 = -1
+            var lastProgress = Date()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard let self, self.pending else { return }
+                var state: Int32 = 0
+                var detail: Int32 = 0
+                var amount: Int32 = 0
+                var ready: Int32 = 0
+                _ = DDNetLobbyGameStatus(&state, &detail, &amount, &ready)
+                if ready != 0 { return }
+                if state != lastState || detail != lastDetail || amount / 4096 != lastAmount / 4096 {
+                    lastState = state
+                    lastDetail = detail
+                    lastAmount = amount
+                    lastProgress = Date()
+                }
+                if Date().timeIntervalSince(lastProgress) >= 15 {
+                    self.timedOut = true
+                    DDNetIosMenuAction(2)
+                    return
+                }
+            }
+        }
+    }
+
+    func retry() {
+        guard let request = lastRequest else { return }
+        error = nil
+        start(server: request.server, followName: request.followName, followClan: request.followClan, demo: request.demo)
     }
 
     func didReturn(error: String?) {
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        let wasTimedOut = timedOut
+        timedOut = false
         pending = false
         demoRevision += 1
-        self.error = error
+        if wasTimedOut {
+            self.error = "连接或加载已停滞 15 秒。请检查网络后重试。"
+            canRetry = lastRequest != nil
+        } else {
+            self.error = error
+            canRetry = error != nil && lastRequest != nil
+        }
     }
 }
 
@@ -327,6 +408,9 @@ struct LobbyServer: Decodable {
     let flags: Int?
     let location: String?
     let mapDifficulty: String?
+    let displayName: String?
+    let regionCode: String?
+    let regionLabel: String?
     let clients: [LobbyClient]?
 }
 
@@ -360,110 +444,11 @@ struct Server: Identifiable, Hashable {
     var flags: Int = 0
     let location: String
     var mapDifficulty: String = ""
-    // 与 Android/HarmonyOS 同口径短名：DDNet CHN 段名 + Axiom 类别-区段。
-    var displayName: String { shortenServerDisplayName(name: name, gameType: mode) }
+    let displayName: String
+    let regionCode: String
+    let regionLabel: String
 }
 
-private let chinaServerShortNameRegex = try! NSRegularExpression(pattern: "^DDNet\\s+CHN\\s*(\\d+)\\s+(.+?)\\s+[-–—]\\s+.+$", options: [.caseInsensitive])
-
-private func shortenChinaServerName(_ name: String) -> String {
-    guard name.lowercased().hasPrefix("ddnet chn") else { return name }
-    let range = NSRange(name.startIndex..., in: name)
-    guard let match = chinaServerShortNameRegex.firstMatch(in: name, range: range),
-          match.numberOfRanges > 2,
-          let numberRange = Range(match.range(at: 1), in: name),
-          let segmentRange = Range(match.range(at: 2), in: name) else { return name }
-    return "CHN \(name[numberRange]) \(name[segmentRange])"
-}
-
-private func axiomDifficultyKey(_ name: String) -> String? {
-    let lower = name.lowercased()
-    if lower.contains("ddmax") {
-        if lower.contains("easy") { return "DDmaX Easy" }
-        if lower.contains("next") { return "DDmaX Next" }
-        if lower.contains("pro") { return "DDmaX Pro" }
-        if lower.contains("nut") { return "DDmaX Nut" }
-        return "DDmaX"
-    }
-    if lower.contains("oldschool") || name.contains("传统") { return "Oldschool" }
-    if lower.contains("novice") || name.contains("普通") || name.contains("简单") { return "Novice" }
-    if lower.contains("moderate") || name.contains("中阶") { return "Moderate" }
-    if lower.contains("brutal") || name.contains("高阶") || name.contains("困难") { return "Brutal" }
-    if lower.contains("insane") || name.contains("疯狂") { return "Insane" }
-    if lower.contains("dummy") || name.contains("分身") { return "Dummy" }
-    if lower.contains("solo") || name.contains("单人") { return "Solo" }
-    if lower.contains("event") || name.contains("活动") { return "活动" }
-    if name.contains("极限") { return "极限" }
-    if name.contains("训练") { return "训练" }
-    if name.contains("娱乐") { return "娱乐" }
-    return nil
-}
-
-private func axiomShortType(_ type: String) -> String {
-    switch type {
-    case "Novice": return "简单"
-    case "Moderate": return "普通"
-    case "Brutal": return "困难"
-    case "Insane": return "疯狂"
-    case "Solo": return "单人"
-    case "Dummy": return "分身"
-    default: return type
-    }
-}
-
-private func axiomAxraceShortType(_ type: String) -> String {
-    switch type {
-    case "DDmaX Easy": return "古典 Easy"
-    case "DDmaX Next": return "古典 Next"
-    case "DDmaX Pro": return "古典 Pro"
-    case "DDmaX Nut": return "古典 Nut"
-    case "DDmaX": return "古典"
-    case "Oldschool": return "传统"
-    default: return axiomShortType(type)
-    }
-}
-
-private func axiomLocation(_ name: String) -> String? {
-    func isCjkStart(_ text: Substring) -> Bool {
-        guard let scalar = text.unicodeScalars.first else { return false }
-        return (0x4E00...0x9FFF).contains(scalar.value)
-    }
-    if let star = name.firstIndex(of: "✦") {
-        var end = star
-        while end > name.startIndex && name[name.index(before: end)] == " " {
-            end = name.index(before: end)
-        }
-        var start = end
-        while start > name.startIndex && name[name.index(before: start)] != " " {
-            start = name.index(before: start)
-        }
-        let token = name[start..<end]
-        return !token.isEmpty && isCjkStart(token) ? String(token) : nil
-    }
-    guard let brand = name.range(of: "Axiom", options: .caseInsensitive) else { return nil }
-    let candidate = name[brand.upperBound...].drop(while: { $0 == " " })
-    guard isCjkStart(candidate) else { return nil }
-    let token = candidate.prefix(while: { $0 != " " })
-    return token.isEmpty ? nil : String(token)
-}
-
-private func shortenServerDisplayName(name: String, gameType: String) -> String {
-    let lower = name.lowercased()
-    guard lower.contains("axiom") else { return shortenChinaServerName(name) }
-    guard var difficulty = axiomDifficultyKey(name) else { return name }
-    if name.contains("普通") && !lower.contains("novice") && !name.contains("简单") {
-        difficulty = "Moderate"
-    }
-    guard let dash = name.range(of: " - ") else { return name }
-    let tail = name[dash.upperBound...].drop(while: { $0 == " " })
-    guard !tail.isEmpty else { return name }
-    let tailFirst = tail.prefix(while: { $0 != " " })
-    let shortDifficulty = gameType.lowercased().contains("axrace") ? axiomAxraceShortType(difficulty) : axiomShortType(difficulty)
-    if let location = axiomLocation(name) {
-        return "\(shortDifficulty) - \(tailFirst) \(location)"
-    }
-    return "\(shortDifficulty) - \(tailFirst)"
-}
 
 // 与 Android ServerBookmarks / HarmonyOS LobbyLogic 同口径的服务器书签。
 struct ServerBookmark: Codable, Hashable {
@@ -478,23 +463,14 @@ func serverBookmarkKey(_ address: String) -> String {
 
 func normalizeServerAddress(_ input: String) -> String? {
     let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
-    let scheme: String
-    let authority: String
-    if let range = raw.range(of: "://") {
-        scheme = String(raw[..<range.lowerBound])
-        authority = String(raw[range.upperBound...])
-    } else {
-        scheme = "tw-0.6+udp"
-        authority = raw
+    guard !raw.isEmpty else { return nil }
+    var buffer = [CChar](repeating: 0, count: 512)
+    let status = buffer.withUnsafeMutableBufferPointer { output in
+        raw.withCString { DDNetLobbyNormalizeServerAddress($0, output.baseAddress, 512) }
     }
-    guard scheme == "tw-0.6+udp" || scheme == "tw-0.7+udp", !authority.isEmpty,
-          authority.rangeOfCharacter(from: CharacterSet(charactersIn: "/?#@ ")) == nil,
-          let colon = authority.lastIndex(of: ":"), colon != authority.startIndex,
-          let port = Int(authority[authority.index(after: colon)...]), (1...65535).contains(port) else {
-        return nil
-    }
-    let host = String(authority[..<colon]).lowercased()
-    return "\(scheme)://\(host):\(port)"
+    guard status == 0 else { return nil }
+    let normalized = String(cString: buffer)
+    return normalized.isEmpty ? nil : normalized
 }
 
 func parseServerBookmarks(_ raw: Data?) -> [ServerBookmark] {
@@ -511,7 +487,7 @@ func shortcutServers(_ bookmarks: [ServerBookmark], _ servers: [Server]) -> [Ser
     return bookmarks.map { bookmark in
         byKey[bookmark.key] ?? Server(id: bookmark.address, name: bookmark.name, map: "", mode: "", players: 0,
                                       capacity: 0, clients: [], community: "", pingAddress: bookmark.address,
-                                      location: "")
+                                      location: "", displayName: bookmark.name, regionCode: "", regionLabel: "")
     }
 }
 
@@ -641,6 +617,9 @@ func lobbyViewServers(_ view: LobbyView) -> [Server] {
                       }, community: entry.community.isEmpty ? "other" : entry.community,
                       pingAddress: entry.address, pingMs: entry.pingMs ?? -2,
                       flags: entry.flags ?? 0, location: entry.location ?? "",
-                      mapDifficulty: entry.mapDifficulty ?? "")
+                      mapDifficulty: entry.mapDifficulty ?? "",
+                      displayName: ((entry.displayName ?? "").isEmpty ? entry.name : (entry.displayName ?? entry.name)),
+                      regionCode: entry.regionCode ?? "",
+                      regionLabel: entry.regionLabel ?? "")
     }
 }

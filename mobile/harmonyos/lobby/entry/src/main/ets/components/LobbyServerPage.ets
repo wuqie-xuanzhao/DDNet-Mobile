@@ -78,9 +78,6 @@ export struct LobbyServerPage {
       !`${server.displayName} ${server.name} ${server.map} ${server.mode} ${server.address} ${server.pingAddress}`.toLowerCase().includes(q)) {
       return false;
     }
-    if (this.occupied && server.players <= 0) {
-      return false;
-    }
     if (this.communityIndex > 0) {
       const community = this.communities[this.communityIndex - 1];
       if (community === undefined || server.community.toLowerCase() !== community.id.toLowerCase()) {

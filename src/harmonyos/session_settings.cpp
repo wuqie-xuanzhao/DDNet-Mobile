@@ -10,8 +10,85 @@
 #include <cstdint>
 #include <string>
 
-// 设置/校验/快捷设置的 NAPI 实现（从 session.cpp 拆出以守 1500 行门禁）。
+// 设置/校验/快捷设置与轻量服务查询的 NAPI 实现（从 session.cpp 拆出以守 1500 行门禁）。
 // 句柄与字符串/整数助手由 session.cpp 提供（见 session_settings.h）。
+
+napi_value NormalizeServerAddress(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[1];
+	size_t Count = 1;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
+	{
+		napi_throw_type_error(Env, nullptr, "normalizeServerAddress takes one string argument");
+		return nullptr;
+	}
+	std::string Input;
+	if(!HarmonyGetStringArgument(Env, aArguments[0], &Input, 512))
+	{
+		napi_throw_range_error(Env, nullptr, "server address is too large");
+		return nullptr;
+	}
+	char aOut[512];
+	std::string Result;
+	if(qm_spectator_normalize_server_address(Input.c_str(), aOut, sizeof(aOut)) == QM_SPECTATOR_STATUS_OK)
+	{
+		Result = aOut;
+	}
+	napi_value Value;
+	napi_create_string_utf8(Env, Result.c_str(), Result.size(), &Value);
+	return Value;
+}
+
+napi_value ResourceCatalogQuery(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[3];
+	size_t Count = 3;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 3)
+	{
+		napi_throw_type_error(Env, nullptr, "resourceCatalogQuery takes folder, search and sort");
+		return nullptr;
+	}
+	std::string Folder;
+	std::string Search;
+	if(!HarmonyGetStringArgument(Env, aArguments[0], &Folder, 128) || !HarmonyGetStringArgument(Env, aArguments[1], &Search, 512))
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid catalog query");
+		return nullptr;
+	}
+	int32_t Sort = 0;
+	if(napi_get_value_int32(Env, aArguments[2], &Sort) != napi_ok || Sort < 0 || Sort > 4)
+	{
+		napi_throw_range_error(Env, nullptr, "Invalid catalog sort");
+		return nullptr;
+	}
+	QmSpectator *pHandle = HarmonySpectatorHandle();
+	if(pHandle == nullptr)
+	{
+		napi_throw_error(Env, nullptr, "resource catalog unavailable");
+		return nullptr;
+	}
+	std::string Json;
+	for(int Attempt = 0; Attempt < 4; Attempt++)
+	{
+		uint32_t Length = 0;
+		if(qm_spectator_resource_catalog_query_json(pHandle, Folder.c_str(), Search.c_str(), Sort, nullptr, 0, &Length) != QM_SPECTATOR_STATUS_OK || Length == 0)
+		{
+			break;
+		}
+		Json.resize(Length);
+		if(qm_spectator_resource_catalog_query_json(pHandle, Folder.c_str(), Search.c_str(), Sort, Json.data(), Length, &Length) == QM_SPECTATOR_STATUS_OK)
+		{
+			Json.resize(Length);
+			napi_value Result;
+			napi_create_string_utf8(Env, Json.c_str(), Json.size(), &Result);
+			return Result;
+		}
+		Json.clear();
+	}
+	napi_throw_error(Env, nullptr, "resource catalog unavailable");
+	return nullptr;
+}
+
 static void SetIntProperty(napi_env Env, napi_value Object, const char *pName, int32_t Value)
 {
 	napi_value Property = nullptr;

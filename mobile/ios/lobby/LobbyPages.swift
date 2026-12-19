@@ -294,10 +294,7 @@ struct FriendList: View {
     @State private var lastSeen: [String: LastSeen] = [:]
     @State private var presence = Presence.all
     @State private var search = ""
-    @State private var name = ""
-    @State private var adding = false
-    @State private var addError: String?
-    @State private var lookingUp = false
+    @State private var showAddFriend = false
     @State private var importing = false
     @State private var importMessage: String?
     @State private var friendAddresses: [String: [String]] = [:]
@@ -414,12 +411,12 @@ struct FriendList: View {
             }
             .labelStyle(.iconOnly)
             Button("添加好友", systemImage: "plus") {
-                name = ""
-                addError = nil
-                lookingUp = false
-                adding = true
+                showAddFriend = true
             }
             .labelStyle(.iconOnly)
+        }
+        .sheet(isPresented: $showAddFriend) {
+            FriendSearchView(saved: $saved, servers: servers)
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
             importFriends(from: result)
@@ -431,41 +428,6 @@ struct FriendList: View {
             Button("好", role: .cancel) {}
         } message: {
             Text(importMessage ?? "")
-        }
-        .alert("添加好友", isPresented: $adding) {
-            TextField("玩家名", text: $name)
-            Button("取消", role: .cancel) {}
-            Button(lookingUp ? "查询中…" : "添加") {
-                let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !lookingUp, !value.isEmpty, !value.contains(where: \.isNewline) else { return }
-                lookingUp = true
-                addError = nil
-                Task {
-                    // Official exact-ID lookup through the ABI; only the
-                    // canonical player name it returns is stored.
-                    let canonical = await lookupLobbyPlayer(value)
-                    lookingUp = false
-                    guard let canonical, !canonical.isEmpty else {
-                        addError = "未找到该玩家，请检查玩家名后重试。"
-                        return
-                    }
-                    if friends.contains(where: { $0.caseInsensitiveCompare(canonical) == .orderedSame }) {
-                        addError = "该好友已在列表中"
-                        return
-                    }
-                    saved = (friends + [canonical]).joined(separator: "\n")
-                    adding = false
-                }
-            }
-            .disabled(lookingUp)
-        }
-        .alert("添加好友", isPresented: Binding(
-            get: { addError != nil },
-            set: { if !$0 { addError = nil } }
-        )) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(addError ?? "")
         }
     }
 
@@ -794,34 +756,17 @@ struct ServerBrowser: View {
         pinnedCsv = keys.joined(separator: "\n")
     }
 
-    private static func countryLabel(_ code: String) -> String {
-        let known: [String: String] = [
-            "cn": "中国", "hk": "香港", "tw": "台湾", "mo": "澳门", "jp": "日本", "kr": "韩国", "sg": "新加坡",
-            "de": "德国", "fr": "法国", "nl": "荷兰", "fi": "芬兰", "pl": "波兰", "ru": "俄罗斯", "tr": "土耳其",
-            "gb": "英国", "uk": "英国", "us": "美国", "ca": "加拿大", "br": "巴西", "cl": "智利", "ar": "阿根廷",
-            "au": "澳大利亚", "za": "南非", "ua": "乌克兰", "se": "瑞典", "es": "西班牙", "it": "意大利",
-            "cz": "捷克", "at": "奥地利", "ch": "瑞士", "be": "比利时", "dk": "丹麦", "no": "挪威",
-            "eu": "欧洲", "as": "亚洲", "na": "北美洲", "sa": "南美洲", "af": "非洲", "oc": "大洋洲",
-        ]
-        if let label = known[code] { return label }
-        if code.count == 2 {
-            return Locale(identifier: "zh_CN").localizedString(forRegionCode: code.uppercased()) ?? code.uppercased()
-        }
-        return code.uppercased()
-    }
-
     private var countryOptions: [CountryOption] {
         var byLabel: [String: Set<String>] = [:]
         var counts: [String: Int] = [:]
         var unknownCodes = Set<String>()
         for server in servers {
-            let raw = server.location.trimmingCharacters(in: .whitespaces)
-            let code = (raw.split(separator: ":").last.map(String.init) ?? raw).lowercased()
+            let code = server.regionCode
             if code.isEmpty {
                 unknownCodes.insert("__unknown__")
                 continue
             }
-            let label = Self.countryLabel(code)
+            let label = server.regionLabel.isEmpty ? code.uppercased() : server.regionLabel
             if label == code.uppercased() {
                 unknownCodes.insert(code)
                 continue
@@ -1187,7 +1132,10 @@ struct ServerBrowser: View {
                           }, community: entry.community.isEmpty ? "other" : entry.community,
                           pingAddress: entry.address,
                           flags: entry.flags ?? 0, location: entry.location ?? "",
-                          mapDifficulty: entry.mapDifficulty ?? "")
+                          mapDifficulty: entry.mapDifficulty ?? "",
+                          displayName: ((entry.displayName ?? "").isEmpty ? entry.name : (entry.displayName ?? entry.name)),
+                          regionCode: entry.regionCode ?? "",
+                          regionLabel: entry.regionLabel ?? "")
         }
         guard !servers.isEmpty else { return false }
         if !community.isEmpty && !servers.contains(where: { $0.community == community }) { community = "" }

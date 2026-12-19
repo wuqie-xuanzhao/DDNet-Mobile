@@ -1,5 +1,6 @@
 #include "snapshot_json.h"
 
+#include "lobby_format.h"
 #include "map_difficulty.h"
 #include "ping_cache.h"
 #include "server_list.h"
@@ -143,28 +144,6 @@ void qm_spectator_api::AppendServerClientsJson(std::string *pOut, const QmSpecta
 	pOut->push_back(']');
 }
 
-std::string qm_spectator_api::BuildServerClientsJson(const QmServerListData *pData, const char *pAddress)
-{
-	if(pData == nullptr || pAddress == nullptr || pAddress[0] == '\0')
-	{
-		return "{\"found\":false,\"clients\":[]}";
-	}
-	std::string Normalized;
-	NormalizeServerAddress(pAddress, &Normalized);
-	for(const QmServerListServer &Server : pData->m_Servers)
-	{
-		if(std::strcmp(Server.m_Info.address, pAddress) == 0 ||
-			(!Normalized.empty() && std::strcmp(Server.m_Info.address, Normalized.c_str()) == 0))
-		{
-			std::string Out = "{\"found\":true,\"clients\":";
-			AppendServerClientsJson(&Out, Server.m_Info);
-			Out.push_back('}');
-			return Out;
-		}
-	}
-	return "{\"found\":false,\"clients\":[]}";
-}
-
 std::string qm_spectator_api::BuildServerSnapshotJson(const QmServerListData *pData, bool Loading, uint64_t Revision,
 	const SPingCacheSnapshot *pPingCache, const SQmMapDifficultySnapshot *pDifficulty)
 {
@@ -238,6 +217,15 @@ std::string qm_spectator_api::BuildServerSnapshotJson(const QmServerListData *pD
 			AppendString(&Out, Server.community);
 			Out.append(",\"location\":");
 			AppendString(&Out, Server.location);
+			Out.append(",\"display_name\":");
+			const std::string DisplayName = qm_spectator_api::ServerDisplayName(Server.name, Server.game_type);
+			AppendString(&Out, DisplayName.c_str());
+			const std::string RegionCode = qm_spectator_api::ServerRegionCode(Server.location);
+			Out.append(",\"region_code\":");
+			AppendString(&Out, RegionCode.c_str());
+			const std::string RegionLabel = qm_spectator_api::ServerRegionLabel(RegionCode);
+			Out.append(",\"region_label\":");
+			AppendString(&Out, RegionLabel.c_str());
 			Out.append(",\"players\":");
 			AppendUnsigned(&Out, Server.num_players);
 			Out.append(",\"max_players\":");

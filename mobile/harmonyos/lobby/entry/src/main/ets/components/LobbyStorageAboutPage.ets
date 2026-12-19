@@ -303,32 +303,80 @@ export struct LobbyStorageAboutPage {
   }
 
   private compareReleaseVersions(a: string, b: string): number {
-    const splitVersion = (value: string): string[] =>
-      value.replace(/^v/, '').split('-').filter((part: string) => part.length > 0);
-    const left = splitVersion(a);
-    const right = splitVersion(b);
-    const leftCore = (left[0] ?? '').split('.');
-    const rightCore = (right[0] ?? '').split('.');
-    const size = Math.max(leftCore.length, rightCore.length);
-    for (let i = 0; i < size; i++) {
-      const x = parseInt(leftCore[i] ?? '0', 10) || 0;
-      const y = parseInt(rightCore[i] ?? '0', 10) || 0;
-      if (x !== y) {
-        return x > y ? 1 : -1;
+    interface ParsedVersion {
+      core: string[];
+      suffix: string[];
+    }
+    const parseVersion = (value: string): ParsedVersion | null => {
+      const raw = value.startsWith('v') ? value.substring(1) : value;
+      const dash = raw.indexOf('-');
+      const coreText = dash >= 0 ? raw.substring(0, dash) : raw;
+      if (!/^[0-9]+(\.[0-9]+)*$/.test(coreText)) {
+        return null;
+      }
+      const core = coreText.split('.');
+      if (dash < 0) {
+        return { core, suffix: [] };
+      }
+      const suffixText = raw.substring(dash + 1);
+      if (!/^[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$/.test(suffixText)) {
+        return null;
+      }
+      return { core, suffix: suffixText.split('.') };
+    };
+    const compareNumbers = (x: string, y: string): number => {
+      const left = x.replace(/^0+/, '');
+      const right = y.replace(/^0+/, '');
+      if (left.length !== right.length) {
+        return left.length > right.length ? 1 : -1;
+      }
+      if (left === right) {
+        return 0;
+      }
+      return left > right ? 1 : -1;
+    };
+    const left = parseVersion(a);
+    const right = parseVersion(b);
+    if (left === null || right === null) {
+      return (left !== null ? 1 : 0) - (right !== null ? 1 : 0);
+    }
+    const coreSize = Math.max(left.core.length, right.core.length);
+    for (let i = 0; i < coreSize; i++) {
+      const difference = compareNumbers(left.core[i] ?? '0', right.core[i] ?? '0');
+      if (difference !== 0) {
+        return difference;
       }
     }
-    const leftSuffix = left[1] ?? '';
-    const rightSuffix = right[1] ?? '';
-    if (leftSuffix === rightSuffix) {
+    if (left.suffix.length === 0 || right.suffix.length === 0) {
+      if (left.suffix.length === 0 && right.suffix.length === 0) {
+        return 0;
+      }
+      return left.suffix.length === 0 ? 1 : -1;
+    }
+    const suffixSize = Math.min(left.suffix.length, right.suffix.length);
+    for (let i = 0; i < suffixSize; i++) {
+      const x = left.suffix[i];
+      const y = right.suffix[i];
+      const xNumeric = /^[0-9]+$/.test(x);
+      const yNumeric = /^[0-9]+$/.test(y);
+      let difference = 0;
+      if (xNumeric && yNumeric) {
+        difference = compareNumbers(x, y);
+      } else if (xNumeric) {
+        difference = -1;
+      } else if (yNumeric) {
+        difference = 1;
+      } else {
+        difference = x === y ? 0 : (x > y ? 1 : -1);
+      }
+      if (difference !== 0) {
+        return difference;
+      }
+    }
+    if (left.suffix.length === right.suffix.length) {
       return 0;
     }
-    if (leftSuffix.length === 0) {
-      return 1;
-    }
-    if (rightSuffix.length === 0) {
-      return -1;
-    }
-    return leftSuffix > rightSuffix ? 1 : -1;
+    return left.suffix.length > right.suffix.length ? 1 : -1;
   }
 
   private async checkUpdates(): Promise<void> {

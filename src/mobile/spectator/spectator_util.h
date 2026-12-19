@@ -18,6 +18,8 @@ namespace qm_spectator_api
 {
 	bool FetchJson(const char *pUrl, size_t Limit, long TimeoutMs, const std::atomic<bool> *pCancel, const char *pCaBundlePath, std::string *pBody, std::string *pError);
 	bool FetchServerList(const std::atomic<bool> *pCancel, const char *pCaBundlePath, std::string *pBody, std::string *pError);
+	QmSpectatorStatus LookupFriendPlayerWithCa(const char *pName, char *pOut, uint32_t Capacity, const char *pCaBundlePath);
+	QmSpectatorStatus FetchFriendProfileWithCa(const char *pName, QmSpectatorFriendProfile *pOut, const char *pCaBundlePath);
 
 	// The HarmonyOS/iOS curl builds ship without a default CA bundle, so
 	// lobby HTTPS needs the engine data cacert.pem. Shells install engine
@@ -38,23 +40,6 @@ namespace qm_spectator_api
 		}
 		const std::string Candidate = Parent.substr(0, Slash) + "/engine/data/cacert.pem";
 		return std::ifstream(Candidate, std::ios::binary).good() ? Candidate : "";
-	}
-
-	// Handle-less fetches (friends lookup/profile) share the bundle path
-	// remembered from the last qm_spectator_set_cache_dir call.
-	inline std::string &GlobalCaBundlePath()
-	{
-		static std::string Path;
-		return Path;
-	}
-
-	inline void RememberCaBundlePathForCacheDir(const std::string &CacheDir)
-	{
-		std::string Path = CaBundlePathForCacheDir(CacheDir);
-		if(!Path.empty())
-		{
-			GlobalCaBundlePath() = Path;
-		}
 	}
 
 	inline bool ReadFileBounded(const std::string &Path, size_t MaxBytes, std::string *pOut)
@@ -236,7 +221,7 @@ namespace qm_spectator_api
 			case 7: Settings.show_killfeed = Value != 0 ? 1 : 0; break;
 			case 8: Settings.high_detail = Value != 0 ? 1 : 0; break;
 			case 9: Settings.auto_demo_record = Value != 0 ? 1 : 0; break;
-			case 10: Settings.auto_demo_max = std::clamp(Value, 1, 1000); break;
+			case 10: Settings.auto_demo_max = std::clamp(Value, 0, 1000); break;
 			case 11: Settings.snd_volume = std::clamp(Value, 0, 100); break;
 			case 12: Settings.snd_volume_ambient = std::clamp(Value, 0, 100); break;
 			case 13: Settings.snd_volume_effect = std::clamp(Value, 0, 100); break;

@@ -86,10 +86,20 @@ export struct LobbyWorkshopPage {
   aboutToAppear(): void {
     this.refreshWorkshopLocal();
     try {
-      this.applyCatalogSnapshot(JSON.parse(session.resourceCatalog() as string) as WsCatalogSnapshot);
+      this.applyCatalogSnapshot(JSON.parse(session.resourceCatalogQuery(this.wsFolder(), this.wsQuery, this.catalogSortWire()) as string) as WsCatalogSnapshot);
     } catch {
     }
     this.startWorkshop();
+  }
+
+  private catalogSortWire(): number {
+    if (this.wsSort === 1) {
+      return 3;
+    }
+    if (this.wsSort === 2) {
+      return 4;
+    }
+    return 1;
   }
 
   private wsFolder(): string {
@@ -116,18 +126,7 @@ export struct LobbyWorkshopPage {
       return;
     }
     this.wsAppliedKey = cacheKey;
-    const folder = this.wsFolder();
-    const needle = this.wsQuery.trim().toLowerCase();
-    const visible = (snapshot.entries ?? []).filter((entry: WsCatalogEntry) => (folder.length === 0 || entry.folder === folder) &&
-      (needle.length === 0 || entry.name.toLowerCase().includes(needle) || entry.author.toLowerCase().includes(needle)));
-    if (this.wsSort === 1) {
-      visible.sort((a: WsCatalogEntry, b: WsCatalogEntry) => a.author.localeCompare(b.author) || a.name.localeCompare(b.name));
-    } else if (this.wsSort === 2) {
-      visible.sort((a: WsCatalogEntry, b: WsCatalogEntry) => b.downloads - a.downloads || a.name.localeCompare(b.name));
-    } else {
-      visible.sort((a: WsCatalogEntry, b: WsCatalogEntry) => a.name.localeCompare(b.name));
-    }
-    this.wsEntries = visible.slice(0, 80);
+    this.wsEntries = (snapshot.entries ?? []).slice(0, 80);
     this.refreshWorkshopLocal();
   }
 
@@ -135,7 +134,7 @@ export struct LobbyWorkshopPage {
     for (let attempt = 0; attempt < 120; attempt++) {
       let loading = false;
       try {
-        const snapshot = JSON.parse(session.resourceCatalog() as string) as WsCatalogSnapshot;
+        const snapshot = JSON.parse(session.resourceCatalogQuery(this.wsFolder(), this.wsQuery, this.catalogSortWire()) as string) as WsCatalogSnapshot;
         loading = snapshot.loading;
         this.applyCatalogSnapshot(snapshot);
       } catch {
@@ -211,7 +210,7 @@ export struct LobbyWorkshopPage {
     } else if (this.lightboxAction === 'apply') {
       this.workshopAction(session.resourceApply(this.wsSlot, this.lightboxEntryId) as number, '应用失败');
     } else if (this.lightboxAction === 'rollback') {
-      this.workshopAction(session.resourceClearPointer(this.wsSlot) as number, '回滚失败');
+      this.workshopAction(session.resourceClearActive(this.wsSlot) as number, '恢复默认失败');
     }
   }
 
@@ -378,7 +377,7 @@ export struct LobbyWorkshopPage {
               this.runLightboxAction();
             })
         } else if (this.lightboxAction === 'rollback') {
-          Button('回滚', { buttonStyle: ButtonStyleMode.NORMAL })
+          Button('恢复默认', { buttonStyle: ButtonStyleMode.NORMAL })
             .height(40) .fontColor($r('sys.color.ohos_id_color_text_primary'))
             .onClick(() => {
               this.runLightboxAction();
@@ -462,10 +461,10 @@ export struct LobbyWorkshopPage {
                   this.workshopAction(session.resourceApply(this.wsSlot, entry.id) as number, '应用失败');
                 })
             } else {
-              Button('回滚', { buttonStyle: ButtonStyleMode.TEXTUAL })
+              Button('恢复默认', { buttonStyle: ButtonStyleMode.TEXTUAL })
                 .height(TOKEN_TOUCH_TARGET) .fontColor(accentHexFor(this.accentIndex))
                 .onClick(() => {
-                  this.workshopAction(session.resourceClearPointer(this.wsSlot) as number, '回滚失败');
+                  this.workshopAction(session.resourceClearActive(this.wsSlot) as number, '恢复默认失败');
                 })
             }
             Button('删除', { buttonStyle: ButtonStyleMode.TEXTUAL })

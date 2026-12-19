@@ -266,8 +266,6 @@ QmSpectatorStatus qm_spectator_server_browser_clear_pings(QmSpectator *p_self);
 QmSpectatorStatus qm_spectator_server_browser_resort(QmSpectator *p_self);
 /* Returns compact {"revision":N,"pings":{"ip:port":ms}} from C++ Ping cache. */
 QmSpectatorStatus qm_spectator_server_browser_pings_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
-/* Returns {"found":true|false,"clients":[...]} for one server on demand so lobby_view can skip clients[]. */
-QmSpectatorStatus qm_spectator_server_clients_json(const QmSpectator *p_self, const char *p_address, char *p_out, uint32_t capacity, uint32_t *p_length);
 /* Serializes the same snapshot as compact UTF-8 JSON for native shells.
  * Pass capacity 0 and a null buffer to query the required length. */
 QmSpectatorStatus qm_spectator_server_browser_snapshot_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
@@ -279,6 +277,10 @@ QmSpectatorStatus qm_spectator_server_browser_ping_measure(const QmSpectator *p_
 /* Friends */
 /* Blocking exact-ID lookup against the official public DDNet player directory. Use a worker thread. */
 QmSpectatorStatus qm_spectator_friends_lookup_player(const char *p_name, char *p_out, uint32_t capacity);
+/* Handle-scoped variants that use the handle's installed CA bundle (HarmonyOS/iOS). */
+QmSpectatorStatus qm_spectator_friends_lookup_player_ex(const QmSpectator *p_self, const char *p_name, char *p_out, uint32_t capacity);
+/* Shared bookmark/connect address normalization; writes "" on invalid input. */
+QmSpectatorStatus qm_spectator_normalize_server_address(const char *p_input, char *p_out, uint32_t capacity);
 /* DDStats offline profile for one player (skin/clan/country/colors/last seen).
  * Blocking; use a worker thread. flags bit0: has color_body; bit1: has color_feet. */
 typedef struct QmSpectatorFriendProfile
@@ -295,6 +297,7 @@ typedef struct QmSpectatorFriendProfile
 } QmSpectatorFriendProfile;
 
 QmSpectatorStatus qm_spectator_friends_fetch_profile(const char *p_name, QmSpectatorFriendProfile *p_out);
+QmSpectatorStatus qm_spectator_friends_fetch_profile_ex(const QmSpectator *p_self, const char *p_name, QmSpectatorFriendProfile *p_out);
 /* Replaces the whole friend list with a JSON array of
  * {"name":"...","clan":"...","pinned":true} entries. */
 QmSpectatorStatus qm_spectator_friends_replace(QmSpectator *p_self, const char *p_json);
@@ -328,6 +331,8 @@ QmSpectatorStatus qm_spectator_settings_apply(QmSpectator *p_self, const QmSpect
 QmSpectatorStatus qm_spectator_set_user_root(QmSpectator *p_self, const char *p_user_root);
 QmSpectatorStatus qm_spectator_resource_refresh(QmSpectator *p_self);
 QmSpectatorStatus qm_spectator_resource_catalog_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
+/* Filtered/sorted catalog; folder "" = all, sort 0 default, 1 name asc, 2 name desc, 3 author, 4 downloads. */
+QmSpectatorStatus qm_spectator_resource_catalog_query_json(const QmSpectator *p_self, const char *p_folder, const char *p_search, int32_t sort, char *p_out, uint32_t capacity, uint32_t *p_length);
 QmSpectatorStatus qm_spectator_resource_library_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
 QmSpectatorStatus qm_spectator_resource_download(QmSpectator *p_self, const char *p_hash);
 QmSpectatorStatus qm_spectator_resource_apply(QmSpectator *p_self, int32_t slot_index, const char *p_id);

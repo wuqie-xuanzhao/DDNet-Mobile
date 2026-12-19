@@ -206,7 +206,7 @@ internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false, ac
 				val deadline = System.currentTimeMillis() + 60_000
 				while(true) {
 					val parsed = withContext(Dispatchers.IO) {
-						parseCatalogSnapshot(SpectatorNative.resourceCatalog())
+						parseCatalogSnapshot(SpectatorNative.resourceCatalogQuery(slot.folder, query, workshopSort.ordinal))
 					}
 					if(parsed != null) {
 						catalog = parsed.entries
@@ -231,6 +231,15 @@ internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false, ac
 
 	LaunchedEffect(Unit) {
 		reloadWorkshop()
+	}
+	LaunchedEffect(slot, query, workshopSort) {
+		val parsed = withContext(Dispatchers.IO) {
+			parseCatalogSnapshot(SpectatorNative.resourceCatalogQuery(slot.folder, query, workshopSort.ordinal))
+		}
+		if(parsed != null) {
+			catalog = parsed.entries
+			catalogError = parsed.error
+		}
 	}
 
 	fun performApply(targetSlot: TextureSlot, operation: suspend (userRoot: File) -> Unit) {
@@ -280,10 +289,9 @@ internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false, ac
 				var downloaded = false
 				while(System.currentTimeMillis() < deadline) {
 					val parsed = withContext(Dispatchers.IO) {
-						parseCatalogSnapshot(SpectatorNative.resourceCatalog())
+						parseCatalogSnapshot(SpectatorNative.resourceCatalogQuery(slot.folder, "", 0))
 					}
 					if(parsed != null) {
-						catalog = parsed.entries
 						if(parsed.entries.any { it.hash.equals(texture.hash, ignoreCase = true) && it.downloaded }) {
 							downloaded = true
 							break
@@ -296,6 +304,10 @@ internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false, ac
 					delay(500)
 				}
 				check(downloaded) { "下载失败" }
+				val refreshed = withContext(Dispatchers.IO) {
+					parseCatalogSnapshot(SpectatorNative.resourceCatalogQuery(slot.folder, query, workshopSort.ordinal))
+				}
+				if(refreshed != null) catalog = refreshed.entries
 				refresh++
 			} catch(exception: CancellationException) {
 				throw exception
@@ -408,20 +420,7 @@ internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false, ac
 				}
 			}
 
-			val visibleWorkshop = remember(catalog, slot, query, workshopSort) {
-				val term = query.trim()
-				val filtered = catalog.orEmpty().filter {
-					it.category == slot.category &&
-						(term.isEmpty() || it.name.contains(term, true) || it.author.contains(term, true))
-				}
-				when(workshopSort) {
-					WorkshopSort.DEFAULT -> filtered
-					WorkshopSort.NAME_ASC -> filtered.sortedBy { it.name.lowercase() }
-					WorkshopSort.NAME_DESC -> filtered.sortedByDescending { it.name.lowercase() }
-					WorkshopSort.AUTHOR -> filtered.sortedWith(compareBy<WorkshopTexture> { it.author.lowercase() }.thenBy { it.name.lowercase() })
-					WorkshopSort.DOWNLOADS -> filtered.sortedByDescending { it.downloads }
-				}
-			}
+			val visibleWorkshop = catalog.orEmpty()
 			val workshopByHash = remember(localEntries) {
 				localEntries.mapNotNull { entry -> entry.workshopHash?.lowercase()?.let { it to entry } }.toMap()
 			}
