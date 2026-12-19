@@ -397,11 +397,14 @@ extern "C" int DDNetLobbyResourceCatalog(char *pOut, int Capacity, int *pLength)
 extern "C" int DDNetLobbyResourceCatalogQuery(const char *pFolder, const char *pSearch, int Sort, char *pOut, int Capacity, int *pLength)
 {
 	QmSpectator *pHandle = LobbySpectator();
-	if(pHandle == nullptr)
+	if(pHandle == nullptr || pLength == nullptr)
 	{
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
-	return qm_spectator_resource_catalog_query_json(pHandle, pFolder == nullptr ? "" : pFolder, pSearch == nullptr ? "" : pSearch, Sort, pOut, Capacity, pLength);
+	uint32_t Length = 0;
+	const QmSpectatorStatus Status = qm_spectator_resource_catalog_query_json(pHandle, pFolder == nullptr ? "" : pFolder, pSearch == nullptr ? "" : pSearch, Sort, pOut, Capacity > 0 ? static_cast<uint32_t>(Capacity) : 0, &Length);
+	*pLength = static_cast<int>(Length);
+	return Status;
 }
 
 extern "C" int DDNetLobbyResourceLibrary(char *pOut, int Capacity, int *pLength)

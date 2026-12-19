@@ -1057,8 +1057,9 @@ struct Index {
     const normalized = normalizeServerAddress(address);
     if (normalized === null) return;
     const key = bookmarkKey(normalized);
-    this.recentServers = [{ address: normalized, name: name.length > 0 ? name : normalized },
-      ...this.recentServers.filter((bookmark: ServerBookmark) => bookmarkKey(bookmark.address) !== key)].slice(0, 30);
+    const bookmark: ServerBookmark = { address: normalized, name: name.length > 0 ? name : normalized };
+    this.recentServers = [bookmark,
+      ...this.recentServers.filter((item: ServerBookmark) => bookmarkKey(item.address) !== key)].slice(0, 30);
     this.persistBookmarks('recentServers', this.recentServers);
   }
 

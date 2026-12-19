@@ -871,7 +871,8 @@ private func lobbyPathString(_ call: (UnsafeMutablePointer<CChar>?, Int32, Unsaf
     var length: Int32 = 0
     guard call(nil, 0, &length) == 0, length > 0 else { return "" }
     var buffer = [CChar](repeating: 0, count: Int(length) + 1)
-    let status = buffer.withUnsafeMutableBufferPointer { call($0.baseAddress, Int32(buffer.count), &length) }
+    let capacity = Int32(buffer.count)
+    let status = buffer.withUnsafeMutableBufferPointer { call($0.baseAddress, capacity, &length) }
     guard status == 0, length > 0 else { return "" }
     return String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
 }
