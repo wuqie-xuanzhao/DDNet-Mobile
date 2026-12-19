@@ -480,29 +480,15 @@ extern "C" JNIEXPORT jboolean JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_J
 	pEnv->GetByteArrayRegion(Data, 0, Size, reinterpret_cast<jbyte *>(vData.data()));
 	if(pEnv->ExceptionCheck())
 		return false;
-	CImageInfo Image;
-	CByteBufferReader Reader(vData.data(), vData.size());
-	int PngliteIncompatible;
-	const bool Valid = CImageLoader::LoadPng(Reader, "Android resource import", Image, PngliteIncompatible, 4096) &&
-			   Image.m_Width % Columns == 0 && Image.m_Height % Rows == 0 &&
-			   (!RequireRgba || Image.m_Format == CImageInfo::FORMAT_RGBA);
-	Image.Free();
-	return Valid;
+	int32_t Valid = 0;
+	return qm_spectator_validate_texture(vData.data(), static_cast<uint32_t>(vData.size()), Columns, Rows, RequireRgba ? 1 : 0, &Valid) == QM_SPECTATOR_STATUS_OK && Valid != 0;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeValidateDemo)(JNIEnv *pEnv, jobject Object, jbyteArray Path)
 {
 	const std::string Filename = CopyUtf8(pEnv, Path);
-	CDemoHeader Header;
-	CTimelineMarkers Markers;
-	CMapInfo Map;
-	IOHANDLE File;
-	if(!CDemoPlayer::ReadDemoInfo(io_open(Filename.c_str(), IOFLAG_READ), nullptr, &Header, &Markers, &Map, &File))
-		return JNI_FALSE;
-	const auto Position = io_tell(File);
-	const auto Length = io_length(File);
-	io_close(File);
-	return Position >= 0 && Length >= Position && static_cast<uint64_t>(Length - Position) > Map.m_Size ? JNI_TRUE : JNI_FALSE;
+	int32_t Valid = 0;
+	return qm_spectator_validate_demo(Filename.c_str(), &Valid) == QM_SPECTATOR_STATUS_OK && Valid != 0 ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorAbiVersion)(JNIEnv *pEnv, jobject Object)

@@ -459,6 +459,7 @@ private enum class QuickSetting(val flag: Int, val label: String) {
 	Chat(1 shl 2, "显示聊天框"),
 	Zen(1 shl 3, "禅模式"),
 	HideHud(1 shl 4, "隐藏触控 HUD"),
+	Crosshair(1 shl 6, "中央准星"),
 	Vsync(1 shl 5, "垂直同步"),
 }
 
@@ -498,7 +499,7 @@ private fun SpectatorSettings(onOpenResources: () -> Unit) {
 		}
 		item(key = "display") {
 			SectionCard("画面与显示") {
-				for(setting in listOf(QuickSetting.Fps, QuickSetting.Mute, QuickSetting.Chat, QuickSetting.Zen, QuickSetting.HideHud)) {
+				for(setting in listOf(QuickSetting.Fps, QuickSetting.Mute, QuickSetting.Chat, QuickSetting.Zen, QuickSetting.HideHud, QuickSetting.Crosshair)) {
 					SpectatorSwitch(setting.label, quick and setting.flag != 0) {
 						ClientActivity.nativeSetQuickSetting(setting.flag, it)
 						quick = ClientActivity.nativeQuickSettings()
