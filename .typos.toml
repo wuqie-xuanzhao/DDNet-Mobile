@@ -9,6 +9,7 @@ extend-exclude = [
 	"other/icons/*.icns",
 	"memcheck.supp",
 	"mobile/android/res",
+	"mobile/android/map-difficulty.json",
 	"src/engine/external",
 
 	# tests with invalid words
@@ -30,6 +31,8 @@ extend-ignore-re = [
 	'iy',
 	'cl_nameplates_ids_seperate_line',
 	'LWS_.*_WRITEABLE',
+	'UDID',
+	'udid',
 	'0x510E527FUL',
 	'I\*\*nteger',
 	's\*\*tring',
