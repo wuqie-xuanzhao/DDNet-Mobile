@@ -742,7 +742,7 @@ static napi_value SpectatorMenuAction(napi_env Env, napi_callback_info Info)
 	int32_t Action = 0;
 	if(napi_get_value_int32(Env, aArguments[0], &Action) != napi_ok ||
 		Action < QM_MOBILE_MENU_ACTION_TOGGLE_CONSOLE ||
-		Action > QM_MOBILE_MENU_ACTION_TOGGLE_VSYNC)
+		Action > QM_MOBILE_MENU_ACTION_HIDE_KEYBOARD)
 	{
 		napi_throw_type_error(Env, nullptr, "Invalid spectator menu action");
 		return nullptr;

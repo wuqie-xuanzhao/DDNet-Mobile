@@ -90,7 +90,8 @@ namespace
 		return Action == QM_MOBILE_MENU_ACTION_TOGGLE_CONSOLE ||
 		       Action == QM_MOBILE_MENU_ACTION_DISCONNECT ||
 		       Action == QM_MOBILE_MENU_ACTION_TOGGLE_HIDE_HUD ||
-		       Action == QM_MOBILE_MENU_ACTION_TOGGLE_VSYNC;
+		       Action == QM_MOBILE_MENU_ACTION_TOGGLE_VSYNC ||
+		       Action == QM_MOBILE_MENU_ACTION_HIDE_KEYBOARD;
 	}
 
 	bool IsDemoActionValid(int Action)
@@ -284,7 +285,12 @@ void CQmMobileSpectator::ProcessMenuActions()
 		if(!InGame)
 			continue;
 
-		if(Action == QM_MOBILE_MENU_ACTION_TOGGLE_CONSOLE)
+		if(Action == QM_MOBILE_MENU_ACTION_HIDE_KEYBOARD)
+		{
+			if(GameClient()->m_Chat.IsActive() && Graphics()->IsScreenKeyboardShown())
+				Input()->StopTextInput();
+		}
+		else if(Action == QM_MOBILE_MENU_ACTION_TOGGLE_CONSOLE)
 		{
 			GameClient()->m_GameConsole.Toggle(CGameConsole::CONSOLETYPE_LOCAL);
 		}
@@ -907,7 +913,7 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 #endif
 			if(Geometry.m_aButtons[CHAT].Inside(It->m_Position * Screen))
 			{
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
 				if(!Graphics()->IsScreenKeyboardShown())
 				{
 					Input()->EnsureScreenKeyboardShown();

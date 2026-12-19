@@ -1,5 +1,6 @@
 import { common, Want } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
+import { window } from '@kit.ArkUI';
 import { persistPendingGameRetry } from '../GameRetry';
 import { accentHexFor } from '../LobbyTheme';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -36,6 +37,7 @@ const STATE_CONNECTING = 1;
 const STATE_LOADING = 2;
 const STATE_ONLINE = 3;
 const STATE_DEMOPLAYBACK = 4;
+const SPECTATOR_ACTION_HIDE_KEYBOARD = 5;
 const STATE_QUITTING = 5;
 const STATE_RESTARTING = 6;
 
@@ -116,6 +118,8 @@ struct Game {
 
   private context?: common.UIAbilityContext;
   private timer: number = -1;
+  private mainWindow?: window.Window;
+  private keyboardVisible: boolean = false;
   private loadingStart: number = Date.now();
   private lastProgressAt: number = Date.now();
   private lastStatusState: number = -1;
@@ -138,6 +142,7 @@ struct Game {
     } catch (error) {
       hilog.warn(0, 'DDNet', 'Could not hide the pointer: %{public}s', String(error));
     }
+    this.observeKeyboard();
     this.timer = setInterval(() => {
       this.poll();
     }, 120);
@@ -149,14 +154,49 @@ struct Game {
       this.timer = -1;
     }
     try {
+      this.mainWindow?.off('avoidAreaChange');
+    } catch (error) {
+    }
+    try {
       pointer.setPointerVisibleSync(true);
     } catch (error) {
     }
   }
 
+  private observeKeyboard(): void {
+    if (this.context === undefined) {
+      return;
+    }
+    window.getLastWindow(this.context).then((win: window.Window) => {
+      this.mainWindow = win;
+      try {
+        this.keyboardVisible = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_KEYBOARD).bottomRect.height > 0;
+      } catch (error) {
+      }
+      try {
+        win.on('avoidAreaChange', (data: window.AvoidAreaOptions) => {
+          if (data.type === window.AvoidAreaType.TYPE_KEYBOARD) {
+            this.keyboardVisible = data.area.bottomRect.height > 0;
+          }
+        });
+      } catch (error) {
+      }
+    }).catch((error: Error) => {
+      hilog.warn(0, 'DDNet', 'Could not observe keyboard avoid area: %{public}s', String(error));
+    });
+  }
+
   onBackPress(): boolean {
     if (this.rconOpen) {
       this.rconOpen = false;
+      return true;
+    }
+    if (this.keyboardVisible) {
+      this.keyboardVisible = false;
+      try {
+        session.spectatorMenuAction(SPECTATOR_ACTION_HIDE_KEYBOARD);
+      } catch (error) {
+      }
       return true;
     }
     if (this.menuOpen) {

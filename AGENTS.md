@@ -222,7 +222,7 @@ iOS：
 - [x] 三端常用管理服务器保存与系统安全存储密码；HarmonyOS 使用 Asset Store（`RconSavedStore.ets`），iOS 使用 Keychain（`RconSavedServers.swift`），Android 使用 AndroidKeyStore（`SavedAdminServers.kt`）。
 - [x] 三端检查 GitHub Releases；Android 应用内下载校验安装，HarmonyOS/iOS 打开发布页。
 - [x] 版本统一为 `0.4.0`：Android/HarmonyOS 构建脚本、HarmonyOS `app.json5`、iOS `CFBundleShortVersionString` 均以 0.4 为默认值，tag 构建覆盖为 tag 版本。
-- [x] 已验证（0.4）：C++ `MobileSpectator.*` 30/30；Android arm64-v8a Debug 构建、JUnit 与 APK 校验（versionName 0.4.0）；HarmonyOS Debug HAP 构建、平板安装、五页大厅、好友搜索、工坊搜索、RCON 保存/重启读取（Asset Store）；iOS 模拟器 Debug 构建、大厅启动与 0.4.0 版本。
+- [x] 已验证（0.4）：C++ `MobileSpectator.*` 30/30；Android arm64-v8a Debug 构建、JUnit、`-Lint` 与 APK 校验（versionName 0.4.0）；HarmonyOS Debug/Release 构建、平板安装、五页大厅、好友搜索、工坊搜索、RCON 保存/重启读取（Asset Store）、进入公开服观战、原生菜单/快捷设置、聊天 IME 收起/再呼出与断开回大厅；iOS 模拟器 Debug 构建、大厅启动与 0.4.0 版本。
 - [ ] 0.4 正式发布验收：Android/HarmonyOS/iOS 发行签名、真机关键路径与覆盖安装。清单见 `docs/0.4-正式发布清单.md`。
 
 ### Android 真机反馈后续
