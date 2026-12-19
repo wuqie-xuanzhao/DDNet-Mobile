@@ -159,3 +159,8 @@ tags
 # tidy-alphabetical-end
 /mobile/harmonyos/lobby/.hvigor/
 /mobile/harmonyos/lobby/**/oh_modules/
+
+# Local scratch and review artifacts
+/tmp/
+/.review_tmp/
+/nul
