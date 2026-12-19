@@ -4,7 +4,8 @@
 #include "chat.h"
 #if defined(CONF_PLATFORM_ANDROID)
 #include <android/android_main.h>
-
+#endif
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 #include <mobile/spectator/mobile_menu.h>
 #endif
 
@@ -1199,7 +1200,7 @@ void CChat::OnRender()
 		--m_PendingChatCounter;
 	}
 
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 	if(QmMobileZenActive())
 		return;
 #endif

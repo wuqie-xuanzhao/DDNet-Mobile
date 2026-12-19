@@ -5,7 +5,7 @@
 
 #include <game/client/ui_rect.h>
 
-#include <android/android_main.h>
+#include "mobile_spectator_ui.h"
 
 #include <algorithm>
 #include <optional>
@@ -14,10 +14,7 @@ namespace qm_mobile_spectator
 {
 	inline CUIRect PlayerPanel(const CUIRect &Screen, float MaxWidth)
 	{
-		const auto Insets = AndroidWindowInsets();
-		const CUIRect SafeArea{Screen.w * Insets.m_Left, Screen.h * Insets.m_Top,
-			Screen.w * std::max(0.0f, 1.0f - Insets.m_Left - Insets.m_Right),
-			Screen.h * std::max(0.0f, 1.0f - Insets.m_Top - Insets.m_Bottom)};
+		const CUIRect SafeArea = qm_mobile_spectator_ui::MobileSafeArea(Screen.Size());
 		CUIRect Panel;
 		SafeArea.Margin(std::min(24.0f, std::min(SafeArea.w, SafeArea.h) / 4.0f), &Panel);
 		const float Width = std::min(Panel.w, MaxWidth);

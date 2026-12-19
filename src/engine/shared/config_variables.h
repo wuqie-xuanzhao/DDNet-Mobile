@@ -130,7 +130,7 @@ MACRO_CONFIG_INT(ClMultiViewZoomSmoothness, cl_multiview_zoom_smoothness, 1300, 
 MACRO_CONFIG_INT(ClSpectatorMouseclicks, cl_spectator_mouseclicks, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Enables left-click to toggle between spectating the closest player and free-view")
 MACRO_CONFIG_INT(ClSpectateOnJoin, cl_spectate_on_join, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Automatically switch to free-view spectator mode after joining a server")
 MACRO_CONFIG_INT(ClSpectateHideTouchControls, cl_spectate_hide_touch_controls, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Hide touch controls while spectating")
-MACRO_CONFIG_INT(QmMobileCameraMode, qm_mobile_camera_mode, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Mobile spectator camera: 0=joystick, 1=drag")
+MACRO_CONFIG_INT(ClSpectateShowCenterCrosshair, cl_spectate_show_center_crosshair, 1, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Show center crosshair in mobile free view (tap-to-spectate reference)")
 MACRO_CONFIG_INT(QmPanelOpacity, qm_panel_opacity, 70, 0, 100, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Scoreboard and spectator panel opacity in percent")
 MACRO_CONFIG_INT(QmMobileDragSmooth, qm_mobile_drag_smooth, 60, 0, 100, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Mobile free-view drag smoothing in percent: 0=instant 1:1 follow, higher = smoother with fling glide")
 MACRO_CONFIG_INT(QmMobileDragSpeed, qm_mobile_drag_speed, 100, 50, 300, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Mobile free-view drag speed gain in percent (50..300)")

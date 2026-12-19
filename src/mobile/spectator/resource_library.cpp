@@ -976,6 +976,18 @@ namespace qm_spectator_api
 			}
 		}
 
+		// 先发布本地缓存目录，进页即可显示上次条目，后台刷新完成再替换。
+		if(!CachedResponse.empty())
+		{
+			std::vector<SWorkshopEntry> CachedEntries;
+			if(ParseWorkshopCatalogJson(CachedResponse, &CachedEntries))
+			{
+				const std::lock_guard<std::mutex> Lock(m_Mutex);
+				m_Entries = std::move(CachedEntries);
+				m_Revision++;
+			}
+		}
+
 		std::string MetaVersion;
 		{
 			std::string Body;
@@ -1049,6 +1061,12 @@ namespace qm_spectator_api
 
 		if(HaveEntries)
 		{
+			// 先发布条目本身、下载量后补，避免 assets 请求拖住目录可见性。
+			{
+				const std::lock_guard<std::mutex> Lock(m_Mutex);
+				m_Entries = Entries;
+				m_Revision++;
+			}
 			std::string AssetsBody;
 			std::string AssetsError;
 			const std::string Url = std::string(WORKSHOP_BASE_URL) + "/assets";
@@ -1256,6 +1274,38 @@ namespace qm_spectator_api
 		}
 		m_Revision++;
 		return QM_SPECTATOR_STATUS_OK;
+	}
+
+	QmSpectatorStatus CQmResourceService::LocalPath(int SlotIndex, const char *pId, int Kind, std::string *pOutPath) const
+	{
+		if(SlotIndex < 0 || SlotIndex >= static_cast<int>(sizeof(g_aSlots) / sizeof(g_aSlots[0])) ||
+			pId == nullptr || pOutPath == nullptr || !IsSafeId(pId) || (Kind != 0 && Kind != 1))
+		{
+			return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+		}
+		*pOutPath = "";
+		const std::lock_guard<std::mutex> Lock(m_Mutex);
+		if(m_UserRoot.empty())
+		{
+			return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+		}
+		for(const SLocalResourceEntry &Entry : ListEntries(SlotIndex))
+		{
+			if(Entry.m_Id == pId)
+			{
+				const std::string Rel = Kind == 1 ? Entry.m_PreviewRel : Entry.m_FileRel;
+				if(!Rel.empty())
+				{
+					const std::string Path = m_UserRoot + "/" + Rel;
+					if(IsFile(Path))
+					{
+						*pOutPath = Path;
+					}
+				}
+				return QM_SPECTATOR_STATUS_OK;
+			}
+		}
+		return QM_SPECTATOR_STATUS_NOT_FOUND;
 	}
 
 	QmSpectatorStatus CQmResourceService::PreviewPath(const char *pHash, const char *pUrl, std::string *pOutPath) const

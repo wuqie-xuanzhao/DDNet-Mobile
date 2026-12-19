@@ -60,9 +60,6 @@ namespace
 	int s_ResourceAction = 0;
 	int s_ResourceResult = -2;
 	bool s_ResourceCommitting = false;
-	int s_QuickSettings = 0;
-	int s_PendingQuickMask = 0;
-	int s_PendingQuickValues = 0;
 	int s_RenderFps = 0;
 	std::optional<int> s_PendingRenderFps;
 	int s_PanelOpacity = 70;
@@ -71,11 +68,15 @@ namespace
 	std::optional<int> s_PendingDragSmooth;
 	int s_DragSpeed = 100;
 	std::optional<int> s_PendingDragSpeed;
-	bool s_Zen = false;
-	int s_VolumeBeforeMute = 30;
 	std::atomic<bool> s_PlayerTeamsRequested{false};
 	std::string s_PlayerTeams;
 #endif
+	// 三端通用：快捷设置位掩码与禅模式状态（引擎游戏线程应用）。
+	int s_QuickSettings = 0;
+	int s_PendingQuickMask = 0;
+	int s_PendingQuickValues = 0;
+	bool s_Zen = false;
+	int s_VolumeBeforeMute = 30;
 
 	std::mutex s_MobileDemoMutex;
 	std::deque<std::pair<int, float>> s_MobileDemoActions;
@@ -298,21 +299,24 @@ void CQmMobileSpectator::ProcessMenuActions()
 			Console()->ExecuteLine(g_Config.m_GfxVsync ? "gfx_vsync 0" : "gfx_vsync 1", IConsole::CLIENT_ID_UNSPECIFIED);
 		}
 	}
-#if defined(CONF_PLATFORM_ANDROID)
 	int Mask;
 	int Values;
+#if defined(CONF_PLATFORM_ANDROID)
 	std::optional<int> Fps;
 	std::optional<int> PanelOpacity;
 	std::optional<int> DragSmooth;
 	std::optional<int> DragSpeed;
+#endif
 	{
 		const std::lock_guard Lock(s_MobileMenuMutex);
 		Mask = std::exchange(s_PendingQuickMask, 0);
 		Values = std::exchange(s_PendingQuickValues, 0);
+#if defined(CONF_PLATFORM_ANDROID)
 		Fps = std::exchange(s_PendingRenderFps, std::nullopt);
 		PanelOpacity = std::exchange(s_PendingPanelOpacity, std::nullopt);
 		DragSmooth = std::exchange(s_PendingDragSmooth, std::nullopt);
 		DragSpeed = std::exchange(s_PendingDragSpeed, std::nullopt);
+#endif
 	}
 	if(Client()->State() == IClient::STATE_ONLINE || Client()->State() == IClient::STATE_DEMOPLAYBACK)
 	{
@@ -334,11 +338,16 @@ void CQmMobileSpectator::ProcessMenuActions()
 			s_Zen = (Values & QM_MOBILE_QUICK_ZEN) != 0;
 		if(Mask & QM_MOBILE_QUICK_HIDE_HUD)
 			Console()->ExecuteLine(Values & QM_MOBILE_QUICK_HIDE_HUD ? "cl_spectate_hide_touch_controls 1" : "cl_spectate_hide_touch_controls 0", IConsole::CLIENT_ID_UNSPECIFIED);
+		if(Mask & QM_MOBILE_QUICK_CROSSHAIR)
+			g_Config.m_ClSpectateShowCenterCrosshair = (Values & QM_MOBILE_QUICK_CROSSHAIR) != 0;
 		if(Mask & QM_MOBILE_QUICK_VSYNC)
 			Console()->ExecuteLine(Values & QM_MOBILE_QUICK_VSYNC ? "gfx_vsync 1" : "gfx_vsync 0", IConsole::CLIENT_ID_UNSPECIFIED);
+#if defined(CONF_PLATFORM_ANDROID)
 		if(Fps)
 			g_Config.m_GfxRefreshRate = *Fps;
+#endif
 	}
+#if defined(CONF_PLATFORM_ANDROID)
 	// 面板不透明度与拖拽平滑只影响绘制/触控，离线时也要应用，避免开局前设置被丢弃。
 	if(PanelOpacity)
 		g_Config.m_QmPanelOpacity = *PanelOpacity;
@@ -346,21 +355,23 @@ void CQmMobileSpectator::ProcessMenuActions()
 		g_Config.m_QmMobileDragSmooth = *DragSmooth;
 	if(DragSpeed)
 		g_Config.m_QmMobileDragSpeed = *DragSpeed;
+#endif
 	const std::lock_guard Lock(s_MobileMenuMutex);
+#if defined(CONF_PLATFORM_ANDROID)
 	s_RenderFps = g_Config.m_GfxRefreshRate;
 	s_PanelOpacity = g_Config.m_QmPanelOpacity;
 	s_DragSmooth = g_Config.m_QmMobileDragSmooth;
 	s_DragSpeed = g_Config.m_QmMobileDragSpeed;
+#endif
 	s_QuickSettings = (g_Config.m_ClShowfps ? QM_MOBILE_QUICK_FPS : 0) |
 			  (g_Config.m_SndVolume == 0 ? QM_MOBILE_QUICK_MUTE : 0) |
 			  (g_Config.m_ClShowChat ? QM_MOBILE_QUICK_CHAT : 0) |
 			  (s_Zen ? QM_MOBILE_QUICK_ZEN : 0) |
 			  (g_Config.m_ClSpectateHideTouchControls ? QM_MOBILE_QUICK_HIDE_HUD : 0) |
-			  (g_Config.m_GfxVsync ? QM_MOBILE_QUICK_VSYNC : 0);
-#endif
+			  (g_Config.m_GfxVsync ? QM_MOBILE_QUICK_VSYNC : 0) |
+			  (g_Config.m_ClSpectateShowCenterCrosshair ? QM_MOBILE_QUICK_CROSSHAIR : 0);
 }
 
-#if defined(CONF_PLATFORM_ANDROID)
 int QmMobileQuickSettingsSnapshot()
 {
 	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
@@ -369,7 +380,7 @@ int QmMobileQuickSettingsSnapshot()
 
 void QmMobileSetQuickSetting(int Flag, bool Enabled)
 {
-	if(Flag < QM_MOBILE_QUICK_FPS || Flag > QM_MOBILE_QUICK_VSYNC || (Flag & (Flag - 1)) != 0)
+	if(Flag < QM_MOBILE_QUICK_FPS || Flag > QM_MOBILE_QUICK_CROSSHAIR || (Flag & (Flag - 1)) != 0)
 		return;
 	const std::lock_guard Lock(s_MobileMenuMutex);
 	s_PendingQuickMask |= Flag;
@@ -381,6 +392,16 @@ bool QmMobileZenActive()
 	return s_Zen;
 }
 
+// 禅模式只留一个菜单入口：其余 HUD/摇杆在绘制与命中两处统一压掉。
+void CQmMobileSpectator::RenderZenMenu(const vec2 &Screen)
+{
+	Graphics()->MapScreenToSize(Screen.x, Screen.y);
+	const CUIRect Menu = SafeControlLayout(Screen, Client()->State() == IClient::STATE_DEMOPLAYBACK).m_aButtons[MENU];
+	DrawButtonSurface(Menu, ColorRGBA(0.0f, 0.0f, 0.0f, 0.18f), 12.0f);
+	RenderIcon("\xEE\x89\xB0", Menu, 18.0f, SLabelProperties{});
+}
+
+#if defined(CONF_PLATFORM_ANDROID)
 int QmMobileRenderFps()
 {
 	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
@@ -641,10 +662,14 @@ void CQmMobileSpectator::OnReset()
 		s_PlayerTeams.clear();
 	}
 	QmMobileResetResourceReload();
+#endif
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
 	m_vDemoBarPreviousFingers.clear();
 	m_vDemoBarFingers.clear();
 	m_DemoSeekFinger.reset();
 	m_DemoSeekPreview = -1.0f;
+#endif
+#if defined(CONF_PLATFORM_ANDROID)
 	m_vChatPreviousFingers.clear();
 	m_ChatScrollFinger.reset();
 #endif
@@ -652,7 +677,11 @@ void CQmMobileSpectator::OnReset()
 
 vec2 CQmMobileSpectator::ScreenSize() const
 {
-	return vec2(400.0f * Graphics()->ScreenAspect(), 400.0f);
+	// 逻辑高度随物理像素增长但封顶：目标密度与 1080p 桌面一致（约 2.75px/单位），
+	// 避免平板高分屏按 400 单位映射后字体/控件物理尺寸同比膨胀。
+	const float PhysicalHeight = (float)Graphics()->ScreenHeight();
+	const float UiHeight = std::clamp(PhysicalHeight / 2.75f, 400.0f, 720.0f);
+	return vec2(UiHeight * Graphics()->ScreenAspect(), UiHeight);
 }
 
 bool CQmMobileSpectator::BaseControlsAvailable() const
@@ -821,11 +850,7 @@ void CQmMobileSpectator::PerformAction(int Action)
 	}
 	else if(Action == CAMERA_MODE)
 	{
-		g_Config.m_QmMobileCameraMode = g_Config.m_QmMobileCameraMode == CAMERA_MODE_DRAG ? CAMERA_MODE_JOYSTICK : CAMERA_MODE_DRAG;
-		char aBuf[64];
-		str_format(aBuf, sizeof(aBuf), "%s: %s", Localize("Camera"),
-			Localize(g_Config.m_QmMobileCameraMode == CAMERA_MODE_DRAG ? "Drag" : "Joystick"));
-		ShowToast(aBuf);
+		// 取景方式已全平台统一为拖动：该动作位保留但无效果（按钮在全部平台跳过绘制）。
 	}
 	else if(Action == MENU)
 	{
@@ -982,12 +1007,8 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 	}
 	const vec2 Screen = ScreenSize();
 	const bool Demo = Client()->State() == IClient::STATE_DEMOPLAYBACK;
-	const bool ShowSpectatorHud = !Demo
-#if defined(CONF_PLATFORM_ANDROID)
-				      && !s_Zen
-#endif
-		;
-#if defined(CONF_PLATFORM_ANDROID)
+	const bool ShowSpectatorHud = !Demo && !s_Zen;
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
 	if(Demo)
 	{
 		if(GameClient()->m_Spectator.IsActive())
@@ -996,8 +1017,10 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 			return false;
 		}
 		if(!s_Zen)
-			HandleAndroidDemoBarTouch(vFingers, Screen);
+			HandleDemoBarTouch(vFingers, Screen);
 	}
+#endif
+#if defined(CONF_PLATFORM_ANDROID)
 	HandleAndroidChatScroll(vFingers);
 #endif
 
@@ -1100,31 +1123,21 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 	else
 		m_vVoteBarFingers.clear();
 
-	const bool WasMoving = m_Touch.JoystickDirection() != vec2(0.0f, 0.0f);
-	// 拖动取景时摇杆不参与命中：左上/左下的大片空白都应该是可以拖画面的地方。
-	const bool DragCameraActive = g_Config.m_QmMobileCameraMode == CAMERA_MODE_DRAG;
-	auto Geometry = SafeControlLayout(Screen, Demo, !Demo && !DragCameraActive);
-#if defined(CONF_PLATFORM_ANDROID)
+	// 取景统一为拖动：不存在摇杆命中，整块空白画面都是拖面（含左上/左下区域）。
+	auto Geometry = SafeControlLayout(Screen, Demo, false);
 	Geometry.m_aButtons[CAMERA_MODE] = {};
-#endif
 	if(Demo)
 	{
 		// 回放没有观战 HUD：只保留画面拖动与捏合缩放。
 		Geometry.m_Island = {};
 		for(int i = 0; i < NUM_ACTIONS; ++i)
 		{
-#if defined(CONF_PLATFORM_ANDROID)
 			if(s_Zen && i == MENU)
 				continue;
-#endif
 			Geometry.m_aButtons[i] = {};
 		}
 	}
-	if(g_Config.m_ClSpectateHideTouchControls
-#if defined(CONF_PLATFORM_ANDROID)
-		|| s_Zen
-#endif
-	)
+	if(g_Config.m_ClSpectateHideTouchControls || s_Zen)
 	{
 		Geometry.m_JoystickActive = false;
 		for(int i = 0; i < NUM_ACTIONS; ++i)
@@ -1152,19 +1165,17 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 		str_format(aCommand, sizeof(aCommand), "zoom+ %.6f", std::log(m_Touch.ZoomFactor()) / std::log(CCamera::ZOOM_STEP));
 		Console()->ExecuteLine(aCommand, IConsole::CLIENT_ID_UNSPECIFIED);
 	}
-	// 取景方式：轮盘用左下摇杆推进，拖动用空白区域单指拖画面；两种都直接改 m_aMousePos。
-	const vec2 Direction = DragCameraActive ? vec2(0.0f, 0.0f) : m_Touch.JoystickDirection();
-	// 位移按当前缩放下的可见世界尺寸换算（CalcScreenParams 与摄像机渲染同一来源）。
-	// 拖拽先经平滑器（弹簧追赶 + 松手惯性），平滑度 0 时退化为旧的 1:1 立即跟手。
+	// 单指拖动直接改 m_aMousePos（位移按当前缩放下的可见世界尺寸换算，1:1 跟手）；
+	// 拖拽经平滑器（弹簧追赶 + 松手惯性），平滑度 0 时退化为立即跟手。
 	vec2 WorldExtent(0.0f, 0.0f);
 	Graphics()->CalcScreenParams(Graphics()->ScreenAspect(), GameClient()->m_Camera.m_Zoom, &WorldExtent.x, &WorldExtent.y);
-	const vec2 DragDelta = DragCameraActive ? DragPan(m_Touch.SmoothedPanDelta(Client()->RenderFrameTime(), g_Config.m_QmMobileDragSmooth), WorldExtent, g_Config.m_QmMobileDragSpeed) : vec2(0.0f, 0.0f);
-	const bool CameraMoving = Direction != vec2(0.0f, 0.0f) || DragDelta != vec2(0.0f, 0.0f);
+	const vec2 DragDelta = DragPan(m_Touch.SmoothedPanDelta(Client()->RenderFrameTime(), g_Config.m_QmMobileDragSmooth), WorldExtent, g_Config.m_QmMobileDragSpeed);
+	const bool CameraMoving = DragDelta != vec2(0.0f, 0.0f);
 	if(CameraMoving && ControlsAvailable() &&
 		(Client()->State() == IClient::STATE_DEMOPLAYBACK || GameClient()->m_Snap.m_SpecInfo.m_Active))
 	{
 		auto &Controls = GameClient()->m_Controls;
-		if(!WasMoving)
+		if(!m_DragWasMoving && DragDelta != vec2(0.0f, 0.0f))
 		{
 			if((Client()->State() == IClient::STATE_DEMOPLAYBACK && GameClient()->m_DemoSpecId != SPEC_FREEVIEW) ||
 				GameClient()->m_Snap.m_SpecInfo.m_SpectatorId != SPEC_FREEVIEW)
@@ -1173,14 +1184,12 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 		// 等旁观目标切换完成，再按自由视角的世界坐标移动，避免跟随期间改变瞄准偏移。
 		if(GameClient()->m_Snap.m_SpecInfo.m_Active && !GameClient()->m_Snap.m_SpecInfo.m_UsePosition)
 		{
-			if(DragCameraActive)
-				Controls.m_aMousePos[g_Config.m_ClDummy] += DragDelta;
-			else
-				Controls.m_aMousePos[g_Config.m_ClDummy] += Movement(Direction, WorldExtent, Client()->RenderFrameTime());
+			Controls.m_aMousePos[g_Config.m_ClDummy] += DragDelta;
 			Controls.m_aMouseInputType[g_Config.m_ClDummy] = CControls::EMouseInputType::RELATIVE;
 			Controls.ClampMousePos();
 		}
 	}
+	m_DragWasMoving = CameraMoving;
 	vFingers.clear();
 	return true;
 }
@@ -1253,13 +1262,16 @@ void CQmMobileSpectator::OnRender()
 	// The playback bar owns pause, seek, speed and closing.
 	if(Client()->State() == IClient::STATE_DEMOPLAYBACK)
 	{
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
 		if(!ControlsAvailable() || GameClient()->m_Spectator.IsActive())
 			return;
 		if(s_Zen)
 			RenderZenMenu(ScreenSize());
 		else
-			RenderAndroidDemoBar(ScreenSize());
+			RenderDemoBar(ScreenSize());
+#else
+		if(s_Zen && ControlsAvailable() && !GameClient()->m_Spectator.IsActive())
+			RenderZenMenu(ScreenSize());
 #endif
 		return;
 	}
@@ -1299,15 +1311,12 @@ void CQmMobileSpectator::OnRender()
 	const vec2 Screen = ScreenSize();
 	const auto Geometry = SafeControlLayout(Screen, Client()->State() == IClient::STATE_DEMOPLAYBACK);
 	Graphics()->MapScreenToSize(Screen.x, Screen.y);
-#if defined(CONF_PLATFORM_ANDROID)
 	if(s_Zen)
 	{
 		RenderZenMenu(Screen);
 		return;
 	}
-#endif
-	const bool DragCamera = g_Config.m_QmMobileCameraMode == CAMERA_MODE_DRAG;
-	if(FreeViewActive())
+	if(FreeViewActive() && g_Config.m_ClSpectateShowCenterCrosshair)
 	{
 		// 轻点地图以画面中央准星选人，摇杆移动和捏合不会移动该选人基准。
 		const vec2 Center = Screen * 0.5f;
@@ -1317,14 +1326,7 @@ void CQmMobileSpectator::OnRender()
 		Graphics()->DrawRect(Center.x - 0.5f, Center.y - 5.0f, 1.0f, 3.0f, Color, 0, 0.0f);
 		Graphics()->DrawRect(Center.x - 0.5f, Center.y + 2.0f, 1.0f, 3.0f, Color, 0, 0.0f);
 	}
-	// 拖动取景时整块画面都是操作面，摇杆不再绘制，也避免误以为只能推摇杆。
-	if(!DragCamera && !g_Config.m_ClSpectateHideTouchControls)
-	{
-		DrawButtonSurface(Geometry.m_Joystick, ui_token::color::NEUTRAL_BLACK.WithMultipliedAlpha(0.18f), 52.0f);
-		const vec2 Knob = Geometry.m_Joystick.Center() + m_Touch.JoystickDirection() * 34.0f;
-		const CUIRect KnobRect = {Knob.x - 18.0f, Knob.y - 18.0f, 36.0f, 36.0f};
-		KnobRect.Draw(ui_token::color::NEUTRAL_WHITE.WithMultipliedAlpha(0.32f), IGraphics::CORNER_ALL, 18.0f);
-	}
+	// 取景统一为单指拖动：不再绘制摇杆，整块画面都是操作面。
 	// 顶部投票条压在触控按钮下方、不抢按钮位置（横幅居中偏上）。
 	if(MobileVoteBarVisible())
 		RenderMobileVoteBar(QmMobileVoteBarLayout(MobileSafeArea(Screen)));
@@ -1337,21 +1339,16 @@ void CQmMobileSpectator::OnRender()
 		"\xEE\x89\xB0", "\xEE\x85\x9C",
 		Client()->State() == IClient::STATE_DEMOPLAYBACK && DemoPlayer()->BaseInfo()->m_Paused ? "\xEE\x8F\x90" : "\xEE\x8E\x9E",
 		"\xEE\x93\xB6"};
-	const ColorRGBA Accent = ColorRGBA(0.35f, 0.59f, 0.89f, 1.0f);
 	for(int i = 0; i < NUM_ACTIONS; ++i)
 	{
-#if defined(CONF_PLATFORM_ANDROID)
 		if(i == CAMERA_MODE)
-			continue;
-#endif
+			continue; // 取景模式按钮已全平台移除（恒拖动）
 		if(g_Config.m_ClSpectateHideTouchControls && i != MENU && i != CLOSE_DEMO)
 			continue;
 		if((i == PAUSE || i == CLOSE_DEMO) && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 			continue;
 		const auto &Rect = Geometry.m_aButtons[i];
-		// 取景按钮在拖动模式下点亮，等同于“当前状态”指示，不额外加文案。
-		const bool ActiveButton = i == CAMERA_MODE && DragCamera;
-		DrawButtonSurface(Rect, ActiveButton ? Accent.WithAlpha(0.45f) : ui_token::color::NEUTRAL_BLACK.WithMultipliedAlpha(0.25f), 12.0f);
+		DrawButtonSurface(Rect, ui_token::color::NEUTRAL_BLACK.WithMultipliedAlpha(0.25f), 12.0f);
 		SLabelProperties Props;
 		Props.m_StopAtEnd = true;
 		Props.m_MinimumFontSize = 6.0f;

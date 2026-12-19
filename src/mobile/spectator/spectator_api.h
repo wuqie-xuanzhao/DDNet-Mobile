@@ -109,6 +109,8 @@ typedef struct QmSpectatorSettingsSnapshot
 	char skin_url[256];
 	char language_file[128];
 	char backend[32]; /* empty = leave the engine backend untouched */
+	/* Tail field (additive): mobile free-view center crosshair, 1 = show (default). */
+	int32_t show_center_crosshair;
 } QmSpectatorSettingsSnapshot;
 
 typedef struct QmSpectatorServerClient
@@ -334,9 +336,18 @@ QmSpectatorStatus qm_spectator_resource_clear_pointer(QmSpectator *p_self, int32
 QmSpectatorStatus qm_spectator_resource_delete(QmSpectator *p_self, int32_t slot_index, const char *p_id);
 QmSpectatorStatus qm_spectator_resource_import(QmSpectator *p_self, int32_t slot_index, const char *p_source_path, const char *p_display_name);
 QmSpectatorStatus qm_spectator_resource_preview_path(const QmSpectator *p_self, const char *p_hash, const char *p_url, char *p_out, uint32_t capacity, uint32_t *p_length);
+/* kind 0 = 本地贴图文件本体，1 = 本地 WebP 预览图（无预览时输出空串）。 */
+QmSpectatorStatus qm_spectator_resource_local_path(const QmSpectator *p_self, int32_t slot_index, const char *p_id, int32_t kind, char *p_out, uint32_t capacity, uint32_t *p_length);
 QmSpectatorStatus qm_spectator_sound_pack_import(QmSpectator *p_self, const char *p_source_path);
 QmSpectatorStatus qm_spectator_sound_pack_clear(QmSpectator *p_self);
 QmSpectatorStatus qm_spectator_sound_pack_active(const QmSpectator *p_self, int32_t *p_active);
+
+/* Import validation shared by all shells: PNG bytes must decode and
+ * divide evenly by columns/rows (and be RGBA when require_rgba);
+ * demo paths must carry a readable header/map blob. On OK,
+ * *p_out_valid is 1/0; validation failure is not an error status. */
+QmSpectatorStatus qm_spectator_validate_texture(const void *p_data, uint32_t size, int32_t columns, int32_t rows, int32_t require_rgba, int32_t *p_out_valid);
+QmSpectatorStatus qm_spectator_validate_demo(const char *p_path, int32_t *p_out_valid);
 
 /* RconSession */
 /* Connect (with optional credentials) starts the session thread; when a

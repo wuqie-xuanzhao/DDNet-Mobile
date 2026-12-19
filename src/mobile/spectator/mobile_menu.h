@@ -50,6 +50,10 @@ bool QmMobileCancelResourceReload(int64_t Request);
 bool QmMobileBeginResourceCommit(int64_t Request);
 void QmMobileResetResourceReload();
 void QmMobileFinishResourceReload(int64_t Request, bool Applied);
+#endif
+
+// 三端通用横屏快捷设置（FPS/静音/聊天/禅模式/隐藏 HUD/垂直同步）：
+// 引擎侧在游戏线程统一应用，壳层只读写位掩码。
 enum EQmMobileQuickSetting
 {
 	QM_MOBILE_QUICK_FPS = 1 << 0,
@@ -58,16 +62,19 @@ enum EQmMobileQuickSetting
 	QM_MOBILE_QUICK_ZEN = 1 << 3,
 	QM_MOBILE_QUICK_HIDE_HUD = 1 << 4,
 	QM_MOBILE_QUICK_VSYNC = 1 << 5,
+	QM_MOBILE_QUICK_CROSSHAIR = 1 << 6,
 };
 int QmMobileQuickSettingsSnapshot();
 void QmMobileSetQuickSetting(int Flag, bool Enabled);
+bool QmMobileZenActive();
+
+#if defined(CONF_PLATFORM_ANDROID)
 int QmMobilePanelOpacity();
 void QmMobileSetPanelOpacity(int Percent);
 int QmMobileDragSmooth();
 void QmMobileSetDragSmooth(int Percent);
 int QmMobileDragSpeed();
 void QmMobileSetDragSpeed(int Percent);
-bool QmMobileZenActive();
 int QmMobileRenderFps();
 void QmMobileSetRenderFps(int Fps);
 std::string QmMobileRequestPlayerTeams();

@@ -13,7 +13,7 @@
 #include <game/client/gameclient.h>
 #include <game/localization.h>
 
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
 
 #include <algorithm>
 #include <cmath>
@@ -73,9 +73,9 @@ namespace
 	}
 } // namespace
 
-CQmMobileSpectator::SQmAndroidDemoBarLayout CQmMobileSpectator::AndroidDemoBarLayout(vec2 Screen) const
+CQmMobileSpectator::SQmDemoBarLayout CQmMobileSpectator::DemoBarLayout(vec2 Screen) const
 {
-	SQmAndroidDemoBarLayout Result{};
+	SQmDemoBarLayout Result{};
 	constexpr float Margin = 16.0f;
 	constexpr float Height = 50.0f;
 	constexpr float Gap = 8.0f;
@@ -140,19 +140,11 @@ CQmMobileSpectator::SQmAndroidDemoBarLayout CQmMobileSpectator::AndroidDemoBarLa
 	return Result;
 }
 
-void CQmMobileSpectator::RenderZenMenu(const vec2 &Screen)
-{
-	Graphics()->MapScreenToSize(Screen.x, Screen.y);
-	const CUIRect Menu = SafeControlLayout(Screen, Client()->State() == IClient::STATE_DEMOPLAYBACK).m_aButtons[MENU];
-	DrawButtonSurface(Menu, ColorRGBA(0.0f, 0.0f, 0.0f, 0.18f), 12.0f);
-	RenderIcon("\xEE\x89\xB0", Menu, 18.0f, SLabelProperties{});
-}
-
-void CQmMobileSpectator::RenderAndroidDemoBar(const vec2 &Screen)
+void CQmMobileSpectator::RenderDemoBar(const vec2 &Screen)
 {
 	Graphics()->MapScreenToSize(Screen.x, Screen.y);
 	const SQmMobileDemoSnapshot Snapshot = QmMobileDemoSnapshot();
-	const SQmAndroidDemoBarLayout Layout = AndroidDemoBarLayout(Screen);
+	const SQmDemoBarLayout Layout = DemoBarLayout(Screen);
 
 	DrawButtonSurface(Layout.m_Bar, ColorRGBA(0.0f, 0.0f, 0.0f, 0.62f), 16.0f);
 	DrawButtonSurface(Layout.m_Pause, ui_token::color::SURFACE_GLASS, 10.0f);
@@ -203,9 +195,9 @@ void CQmMobileSpectator::RenderAndroidDemoBar(const vec2 &Screen)
 	KnobRect.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.92f), IGraphics::CORNER_ALL, 5.0f);
 }
 
-void CQmMobileSpectator::HandleAndroidDemoBarTouch(std::vector<IInput::CTouchFingerState> &vFingers, const vec2 &Screen)
+void CQmMobileSpectator::HandleDemoBarTouch(std::vector<IInput::CTouchFingerState> &vFingers, const vec2 &Screen)
 {
-	const SQmAndroidDemoBarLayout Layout = AndroidDemoBarLayout(Screen);
+	const SQmDemoBarLayout Layout = DemoBarLayout(Screen);
 	const SQmMobileDemoSnapshot Snapshot = QmMobileDemoSnapshot();
 	const std::vector<IInput::CTouchFinger> PreviousFingers = m_vDemoBarPreviousFingers;
 	m_vDemoBarPreviousFingers.clear();
@@ -289,6 +281,10 @@ void CQmMobileSpectator::HandleAndroidDemoBarTouch(std::vector<IInput::CTouchFin
 		It = vFingers.erase(It);
 	}
 }
+
+#endif
+
+#if defined(CONF_PLATFORM_ANDROID)
 
 bool CQmMobileSpectator::AndroidLoadingOverlayVisible() const
 {

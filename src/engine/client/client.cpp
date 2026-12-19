@@ -3709,6 +3709,7 @@ void CClient::Run()
 		m_Fifo.Update();
 
 #if defined(CONF_PLATFORM_HARMONYOS)
+		HarmonyVoteExpectedFrameRate();
 		if(HarmonySessionEndRequested())
 			SetState(IClient::STATE_QUITTING);
 #endif
@@ -5417,7 +5418,6 @@ int main(int argc, const char **argv)
 		str_copy(g_Config.m_Logfile, "log.txt");
 	g_Config.m_ClSpectateOnJoin = 1;
 	g_Config.m_SndNonactiveMute = 1;
-	g_Config.m_QmMobileCameraMode = 1;
 	str_copy(g_Config.m_ClAssetGame, pStorage->FileExists("assets/game/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
 	str_copy(g_Config.m_ClAssetHud, pStorage->FileExists("assets/hud/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
 	str_copy(g_Config.m_ClAssetParticles, pStorage->FileExists("assets/particles/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");

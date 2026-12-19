@@ -257,7 +257,7 @@ void CSpectator::OnRender()
 	m_WasActive = true;
 	m_SelectedSpectatorId = NO_SELECTION;
 
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
 	RenderMobile();
 #else
 	// draw background
@@ -606,7 +606,7 @@ void CSpectator::OnReset()
 	m_WasActive = false;
 	m_Active = false;
 	m_SelectedSpectatorId = NO_SELECTION;
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
 	m_MobileListTouch.Reset();
 	m_MobilePlayerCount = 0;
 	m_MobilePressedTarget = NO_SELECTION;
@@ -614,7 +614,7 @@ void CSpectator::OnReset()
 #endif
 }
 
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
 namespace
 {
 	// 与 QmClient 的选择器密度一致：人数多时少列、行更高，避免铺成一墙小格子。

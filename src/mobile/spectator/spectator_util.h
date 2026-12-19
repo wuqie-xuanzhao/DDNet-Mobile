@@ -151,11 +151,13 @@ namespace qm_spectator_api
 		Settings.high_detail = 1;
 		Settings.show_motd = 1;
 		Settings.auto_demo_record = 1;
-		Settings.auto_demo_max = 10;
+		// 三端统一默认保留 20 个自动回放（与 Android GamePreferences 口径一致）。
+		Settings.auto_demo_max = 20;
 		Settings.snd_volume = 30;
 		Settings.snd_volume_ambient = 30;
 		Settings.snd_volume_effect = 30;
 		Settings.snd_volume_ui = 30;
+		Settings.show_center_crosshair = 1;
 		CopyString(Settings.skin_url, std::string("https://skins.ddnet.org/skin/"));
 		return Settings;
 	}

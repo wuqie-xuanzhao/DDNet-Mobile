@@ -54,7 +54,7 @@
 #include <base/mem.h>
 #include <base/str.h>
 #include <base/time.h>
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 #include <mobile/spectator/mobile_menu.h>
 #endif
 #include <base/vmath.h>
@@ -875,7 +875,7 @@ void CGameClient::OnRender()
 	// render all systems
 	for(auto &pComponent : m_vpAll)
 	{
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 		if(QmMobileZenActive() && (pComponent == &m_Hud ||
 						  pComponent == &m_Broadcast || pComponent == &m_Voting || pComponent == &m_InfoMessages))
 			continue;

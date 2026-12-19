@@ -10,6 +10,12 @@
 #include "snapshot_json.h"
 #include "spectator_util.h"
 
+#include <base/io.h>
+
+#include <engine/gfx/image_loader.h>
+#include <engine/shared/demo.h>
+#include <engine/shared/linereader.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -38,9 +44,11 @@ struct QmSpectator
 	bool AutoSpectate = true;
 	bool HideHud = false;
 	bool Vsync = false;
+	bool ShowCenterCrosshair = true;
 	/* Tail settings; defaults mirror the engine config defaults
-	 * (config_variables.h: volumes 30/30/30/30, auto demo on/max 10,
-	 * motd on) so an unseeded field is a no-op for the engine. */
+	 * (config_variables.h: volumes 30/30/30/30, motd on) so an
+	 * unseeded field is a no-op for the engine. Auto demo max 例外：
+	 * 三端统一为 20（产品默认），高于引擎默认 10。 */
 	int32_t SkinSource = 0;
 	bool ShowFps = false;
 	bool Nameplates = true;
@@ -53,7 +61,7 @@ struct QmSpectator
 	bool HighDetail = true;
 	bool ShowMotd = true;
 	bool AutoDemoRecord = true;
-	int32_t AutoDemoMax = 10;
+	int32_t AutoDemoMax = 20;
 	int32_t SndVolume = 30;
 	int32_t SndVolumeAmbient = 30;
 	int32_t SndVolumeEffect = 30;
@@ -306,6 +314,21 @@ extern "C" QmSpectatorStatus qm_spectator_resource_preview_path(const QmSpectato
 	return CopyJsonToBuffer(Path, p_out, capacity, p_length);
 }
 
+extern "C" QmSpectatorStatus qm_spectator_resource_local_path(const QmSpectator *p_self, int32_t slot_index, const char *p_id, int32_t kind, char *p_out, uint32_t capacity, uint32_t *p_length)
+{
+	if(p_self == nullptr || p_id == nullptr || p_length == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	std::string Path;
+	const QmSpectatorStatus Status = p_self->Resources.LocalPath(slot_index, p_id, kind, &Path);
+	if(Status != QM_SPECTATOR_STATUS_OK)
+	{
+		return Status;
+	}
+	return CopyJsonToBuffer(Path, p_out, capacity, p_length);
+}
+
 extern "C" QmSpectatorStatus qm_spectator_sound_pack_import(QmSpectator *p_self, const char *p_source_path)
 {
 	if(p_self == nullptr || p_source_path == nullptr || p_source_path[0] == '\0')
@@ -331,6 +354,46 @@ extern "C" QmSpectatorStatus qm_spectator_sound_pack_active(const QmSpectator *p
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
 	*p_active = p_self->Resources.SoundPackActive() ? 1 : 0;
+	return QM_SPECTATOR_STATUS_OK;
+}
+
+extern "C" QmSpectatorStatus qm_spectator_validate_texture(const void *p_data, uint32_t size, int32_t columns, int32_t rows, int32_t require_rgba, int32_t *p_out_valid)
+{
+	if(p_data == nullptr || p_out_valid == nullptr || columns <= 0 || rows <= 0 || size == 0 || size > 12 * 1024 * 1024)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	*p_out_valid = 0;
+	CImageInfo Image;
+	CByteBufferReader Reader(static_cast<const uint8_t *>(p_data), size);
+	int PngliteIncompatible;
+	const bool Valid = CImageLoader::LoadPng(Reader, "resource import", Image, PngliteIncompatible, 4096) &&
+			   Image.m_Width % columns == 0 && Image.m_Height % rows == 0 &&
+			   (!require_rgba || Image.m_Format == CImageInfo::FORMAT_RGBA);
+	Image.Free();
+	*p_out_valid = Valid ? 1 : 0;
+	return QM_SPECTATOR_STATUS_OK;
+}
+
+extern "C" QmSpectatorStatus qm_spectator_validate_demo(const char *p_path, int32_t *p_out_valid)
+{
+	if(p_path == nullptr || p_out_valid == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	*p_out_valid = 0;
+	CDemoHeader Header;
+	CTimelineMarkers Markers;
+	CMapInfo Map;
+	IOHANDLE File;
+	if(!CDemoPlayer::ReadDemoInfo(io_open(p_path, IOFLAG_READ), nullptr, &Header, &Markers, &Map, &File))
+	{
+		return QM_SPECTATOR_STATUS_OK;
+	}
+	const auto Position = io_tell(File);
+	const auto Length = io_length(File);
+	io_close(File);
+	*p_out_valid = Position >= 0 && Length >= Position && static_cast<uint64_t>(Length - Position) > Map.m_Size ? 1 : 0;
 	return QM_SPECTATOR_STATUS_OK;
 }
 
@@ -664,6 +727,7 @@ extern "C" QmSpectatorStatus qm_spectator_settings_snapshot(const QmSpectator *p
 	p_out->frame_rate = p_self->FrameRate;
 	p_out->auto_spectate = p_self->AutoSpectate ? 1 : 0;
 	p_out->hide_hud = p_self->HideHud ? 1 : 0;
+	p_out->show_center_crosshair = p_self->ShowCenterCrosshair ? 1 : 0;
 	p_out->vsync = p_self->Vsync ? 1 : 0;
 	p_out->skin_source = p_self->SkinSource;
 	p_out->show_fps = p_self->ShowFps ? 1 : 0;
@@ -729,6 +793,7 @@ extern "C" QmSpectatorStatus qm_spectator_settings_apply(QmSpectator *p_self, co
 	p_self->FrameRate = p_settings->frame_rate;
 	p_self->AutoSpectate = p_settings->auto_spectate != 0;
 	p_self->HideHud = p_settings->hide_hud != 0;
+	p_self->ShowCenterCrosshair = p_settings->show_center_crosshair != 0;
 	p_self->Vsync = p_settings->vsync != 0;
 	p_self->SkinSource = p_settings->skin_source;
 	p_self->ShowFps = p_settings->show_fps != 0;

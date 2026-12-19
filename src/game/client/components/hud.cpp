@@ -190,7 +190,7 @@ void CHud::RenderScoreHud()
 	// render small score hud
 	if(!(GameClient()->m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_GAMEOVER))
 	{
-		float StartY = qm_mobile_spectator::Enabled() && !g_Config.m_ClSpectateHideTouchControls ? 152.0f : 229.0f; // avoid overlapping mobile bottom-right controls
+		float StartY = 229.0f; // 固定位置，不随触控按钮显隐避让（三端一致）；触控按钮在右下角，与分数栏错开即可
 
 		const float ScoreSingleBoxHeight = 18.0f;
 
@@ -244,7 +244,7 @@ void CHud::RenderScoreHud()
 					Graphics()->RenderQuadContainer(m_aScoreInfo[t].m_RoundRectQuadContainerIndex, -1);
 
 				// draw score
-				if(aRecreateTeamScore[t])
+				if(aRecreateTeamScore[t] || ForceScoreInfoInit)
 				{
 					CTextCursor Cursor;
 					Cursor.SetPosition(vec2(m_Width - ScoreWidthMax + (ScoreWidthMax - m_aScoreInfo[t].m_ScoreTextWidth) / 2 - Split, StartY + t * 20 + (18.f - 14.f) / 2.f));
@@ -378,7 +378,7 @@ void CHud::RenderScoreHud()
 				}
 			}
 
-			bool RecreateScores = str_comp(aScore[0], m_aScoreInfo[0].m_aScoreText) != 0 || str_comp(aScore[1], m_aScoreInfo[1].m_aScoreText) != 0 || m_LastLocalClientId != GameClient()->m_Snap.m_LocalClientId;
+			bool RecreateScores = str_comp(aScore[0], m_aScoreInfo[0].m_aScoreText) != 0 || str_comp(aScore[1], m_aScoreInfo[1].m_aScoreText) != 0 || m_LastLocalClientId != GameClient()->m_Snap.m_LocalClientId || ForceScoreInfoInit;
 			m_LastLocalClientId = GameClient()->m_Snap.m_LocalClientId;
 
 			bool RecreateRect = ForceScoreInfoInit;
@@ -1502,7 +1502,7 @@ void CHud::RenderMovementInformation()
 	const float BoxWidth = 62.0f;
 
 	float StartX = m_Width - BoxWidth;
-	float StartY = (qm_mobile_spectator::Enabled() && !g_Config.m_ClSpectateHideTouchControls ? 208.0f : 285.0f) - BoxHeight - 4.0f; // 4 units distance to the next display;
+	float StartY = 285.0f - BoxHeight - 4.0f; // 4 units distance to the next display; 不随触控按钮显隐避让（三端一致）
 	if(g_Config.m_ClShowhudScore)
 	{
 		StartY -= 56.0f;

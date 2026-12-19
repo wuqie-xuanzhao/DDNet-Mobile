@@ -26,6 +26,8 @@ class CQmMobileSpectator : public CComponent
 	void RenderMobileVoteBar(const SQmMobileVoteBarLayout &Layout);
 	// 落在投票条上的手指归它所有，不参与镜头拖动；只在新按下时投一次。
 	std::vector<IInput::CTouchFinger> m_vVoteBarFingers;
+	// 上一帧是否处于拖动态：拖动启动沿才切自由视角，持续拖动不重复触发。
+	bool m_DragWasMoving = false;
 	std::vector<IInput::CTouchFinger> m_vPreviousTouchFingers;
 	// 计分板打开时的下滑关闭：从面板顶部区域起手、向下滑过阈值即关闭。
 	std::optional<IInput::CTouchFinger> m_ScoreboardSwipeFinger;
@@ -56,10 +58,9 @@ class CQmMobileSpectator : public CComponent
 	std::optional<IInput::CTouchFinger> m_IslandFinger;
 	// 上一帧按文字量出来的岛体矩形：宽度自适应，两侧不留空白。
 	CUIRect m_IslandRect{};
-#if defined(CONF_PLATFORM_ANDROID)
-	// Android 回放控制条：暂停/倍速/进度/关闭。只在 Android 编译，避免与
-	// HarmonyOS 的 Game.ets 原生控制条重复。
-	struct SQmAndroidDemoBarLayout
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
+	// 回放控制条（三端共用同一套语义）：暂停/倍速/进度/±5 秒/选人与关闭。
+	struct SQmDemoBarLayout
 	{
 		CUIRect m_Bar;
 		CUIRect m_Pause;
@@ -78,28 +79,31 @@ class CQmMobileSpectator : public CComponent
 		CUIRect m_NextPlayer;
 	};
 	bool m_DemoStepsVisible = true;
+	SQmDemoBarLayout DemoBarLayout(vec2 Screen) const;
+	void RenderDemoBar(const vec2 &Screen);
+	void HandleDemoBarTouch(std::vector<IInput::CTouchFingerState> &vFingers, const vec2 &Screen);
+	std::vector<IInput::CTouchFinger> m_vDemoBarPreviousFingers;
+	std::vector<IInput::CTouchFinger> m_vDemoBarFingers;
+	std::optional<IInput::CTouchFinger> m_DemoSeekFinger;
+	float m_DemoSeekPreview = -1.0f;
+#endif
+#if defined(CONF_PLATFORM_ANDROID)
 	struct SQmAndroidLoadingLayout
 	{
 		CUIRect m_Card;
 		CUIRect m_Return;
 	};
-	SQmAndroidDemoBarLayout AndroidDemoBarLayout(vec2 Screen) const;
-	void RenderAndroidDemoBar(const vec2 &Screen);
-	void RenderZenMenu(const vec2 &Screen);
-	void HandleAndroidDemoBarTouch(std::vector<IInput::CTouchFingerState> &vFingers, const vec2 &Screen);
 	bool AndroidLoadingOverlayVisible() const;
 	SQmAndroidLoadingLayout AndroidLoadingLayout(vec2 Screen) const;
 	void RenderAndroidLoadingOverlay(const vec2 &Screen, const char *pCaption = nullptr, const char *pContent = nullptr, std::optional<float> StageProgress = std::nullopt);
 	void HandleAndroidChatScroll(std::vector<IInput::CTouchFingerState> &vFingers);
 	void HandleAndroidLoadingTouch(std::vector<IInput::CTouchFingerState> &vFingers, const vec2 &Screen);
-	std::vector<IInput::CTouchFinger> m_vDemoBarPreviousFingers;
-	std::vector<IInput::CTouchFinger> m_vDemoBarFingers;
-	std::optional<IInput::CTouchFinger> m_DemoSeekFinger;
-	float m_DemoSeekPreview = -1.0f;
 	std::vector<IInput::CTouchFinger> m_vChatPreviousFingers;
 	std::optional<IInput::CTouchFinger> m_ChatScrollFinger;
 	float m_ChatScrollY = 0.0f;
 #endif
+	// 禅模式菜单入口三端通用（实现在 mobile_spectator.cpp）。
+	void RenderZenMenu(const vec2 &Screen);
 
 	bool FreeViewActive() const;
 	vec2 ScreenSize() const;

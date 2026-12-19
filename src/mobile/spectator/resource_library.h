@@ -85,6 +85,8 @@ namespace qm_spectator_api
 		QmSpectatorStatus Delete(int SlotIndex, const char *pId);
 		QmSpectatorStatus Import(int SlotIndex, const char *pSourcePath, const char *pDisplayName);
 		QmSpectatorStatus PreviewPath(const char *pHash, const char *pUrl, std::string *pOutPath) const;
+		// kind: 0 = 贴图文件本体，1 = WebP 预览图；无预览时 *pOutPath 为空。
+		QmSpectatorStatus LocalPath(int SlotIndex, const char *pId, int Kind, std::string *pOutPath) const;
 		void QueuePreview(const std::string &Hash, const std::string &Url);
 		QmSpectatorStatus ImportSoundPack(const char *pSourcePath);
 		QmSpectatorStatus ClearSoundPack();

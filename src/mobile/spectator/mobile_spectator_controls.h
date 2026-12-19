@@ -78,7 +78,8 @@ namespace qm_mobile_spectator
 		return Best;
 	}
 
-	// 取景方式：轮盘（左下摇杆推进）与拖动（单指拖画面）。
+	// 取景方式已统一为拖动（单指拖画面）：保留枚举与 CAMERA_MODE 动作位仅为
+	// 历史布局/动作序号兼容，轮盘绘制、摇杆推进与切换行为在全平台移除。
 	enum ECameraMode
 	{
 		CAMERA_MODE_JOYSTICK = 0,
@@ -200,26 +201,6 @@ namespace qm_mobile_spectator
 		}
 	};
 
-	inline vec2 Direction(vec2 Offset, float Radius)
-	{
-		const float Length = length(Offset);
-		if(!std::isfinite(Length) || Radius <= 0.0f || Length <= Radius * 0.12f)
-			return vec2(0.0f, 0.0f);
-		const float Amount = std::clamp((Length / Radius - 0.12f) / 0.88f, 0.0f, 1.0f);
-		return Offset * (Amount / Length);
-	}
-
-	// 轮盘取景：Direction 是屏幕坐标下的摇杆方向（右 +x，下 +y，与地图世界坐标同向），WorldExtent
-	// 是当前缩放下的可见世界尺寸（与拖动同源，来自 CalcScreenParams）。按轴分别换算，满舵速度即
-	// 每秒 0.9 个可见屏幕，横竖轴都按屏幕比例，斜推不会因宽高比产生偏移。
-	inline vec2 Movement(vec2 Direction, vec2 WorldExtent, float FrameTime)
-	{
-		if(!std::isfinite(Direction.x) || !std::isfinite(Direction.y) ||
-			!std::isfinite(WorldExtent.x) || !std::isfinite(WorldExtent.y) ||
-			WorldExtent.x <= 0.0f || WorldExtent.y <= 0.0f || !std::isfinite(FrameTime))
-			return vec2(0.0f, 0.0f);
-		return Direction * WorldExtent * (0.9f * std::clamp(FrameTime, 0.0f, 0.05f));
-	}
 
 	inline void NeutralizeGameplayInput(CNetObj_PlayerInput &Input)
 	{
@@ -236,10 +217,8 @@ namespace qm_mobile_spectator
 	{
 		std::vector<IInput::CTouchFinger> m_vPrevious;
 		std::vector<IInput::CTouchFinger> m_vMapFingers;
-		std::optional<IInput::CTouchFinger> m_JoystickFinger;
 		CPinchState<IInput::CTouchFinger> m_Pinch;
 		float m_ZoomFactor = 1.0f;
-		vec2 m_Direction = vec2(0.0f, 0.0f);
 		// 本帧空白区域单指位移（归一化屏幕坐标），拖动取景用；与捏合互斥。
 		vec2 m_PanDelta = vec2(0.0f, 0.0f);
 		// 拖拽平滑器：手指位移先进目标点，画面弹簧追赶，松手惯性滑行。
@@ -296,11 +275,9 @@ namespace qm_mobile_spectator
 	public:
 		void Cancel()
 		{
-			m_JoystickFinger.reset();
 			m_Pinch.Reset();
 			m_vMapFingers.clear();
 			m_ZoomFactor = 1.0f;
-			m_Direction = vec2(0.0f, 0.0f);
 			m_PanDelta = vec2(0.0f, 0.0f);
 			m_DragSmoother.Reset();
 			m_PanDragging = false;
@@ -310,7 +287,6 @@ namespace qm_mobile_spectator
 			m_MapTapped = false;
 		}
 
-		vec2 JoystickDirection() const { return m_Direction; }
 		vec2 PanDelta() const { return m_PanDelta; }
 		// 推进拖拽平滑并返回本帧实际应用的位移；松手后无手指时继续调用即可惯性滑行到停。
 		vec2 SmoothedPanDelta(float FrameTime, int SmoothPercent)
@@ -332,7 +308,6 @@ namespace qm_mobile_spectator
 		{
 			unsigned Actions = 0;
 			m_MapTapped = false;
-			m_Direction = vec2(0.0f, 0.0f);
 			m_PanDelta = vec2(0.0f, 0.0f);
 			m_PanDragging = false;
 			m_ZoomFactor = 1.0f;
@@ -372,25 +347,17 @@ namespace qm_mobile_spectator
 				RememberFingers(vFingers);
 				return 0;
 			}
-			bool JoystickPresent = false;
 			for(const auto &Finger : vFingers)
 			{
 				const vec2 Position = Finger.m_Position * Screen;
 				const bool NewPress = std::find(m_vPrevious.begin(), m_vPrevious.end(), Finger.m_Finger) == m_vPrevious.end();
-				// 拖动取景：只有落在空白区域的那一根手指算镜头手势，按钮与摇杆优先。
+				// 空白区域的单指算镜头拖动；按钮优先于拖动。
 				if(vFingers.size() == 1 && std::find(m_vMapFingers.begin(), m_vMapFingers.end(), Finger.m_Finger) != m_vMapFingers.end())
 				{
 					m_PanDelta += Finger.m_Delta;
 					m_PanDragging = true;
 				}
-				if(NewPress && Layout.m_JoystickActive && !m_JoystickFinger.has_value() && distance(Position, Layout.m_Joystick.Center()) <= Layout.m_Joystick.w * 0.5f)
-					m_JoystickFinger = Finger.m_Finger;
-				if(m_JoystickFinger.has_value() && Finger.m_Finger == *m_JoystickFinger)
-				{
-					JoystickPresent = true;
-					m_Direction = Direction(Position - Layout.m_Joystick.Center(), Layout.m_Joystick.w * 0.5f);
-				}
-				else if(NewPress)
+				if(NewPress)
 				{
 					for(int i = 0; i < NUM_ACTIONS; ++i)
 						if(Layout.m_aButtons[i].Inside(Position))
@@ -405,16 +372,12 @@ namespace qm_mobile_spectator
 			// 选择器会读取原始触摸；等打开按钮的手指松开，避免同次点击误选或关闭面板。
 			if(m_OpenSelectorOnRelease)
 			{
-				m_Direction = vec2(0.0f, 0.0f);
-				m_JoystickFinger.reset();
 				if(vFingers.empty())
 				{
 					Actions |= 1U << SELECT;
 					m_OpenSelectorOnRelease = false;
 				}
 			}
-			if(!JoystickPresent)
-				m_JoystickFinger.reset();
 			m_DragSmoother.AddDelta(m_PanDelta.x, m_PanDelta.y);
 			RememberFingers(vFingers);
 			return Actions;

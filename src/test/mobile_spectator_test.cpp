@@ -813,7 +813,8 @@ TEST(MobileSpectator, AbiVersionAndSettingsApplyRoundTrip)
 	EXPECT_EQ(Snapshot.nameplates, 1);
 	EXPECT_EQ(Snapshot.show_others, 0);
 	EXPECT_EQ(Snapshot.show_others_alpha, 40);
-	EXPECT_EQ(Snapshot.auto_demo_max, 10);
+	EXPECT_EQ(Snapshot.auto_demo_max, 20);
+	EXPECT_EQ(Snapshot.show_center_crosshair, 1);
 	EXPECT_EQ(Snapshot.snd_volume, 30);
 	EXPECT_STREQ(Snapshot.skin_url, "https://skins.ddnet.org/skin/");
 	const uint64_t InitialRevision = Snapshot.revision;
@@ -822,6 +823,7 @@ TEST(MobileSpectator, AbiVersionAndSettingsApplyRoundTrip)
 	Snapshot.frame_rate = 120;
 	Snapshot.auto_spectate = 0;
 	Snapshot.hide_hud = 1;
+	Snapshot.show_center_crosshair = 0;
 	Snapshot.vsync = 1;
 	Snapshot.skin_source = 3;
 	Snapshot.snd_volume = 55;
@@ -831,6 +833,7 @@ TEST(MobileSpectator, AbiVersionAndSettingsApplyRoundTrip)
 	EXPECT_EQ(Snapshot.frame_rate, 120);
 	EXPECT_EQ(Snapshot.auto_spectate, 0u);
 	EXPECT_EQ(Snapshot.hide_hud, 1u);
+	EXPECT_EQ(Snapshot.show_center_crosshair, 0);
 	EXPECT_EQ(Snapshot.vsync, 1u);
 	EXPECT_EQ(Snapshot.skin_source, 3);
 	EXPECT_EQ(Snapshot.snd_volume, 55);
@@ -989,6 +992,18 @@ TEST(MobileSpectator, ResourceCatalogParseAndLibraryCrud)
 	ASSERT_EQ(qm_spectator_resource_clear_active(pHandle, 2), QM_SPECTATOR_STATUS_OK);
 	EXPECT_FALSE(std::filesystem::exists(Root / "user" / "maps" / "mobile_entity_bg.map"));
 	ASSERT_EQ(qm_spectator_resource_apply(pHandle, 2, ImportedId.c_str()), QM_SPECTATOR_STATUS_OK);
+	// ABI local_path：合法条目返回文件路径，越界 slot/非法 kind 被拒，无预览时空路径且 OK。
+	uint32_t PathLength = 0;
+	EXPECT_EQ(qm_spectator_resource_local_path(pHandle, -1, ImportedId.c_str(), 0, nullptr, 0, &PathLength), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_resource_local_path(pHandle, 7, ImportedId.c_str(), 0, nullptr, 0, &PathLength), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_resource_local_path(pHandle, 2, ImportedId.c_str(), 2, nullptr, 0, &PathLength), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	ASSERT_EQ(qm_spectator_resource_local_path(pHandle, 2, ImportedId.c_str(), 0, nullptr, 0, &PathLength), QM_SPECTATOR_STATUS_OK);
+	ASSERT_GT(PathLength, 0u);
+	std::string LocalPathBuffer(PathLength, '\0');
+	EXPECT_EQ(qm_spectator_resource_local_path(pHandle, 2, ImportedId.c_str(), 0, LocalPathBuffer.data(), PathLength, &PathLength), QM_SPECTATOR_STATUS_OK);
+	EXPECT_TRUE(std::filesystem::exists(LocalPathBuffer));
+	EXPECT_EQ(qm_spectator_resource_local_path(pHandle, 2, ImportedId.c_str(), 1, nullptr, 0, &PathLength), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(PathLength, 0u);
 	ASSERT_EQ(qm_spectator_resource_delete(pHandle, 2, ImportedId.c_str()), QM_SPECTATOR_STATUS_OK);
 	EXPECT_FALSE(std::filesystem::exists(Root / "user" / "maps" / "mobile_entity_bg.map"));
 	EXPECT_EQ(FetchLibraryJson().find(ImportedId), std::string::npos);
@@ -1446,4 +1461,31 @@ TEST(MobileSpectator, SoundPackImportExtractsAndValidates)
 
 	qm_spectator_destroy(pHandle);
 	std::filesystem::remove_all(Root);
+}
+
+TEST(MobileSpectator, AbiTextureAndDemoValidation)
+{
+	static const uint8_t aRgba[] = {137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 31, 0, 5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130};
+	static const uint8_t aRgb[] = {137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 0, 3, 1, 1, 0, 201, 254, 146, 239, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130};
+	const uint8_t aJunk[] = {'n', 'o', 't', 'a', 'p', 'n', 'g'};
+	int32_t Valid = -1;
+	ASSERT_EQ(qm_spectator_validate_texture(aRgba, sizeof(aRgba), 1, 1, 1, &Valid), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Valid, 1);
+	EXPECT_EQ(qm_spectator_validate_texture(aRgba, sizeof(aRgba), 2, 1, 1, &Valid), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Valid, 0);
+	EXPECT_EQ(qm_spectator_validate_texture(aRgb, sizeof(aRgb), 1, 1, 1, &Valid), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Valid, 0);
+	EXPECT_EQ(qm_spectator_validate_texture(aRgb, sizeof(aRgb), 1, 1, 0, &Valid), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Valid, 1);
+	EXPECT_EQ(qm_spectator_validate_texture(aJunk, sizeof(aJunk), 1, 1, 0, &Valid), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Valid, 0);
+	EXPECT_EQ(qm_spectator_validate_texture(nullptr, sizeof(aRgba), 1, 1, 0, &Valid), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_validate_texture(aRgba, sizeof(aRgba), 0, 1, 0, &Valid), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_validate_texture(aRgba, sizeof(aRgba), 1, 1, 0, nullptr), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+
+	Valid = -1;
+	EXPECT_EQ(qm_spectator_validate_demo("", &Valid), QM_SPECTATOR_STATUS_OK);
+	EXPECT_EQ(Valid, 0);
+	EXPECT_EQ(qm_spectator_validate_demo(nullptr, &Valid), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_validate_demo("x.demo", nullptr), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
 }

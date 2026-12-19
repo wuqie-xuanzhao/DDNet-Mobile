@@ -9,7 +9,7 @@
 #include <game/client/component.h>
 #include <game/client/ui.h>
 
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
 #include <generated/protocol.h>
 
 #include <mobile/spectator/mobile_player_list.h>
@@ -35,7 +35,7 @@ class CSpectator : public CComponent
 	CUi::CTouchState m_TouchState;
 
 	float m_MultiViewActivateDelay;
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
 	qm_mobile_spectator::CPlayerListTouch m_MobileListTouch;
 	std::array<int, MAX_CLIENTS> m_aMobilePlayers{};
 	int m_MobilePlayerCount = 0;
@@ -79,7 +79,7 @@ public:
 	void Spectate(int SpectatorId, bool Automatic = false);
 	void SpectateNext(bool Reverse);
 	void SpectateClosest();
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
 	void OpenMobileDemoPicker();
 	bool OnTouchState(std::vector<IInput::CTouchFingerState> &vFingers) override;
 #endif

@@ -20,6 +20,11 @@ struct CHarmonySession
 const CHarmonySession &HarmonySession();
 void RequestHarmonySessionEnd();
 bool HarmonySessionEndRequested();
+// 向系统投票期望帧率（120Hz 档位）。SDL 鸿蒙后端不调
+// OH_NativeXComponent_SetExpectedFrameRateRange，面板在省电策略下可能停在
+// 60Hz 档，导致游戏已按 frame_rate 提交的帧被系统降频呈现。
+// 须在游戏线程每帧调用；窗口就绪后只在目标帧率变化时实际下发。
+void HarmonyVoteExpectedFrameRate();
 // Game thread: tell the ArkUI host that the session went offline and the lobby
 // should be brought back to the foreground. The game loop must keep running
 // until the host acknowledges with QmHarmonyFinishSession().
