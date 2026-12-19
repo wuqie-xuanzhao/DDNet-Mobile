@@ -100,7 +100,9 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 
 	private float maxSupportedRefreshRate() {
 		if(maxRefreshRate <= 0f) {
-			Display display = getDisplay();
+			Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+				? getDisplay()
+				: getWindowManager().getDefaultDisplay();
 			if(display != null) {
 				for(Display.Mode mode : display.getSupportedModes()) {
 					maxRefreshRate = Math.max(maxRefreshRate, mode.getRefreshRate());
@@ -121,7 +123,8 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 		}
 		try {
 			Surface surface = mSurface.getHolder().getSurface();
-			if(surface != null && surface.isValid() && (surface != lastVotedSurface || rate != lastVotedRate)) {
+			if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+				&& surface != null && surface.isValid() && (surface != lastVotedSurface || rate != lastVotedRate)) {
 				surface.setFrameRate(rate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
 				lastVotedSurface = surface;
 				lastVotedRate = rate;
