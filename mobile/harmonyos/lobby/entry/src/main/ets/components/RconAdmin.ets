@@ -1,5 +1,8 @@
+import { common } from '@kit.AbilityKit';
+import { preferences } from '@kit.ArkData';
 import session from 'libmain.so';
 import { accentHexFor } from '../LobbyTheme';
+import { RconSavedServer, RconSavedStore } from '../RconSavedStore';
 
 interface RconPlayerRow {
   id: number;
@@ -41,6 +44,10 @@ export struct RconAdmin {
 
   @State private address: string = '';
   @State private password: string = '';
+  @State private alias: string = '';
+  @State private savePassword: boolean = true;
+  @State private savedServers: RconSavedServer[] = [];
+  @State private savedNotice: string = '';
   @State private stateCode: number = STATE_IDLE;
   @State private connected: boolean = false;
   @State private authenticated: boolean = false;
@@ -62,8 +69,17 @@ export struct RconAdmin {
   private joinStartedAt: number = 0;
   private timer: number = -1;
   private logScroller: Scroller = new Scroller();
+  private savedStore: RconSavedStore | null = null;
 
   aboutToAppear(): void {
+    try {
+      const context = getContext(this) as common.UIAbilityContext;
+      const store = preferences.getPreferencesSync(context, { name: 'lobby' });
+      this.savedStore = new RconSavedStore(store);
+      this.savedServers = this.savedStore.load();
+    } catch {
+      this.savedStore = null;
+    }
     if (this.initialAddress.length > 0) {
       this.address = this.normalizeAddress(this.initialAddress);
     }
@@ -196,6 +212,62 @@ export struct RconAdmin {
       return $r('sys.color.ohos_id_color_alert');
     }
     return $r('sys.color.ohos_id_color_text_secondary');
+  }
+
+  private async saveCurrentServer(): Promise<void> {
+    if (this.savedStore === null) {
+      this.lastError = '无法访问本地存储';
+      return;
+    }
+    const target = this.normalizeAddress(this.address);
+    if (target.length === 0 || target.length >= 256 || /\s/.test(target) || target.indexOf(':') < 0) {
+      this.lastError = '请填写有效的服务器地址，例如 192.168.1.10:8303';
+      return;
+    }
+    const aliasText = this.alias.trim();
+    const label = (aliasText.length > 0 ? aliasText : target).slice(0, 48);
+    const updated: RconSavedServer[] = [{ alias: label, address: target },
+      ...this.savedServers.filter((item: RconSavedServer) => item.address !== target)];
+    if (!this.savedStore.save(updated)) {
+      this.lastError = '保存失败';
+      return;
+    }
+    const secret = this.savePassword ? this.password : '';
+    const secretSaved = await this.savedStore.savePassword(target, secret);
+    this.savedServers = updated;
+    this.savedNotice = secretSaved ? (secret.length > 0 ? '已保存服务器，密码已加密保存' : '已保存服务器') :
+      '服务器已保存，但密码无法写入安全存储';
+    this.lastError = '';
+  }
+
+  private connectSaved(server: RconSavedServer): void {
+    if (this.savedStore === null || this.busy) {
+      return;
+    }
+    this.address = server.address;
+    this.alias = server.alias;
+    this.password = '';
+    this.lastError = '';
+    this.savedNotice = '';
+    const store = this.savedStore;
+    void store.password(server.address).then((secret: string) => {
+      this.password = secret;
+      if (secret.length > 0) {
+        this.connect();
+      }
+    });
+  }
+
+  private deleteSaved(server: RconSavedServer): void {
+    if (this.savedStore === null) {
+      return;
+    }
+    const updated = this.savedServers.filter((item: RconSavedServer) => item.address !== server.address);
+    if (this.savedStore.save(updated)) {
+      this.savedServers = updated;
+      this.savedNotice = '';
+    }
+    void this.savedStore.deletePassword(server.address);
   }
 
   private connect(): void {
@@ -552,6 +624,45 @@ export struct RconAdmin {
   @Builder
   private connectForm() {
     Column({ space: 12 }) {
+      if (this.savedServers.length > 0) {
+        Column({ space: 6 }) {
+          Text('已保存的服务器')
+            .fontFamily((this.useMisans ? 'MiSansSemibold' : ''))
+            .fontSize(13)
+            .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+            .width('100%')
+          ForEach(this.savedServers, (server: RconSavedServer) => {
+            Row({ space: 8 }) {
+              Column({ space: 2 }) {
+                Text(server.alias)
+                  .fontFamily((this.useMisans ? 'MiSans' : ''))
+                  .fontSize(15)
+                  .fontColor($r('sys.color.ohos_id_color_text_primary'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(server.address)
+                  .fontFamily((this.useMisans ? 'MiSans' : ''))
+                  .fontSize(12)
+                  .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+              .onClick(() => { this.connectSaved(server); })
+              Button('删除', { buttonStyle: ButtonStyleMode.NORMAL })
+                .height(32)
+                .fontColor($r('sys.color.ohos_id_color_text_primary'))
+                .onClick(() => { this.deleteSaved(server); })
+            }
+            .width('100%')
+            .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+            .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
+            .borderRadius(10)
+          }, (server: RconSavedServer) => server.address)
+        }
+        .width('100%')
+      }
       Text('服务器地址')
         .fontFamily((this.useMisans ? 'MiSans' : ''))
         .fontSize(13)
@@ -568,22 +679,53 @@ export struct RconAdmin {
         .fontSize(13)
         .fontColor($r('sys.color.ohos_id_color_text_secondary'))
         .width('100%')
-      TextInput({ text: this.password, placeholder: '只保存在本次页面内存中' })
+      TextInput({ text: this.password, placeholder: '只保存在本次页面内存中，可选择保存到安全存储' })
         .caretColor(accentHexFor(this.accentIndex)) .type(InputType.Password)
         .height(44)
         .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
         .onChange((value: string) => { this.password = value; })
         .onSubmit(() => { this.connect(); })
+      TextInput({ text: this.alias, placeholder: '别名（可选）' })
+        .caretColor(accentHexFor(this.accentIndex)) .height(44)
+        .maxLength(48)
+        .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
+        .onChange((value: string) => { this.alias = value; })
+      Row({ space: 8 }) {
+        Text('保存时加密保存密码')
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
+          .fontSize(13)
+          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+          .layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.savePassword })
+          .onChange((isOn: boolean) => { this.savePassword = isOn; })
+      }
+      .width('100%')
       Text('官方 DDNet 服务器只需要密码，不需要用户名；连接后会占用一个观战位。')
         .fontFamily((this.useMisans ? 'MiSans' : ''))
         .fontSize(12)
         .fontColor($r('sys.color.ohos_id_color_text_secondary'))
         .width('100%')
-      Button(this.busy ? '连接中…' : '连接并登录')
-        .width('100%') .backgroundColor(accentHexFor(this.accentIndex))
-        .height(44)
-        .enabled(!this.busy && this.password.length > 0)
-        .onClick(() => { this.connect(); })
+      Row({ space: 8 }) {
+        Button(this.busy ? '连接中…' : '连接并登录')
+          .layoutWeight(1) .backgroundColor(accentHexFor(this.accentIndex))
+          .height(44)
+          .enabled(!this.busy && this.password.length > 0)
+          .onClick(() => { this.connect(); })
+        Button('保存服务器', { buttonStyle: ButtonStyleMode.NORMAL })
+          .layoutWeight(1)
+          .height(44)
+          .fontColor($r('sys.color.ohos_id_color_text_primary'))
+          .enabled(!this.busy)
+          .onClick(() => { void this.saveCurrentServer(); })
+      }
+      .width('100%')
+      if (this.savedNotice.length > 0) {
+        Text(this.savedNotice)
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
+          .fontSize(12)
+          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+          .width('100%')
+      }
     }
     .width('100%')
     .padding(16)

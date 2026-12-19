@@ -197,6 +197,7 @@ jobs:
       - name: Build iOS device app
         env:
           IOS_DEVELOPMENT_TEAM: ${{ secrets.IOS_DEVELOPMENT_TEAM }}
+          DDNET_VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || '0.4.0' }}
         run: |
           set -euo pipefail
           bash scripts/ios/cmake_ios.sh device DDNet org.ddnet.client Release build-ios-device
@@ -257,21 +258,31 @@ jobs:
             echo "iOS build failed"
             exit 1
           fi
-          # 1.0 ships Android and HarmonyOS together. Tags before 1.0 may still
-          # be published without the self-hosted HarmonyOS runner.
-          tag_major="${tag#v}"
-          tag_major="${tag_major%%.*}"
+          # 0.4 formal releases ship the three signed platforms together.
+          # Pre-release tags (with a hyphen suffix) may still be published
+          # without the self-hosted HarmonyOS runner or iOS signing.
           require_harmony=0
-          if [[ "$tag_major" =~ ^[0-9]+$ ]] && [ "$tag_major" -ge 1 ]; then
-            require_harmony=1
+          if [[ "$tag" != *-* ]]; then
+            release_version="${tag#v}"
+            release_major="${release_version%%.*}"
+            release_minor="${release_version#*.}"
+            release_minor="${release_minor%%.*}"
+            if [[ "$release_major" =~ ^[0-9]+$ && "$release_minor" =~ ^[0-9]+$ ]] &&
+              { [ "$release_major" -ge 1 ] || { [ "$release_major" -eq 0 ] && [ "$release_minor" -ge 4 ]; }; }; then
+              require_harmony=1
+            fi
           fi
           if [ "$require_harmony" = "1" ]; then
             if [ "$harmony_result" != "success" ]; then
-              echo "HarmonyOS build is required for 1.0+ releases but its result is '$harmony_result'"
+              echo "HarmonyOS build is required for 0.4+ formal releases but its result is '$harmony_result'"
               exit 1
             fi
             if [ ! -f "dist/DDNet-mobile-harmony.hap" ]; then
               echo "HarmonyOS build succeeded but DDNet-mobile-harmony.hap is missing"
+              exit 1
+            fi
+            if [ -f "dist/DDNet-mobile-ios-unsigned.ipa" ] || [ ! -f "dist/DDNet-mobile-ios.ipa" ]; then
+              echo "iOS signing is required for 0.4+ formal releases"
               exit 1
             fi
           fi
@@ -309,7 +320,7 @@ jobs:
             echo
             echo 'SHA256SUMS.txt 为全部产物的校验值，普通用户无需下载。'
             echo
-            echo '> HarmonyOS 包使用调试证书签名，仅能安装到证书 profile 覆盖的设备；iOS 未签名包需自行签名后安装。'
+            echo '> HarmonyOS/iOS 未签名或调试签名包仅用于预发行验收，需对应 profile / 自签名后安装；0.4 正式版要求三端发行签名。'
           } > notes.md
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             prerelease=()

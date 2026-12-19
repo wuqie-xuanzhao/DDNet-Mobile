@@ -2,7 +2,7 @@
 
 ## 项目定位
 
-- DDNet 手机观战端：竖屏大厅 + 横屏观战；1.0 发布目标为 Android 与 HarmonyOS NEXT，iOS 留到 C ABI 冻结后的 1.1。
+- DDNet 手机观战端：竖屏大厅 + 横屏观战；0.4 正式版目标覆盖 Android、HarmonyOS NEXT 与 iOS，三端共享 C++ 移动观战层与 C ABI v6，各自保留原生 UI 与平台分发方式。
 - 只改客户端，不改服务端协议；不打包、不启动服务端与编辑器，不引入 FFmpeg。
 - 官方 DDNet 服务器必须可直接连接；不要求服务端安装任何适配。
 - Android 大厅提供服务器、好友、回放、管理和设置。社区筛选位于服务器页。观战菜单提供继续、服务器信息、RCON、设置和退出；聊天使用引擎输入框。
@@ -14,7 +14,7 @@
 - 桥接层：`src/mobile/spectator/spectator_api.h` 提供 C ABI v6。服务器列表、社区汇总、玩家明细和好友在线匹配统一由 C++ 拉取、解析并生成快照 JSON，筛选、排序与分组等功能逻辑在 C++ 层（`lobby_view`）；Android、HarmonyOS、iOS 只做传输解码与展示，不写筛选、排序、好友匹配、配置解析或 RCON 业务。官方好友精确查询、异步 Ping、设置、观战会话、RCON 与 `revision` 消费同样收敛至同一 ABI（决策见 `docs/ABI-演进规则与iOS冻结前字段清单.md` 第 3 节）。
 - Android 壳：`LobbyActivity`（竖屏 Compose，主进程）+ `ClientActivity`（横屏 SDL，`:client_process`）。原生菜单挂载到游戏窗口，`LiveAdminProvider` 让从管理台打开的横屏会话复用大厅中的 RCON 鉴权连接。
 - HarmonyOS 壳：`EntryAbility` 大厅 + `GameAbility`（`:game`，`landscape`）。`src/harmonyos/session.*` 的 NAPI 覆盖 `prepareSession`、Ping、RCON、Demo、菜单动作、游戏状态、服务器快照与好友快照；ArkTS 不再直连 `master1`。
-- iOS 壳：单进程 SwiftUI 覆盖 SDL，`src/ios/ios_main.h` 回调；`EngineBridge.h` 暴露服务器 / 好友快照与 RCON。1.1 再纳入发布与验收。
+- iOS 壳：单进程 SwiftUI 覆盖 SDL，`src/ios/ios_main.h` 回调；`EngineBridge.h` 暴露服务器 / 好友快照、在线玩家搜索、资源目录查询与 RCON。0.4 与 Android/HarmonyOS 一并纳入发布与验收。
 
 ## 分层边界
 
@@ -86,7 +86,7 @@ $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
 
 ### 发布与 CI
 
-- 只有三个 workflow：`.github/workflows/check.yml`（`Check`）跑子模块守卫、clang-format、C++ 约定、语言、Python、shell、Rust 与拼写检查；`.github/workflows/build.yml`（`Build`）在 PR 与 `main` 推送时跑两个 ABI 的 debug APK，PR 改到 iOS 相关路径时额外跑 `ios-simulator`，`main` 推送总是跑；`.github/workflows/release.yml`（`Release`）在 tag 推送时跑签名 APK、`HarmonyOS`、`iOS` 与 `Publish`。通用包只在 Release 构建。
+- 只有三个 workflow：`.github/workflows/check.yml`（`Check`）跑子模块守卫、clang-format、C++ 约定、语言、Python、shell、Rust 与拼写检查；`.github/workflows/build.yml`（`Build`）在 PR 与 `main` 推送时跑两个 ABI 的 debug APK，PR 改到 iOS 相关路径时额外跑 `ios-simulator`，`main` 推送总是跑；`.github/workflows/release.yml`（`Release`）在 tag 推送时跑签名 APK、`HarmonyOS`、`iOS` 与 `Publish`。通用包只在 Release 构建。0.4 正式版目标为三端统一发布；pre-release tag（带 `-` 后缀）仍允许产出未签名 HarmonyOS/iOS 包，正式 0.4 验收要求三端发行签名。
 - `Build` 与 `Release` 各自维护 Android 矩阵，具体构建逻辑共用 `scripts/android/build_apk_ps.ps1`；不要为共享 job 再拆第四个 workflow。
 - Android 环境安装（JDK、SDK/NDK、Vulkan、Rust target、Gradle 缓存）收在 `.github/actions/android-setup` 复合 action 里，Build 与 Release 共用，改环境只改这一处。
 - 每个 APK 在上传前都会跑 `scripts/android/verify_apk_ps.ps1`：断言 `native-code` 只含预期 ABI（通用包必须同时含 v7+v8）、`versionName` 等于 tag、签名可验证。新增 ABI 或改打包逻辑时必须同步这个断言。
@@ -141,14 +141,16 @@ HarmonyOS：
 - `LobbyData.ets`：主服务器、DDStats、`LobbyClient` 皮肤字段。
 - `pages/Index.ets`：大厅 UI、响应式布局、好友、社区、设置、Ping。
 - `components/TeeAvatar.ets`：0.6 图集头像（沙箱 → rawfile → 官方远程 → `default`），按 body / feet 分区做颜色调制。
-- `components/RconAdmin.ets`：竖屏 RCON 页面（地址归一化、密码登录、玩家操作、命令、服务器输出）。
+- `components/RconAdmin.ets`：竖屏 RCON 页面（地址归一化、密码登录、保存常用服务器、玩家操作、命令、服务器输出）。
+- `RconSavedStore.ets`：常用 RCON 服务器偏好持久化与 Asset Store 密码存取。
 - `pages/Game.ets`：`XComponent` 渲染面。
 - `module.json5`：Ability、方向、进程声明。
 
 iOS：
 
 - `mobile/ios/lobby/LobbyApp.swift`：SwiftUI 大厅、服务器 / 好友 / 回放 / 设置、原生 Ping。
-- `mobile/ios/resources/Info.plist.in`：方向、状态栏、文件共享等配置。
+- `mobile/ios/lobby/RconView.swift` / `RconSavedServers.swift`：RCON 管理台与 Keychain 密码存取。
+- `mobile/ios/resources/Info.plist.in`：方向、状态栏、文件共享、0.4 版本号等配置。
 
 构建与清单：
 
@@ -165,7 +167,7 @@ iOS：
 - 观战端不打包服务端：保持 `SERVER=OFF`，不恢复 `ServerService`。
 - Android 屏幕刷新率：`ClientActivity` 按设置向系统投票——设了渲染帧率上限时申请该档位、开垂直同步且无上限时申请设备最高档，两者都关才撤销申请交给系统省电选档；`gfx_refresh_rate` 是独立渲染上限（0 表示不限帧），垂直同步单独配置。
 - Android 保持 `LobbyActivity` + `ClientActivity` 两个 Activity、两个进程，不合并。
-- HarmonyOS 1.0 保持 `EntryAbility` + `GameAbility` 两个 Ability：SDL3 OHOS 后端在 `SDL_main` 返回后直接 `exit(rc)`，单 Ability 会导致退出游戏即杀大厅。
+- HarmonyOS 0.4 保持 `EntryAbility` + `GameAbility` 两个 Ability：SDL3 OHOS 后端在 `SDL_main` 返回后直接 `exit(rc)`，单 Ability 会导致退出游戏即杀大厅。
 - 断线或主动退出必须回到大厅；HUD `MENU`、返回键、游戏内菜单按钮只能走原生浮层，禁止 `CMenus` / `CEditor`。
 - RCON 鉴权只输密码，不要求用户名：官方服务端在用户名为空时校验默认 admin / mod / helper key。
 - RCON 地址使用 `LobbyServer.pingAddress`（优先 0.6 地址）并去掉 `tw-0.x+udp://` 前缀；Android / HarmonyOS 共用同一套 C ABI。
@@ -205,10 +207,23 @@ iOS：
 - 验证结论必须区分：编译通过、单元/集成测试通过、真机交互通过；三者不能互相代替。
 - README 只写项目目的、架构、功能、路线图与构建；参考客户端、外部接口与实现参考只放 `AGENTS.md`。README 中英双版：`README.md`（中文）、`README_en.md`（English）。
 
-## 移动端 1.0 路线图（Android 优先，TODO）
+## 移动端 0.4 路线图（三端对齐，TODO）
 
-> 产品：DDNet Mobile 1.0（对外不写 MVP），作者 DYL。原生规范：Android Material 3、HarmonyOS Design、iOS（1.1）Apple HIG。
+> 产品：DDNet Mobile 0.4（三端统一正式版目标），作者 DYL。原生规范：Android Material 3、HarmonyOS Design、iOS Apple HIG。
+>
+> 三端对齐基线：五页大厅（服务器/好友/回放/管理/设置）、C ABI v6 共享业务与解码、在线玩家搜索、地址归一化、工坊目录筛选排序、三端自动录制/Demo 导入、三端 RCON 与常用服务器安全存储（Android Keystore / HarmonyOS Asset Store / iOS Keychain）、三端检查 GitHub Releases。
 > 参考客户端：`E:\Coding\DDNet\QmClient`（公开仓库 `https://github.com/wxj881027/QmClient`）。更新参考 Kazumi。资源商店 ddrace.cn（有公开 API）。
+> 平台分发差异（有意保留，不算未对齐）：Android 应用内下载/校验/安装 APK，HarmonyOS/iOS 跳转发布页；系统级 `.demo` 文件关联仅 Android，另外两端使用应用内文件选择器。0.4 正式版发布前仍需完成三端发行签名与真机关键路径验收。
+
+### 三端对齐状态（0.4）
+
+- [x] 三端共用 C ABI v6：服务器列表、社区汇总、玩家明细、好友匹配、在线玩家搜索、地址归一化、工坊目录查询、RCON、设置快照与游戏选项。
+- [x] 三端五页原生大厅；Android / HarmonyOS / iOS 壳只做传输解码、导航、输入转发与平台生命周期。
+- [x] 三端常用管理服务器保存与系统安全存储密码；HarmonyOS 使用 Asset Store（`RconSavedStore.ets`），iOS 使用 Keychain（`RconSavedServers.swift`），Android 使用 AndroidKeyStore（`SavedAdminServers.kt`）。
+- [x] 三端检查 GitHub Releases；Android 应用内下载校验安装，HarmonyOS/iOS 打开发布页。
+- [x] 版本统一为 `0.4.0`：Android/HarmonyOS 构建脚本、HarmonyOS `app.json5`、iOS `CFBundleShortVersionString` 均以 0.4 为默认值，tag 构建覆盖为 tag 版本。
+- [x] 已验证（0.4）：C++ `MobileSpectator.*` 30/30；Android arm64-v8a Debug 构建、JUnit 与 APK 校验（versionName 0.4.0）；HarmonyOS Debug HAP 构建、平板安装、五页大厅、好友搜索、工坊搜索、RCON 保存/重启读取（Asset Store）；iOS 模拟器 Debug 构建、大厅启动与 0.4.0 版本。
+- [ ] 0.4 正式发布验收：Android/HarmonyOS/iOS 发行签名、真机关键路径与覆盖安装。
 
 ### Android 真机反馈后续
 
@@ -268,15 +283,15 @@ iOS：
 ### D. 回放
 
 - [x] Android 回放列表展示自动录制与已导入的 demo，右上角提供 `+`。
-- [x] Android 注册 `.demo` 文件关联并导入。鸿蒙文件关联留待鸿蒙阶段。
+- [x] 三端支持应用内 `.demo` 导入与回放；Android 注册系统级 `.demo` 文件关联（HarmonyOS/iOS 使用系统文件选择器导入）。
 - [x] Android 支持回放及原始 `.demo` 文件导出，回放态隐藏投票与管理台入口。
 - [x] Android 回放控制条提供方向键显隐、倍速、±5 秒、暂停、进度、关闭与玩家视角选择。
 - [x] 三端自动录制开关和保留上限，默认 20 个（ABI 默认值与三端壳回退一致）。
 
 ### E. 管理台
 
-- [x] Android 独立竖屏 RCON 页使用 `IP:Port` 和密码，沿用 C ABI `RconSession`。
-- [x] Android 保存常用管理服务器的别名、地址和可选的本地加密密码，已保存密码的项目可一键登录。
+- [x] 三端独立竖屏 RCON 页使用 `IP:Port` 和密码，沿用 C ABI `RconSession`。
+- [x] 三端保存常用管理服务器的别名、地址和可选密码：Android 本地 AES-GCM/Keystore，HarmonyOS Asset Store，iOS Keychain；已保存密码的项目可一键登录。
 - [x] Android 纯管理态提供玩家 ID 和名字、踢出/封禁/禁言/移入观战、原始命令、服务器输出及手动重试。
 - [x] Android 断线后可直接重试，匹配的已保存密码在点击时解密；鉴权失败时支持手工更正密码。临时连接重试需重新输入密码。
 - [x] Android 横屏 RCON 从同服游戏快照按玩家 ID 和名字补充队伍。纯管理态沿用官方 `status` 提供的字段。
@@ -311,18 +326,19 @@ iOS：
 - [x] Android 横屏观战和回放常亮，返回大厅释放。
 - [x] Android 观战中的管理台从 ESC 菜单进入。
 
-### H. 1.0 红线
+### H. 0.4 红线
 
-- [ ] 移除独立社区 Tab、进服二次选择、视角轮盘、Demo 视频导出、桌面 CMenus/编辑器入口（物理封死并从 CMake 剔除）。
-- [ ] 不做自己的皮肤/配色、本地控制台快捷键、菜单背景地图、全套键位/鼠标灵敏度/Dummy/`cl_predict`/`cl_antiping`。
+- [x] 移除独立社区 Tab、进服二次选择、视角轮盘、Demo 视频导出、桌面 CMenus/编辑器入口（物理封死并从 CMake 剔除）。
+- [x] 不做自己的皮肤/配色、本地控制台快捷键、菜单背景地图、全套键位/鼠标灵敏度/Dummy/`cl_predict`/`cl_antiping`。
 - [x] Android 切后台静音，普通进服默认自由视角。
 
 ### I. 更新策略
 
-- [x] Android 支持 GitHub Releases 和镜像通过系统网络下载整包更新。
+- [x] 三端检查 GitHub Releases；Android 支持 GitHub Releases 和镜像通过系统网络下载整包更新，HarmonyOS/iOS 打开发布页获取安装包。
 - [x] Android 支持 `mirror_download_url`、SHA-256 校验、临时文件原子替换和校验后复用缓存。签名覆盖安装单列到 M7 验收。
 - [ ] 贴图/音效/皮肤走在线按需缓存更新，单独校验与清理。
-- [ ] iOS 1.1 走 App Store。
+- [ ] iOS 0.4 正式签名、真机安装与 App Store / TestFlight 验收。
+- [ ] 0.4 正式版三端发行签名验收（Android / HarmonyOS / iOS）。
 
 ### J. 配置映射（实现时核对）
 
@@ -345,3 +361,5 @@ iOS：
 - [ ] M6 真机窗口验收：挖孔、输入法、RCON 和高密度旁观 HUD。
 - [x] Android M7 更新通道、镜像、完整 APK 校验与安装入口。模拟器已识别 GitHub 预览版。
 - [ ] M7 发布验收：下载校验闭环、发行签名覆盖安装和真机门禁。
+- [x] HarmonyOS / iOS 0.4 架构对齐：五页大厅、C ABI v6、在线玩家搜索、地址归一化、工坊目录查询、RCON 安全存储与更新检查入口。
+- [ ] 0.4 正式发布验收：三端发行签名、真机关键路径、覆盖安装与预发布转正式。

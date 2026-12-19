@@ -56,12 +56,12 @@ if([Environment]::GetEnvironmentVariable('DDNET_VERSION_CODE')) {
 	$versionCode = [int](Get-Date -Format 'yyyyMMdd')
 }
 
-$versionName = '0.3.0-mvp'
+$versionName = '0.4.0'
 $versionNameOverride = [Environment]::GetEnvironmentVariable('DDNET_VERSION_NAME')
 if(-not [string]::IsNullOrWhiteSpace($versionNameOverride)) {
 	$versionName = $versionNameOverride.Trim()
 } elseif($Release) {
-	$versionName = '1.0.0'
+	$versionName = '0.4.0'
 }
 
 if($DryRun) {

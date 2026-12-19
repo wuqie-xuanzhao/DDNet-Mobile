@@ -30,7 +30,7 @@ if(-not (Test-Path -LiteralPath $hvigor)) {
 	throw "hvigorw not found: $hvigor. Set HVIGORW."
 }
 
-$versionName = if($BuildMode -eq 'release') { '1.0.0' } else { '0.3.0-mvp' }
+$versionName = '0.4.0'
 if(-not [string]::IsNullOrWhiteSpace($env:DDNET_VERSION_NAME)) {
 	$versionName = $env:DDNET_VERSION_NAME.Trim()
 }

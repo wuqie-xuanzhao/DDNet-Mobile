@@ -11,7 +11,7 @@ DDNet Mobile 是面向 DDraceNetwork 的手机观战端。它不做对战，只�
 - 让手机用户无需桌面客户端即可观战官方 DDNet 服务器。
 - 不改服务端协议，不要求服务器安装任何适配。
 - 不做客户端对战、编辑器、桌面菜单与视频渲染导出。
-- 1.0 发布 Android 与 HarmonyOS；iOS 在 C ABI 冻结后进入 1.1。
+- 0.4 为三端统一正式版目标：Android、HarmonyOS 与 iOS 共享 C ABI v6，各自保留原生 UI 与平台分发方式。
 
 ## 架构
 
@@ -34,7 +34,7 @@ DDNet Mobile 是面向 DDraceNetwork 的手机观战端。它不做对战，只�
 └──────────────────────────────────────────────┘
 ```
 
-- **统一 C ABI**：`src/mobile/spectator/spectator_api.h`（v2）包含 ServerBrowser、Friends、SpectateSession、Settings、RconSession 五组接口。主服务器拉取、社区汇总、玩家明细、在线好友匹配与快照 JSON 全部在 C++ 完成，三端只做传输解码和展示。
+- **统一 C ABI**：`src/mobile/spectator/spectator_api.h`（v6）包含 ServerBrowser、Friends、SpectateSession、Settings、RconSession 五组接口。主服务器拉取、社区汇总、玩家明细、在线好友匹配、在线玩家搜索、地址归一化、工坊目录筛选排序与快照 JSON 全部在 C++ 完成，三端只做传输解码和展示。
 - **三端原生壳**：只做渲染、导航、输入转发、平台生命周期与快照解码；不再直连 `master1` 或自行匹配好友。
 - **移动端裁剪**：移动构建排除 `CMenus` 与地图编辑器，使用 `src/mobile/client_stubs/` 空桩。
 
@@ -42,7 +42,7 @@ DDNet Mobile 是面向 DDraceNetwork 的手机观战端。它不做对战，只�
 
 - **Android**：`LobbyActivity`（竖屏 Compose，主进程）+ `ClientActivity`（横屏 SDL，`:client_process`）。横屏菜单与设置挂载在游戏窗口内，聊天使用引擎输入框。
 - **HarmonyOS**：`EntryAbility`（竖屏大厅）+ `GameAbility`（横屏游戏，`:game` 进程）；NAPI 转发会话、Ping、RCON、Demo、菜单、游戏状态、服务器快照与好友快照。
-- **iOS（1.1）**：SwiftUI 大厅 + SDL 游戏视图；`src/ios/ios_main.mm`、`src/ios/ios_rcon.cpp` 与 `mobile/ios/lobby/EngineBridge.h` 负责桥接。
+- **iOS**：SwiftUI 大厅 + SDL 游戏视图；`src/ios/ios_main.mm`、`src/ios/ios_rcon.cpp` 与 `mobile/ios/lobby/EngineBridge.h` 负责桥接。
 
 ### 目录
 
@@ -63,28 +63,29 @@ scripts/                构建与验收脚本
 ## 功能
 
 - 竖屏大厅：服务器、好友、回放、管理、设置五个入口（社区筛选并入服务器页）。
-- 服务器：master 列表、搜索、Ping、社区/仅看有人/按 Ping 排序、收藏与最近观战。
+- 服务器：master 列表、搜索、Ping、社区/仅看有人/按 Ping 排序、收藏与最近观战、在线玩家搜索与地址归一化。
 - 观战：横屏渲染、单指拖动/双指缩放、计分板、投票、实体层、聊天、原生 ESC 菜单。
 - 回放：自动录制目录、手动导入、控制条（暂停、进度、倍速、关闭）。
-- RCON：`IP:Port` + 控制台密码，玩家列表、踢/封/禁言/移入观战、命令与日志、重连。
+- RCON：`IP:Port` + 控制台密码，玩家列表、踢/封/禁言/移入观战、命令与日志、重连；三端均可保存常用管理服务器，密码分别写入 Android Keystore、HarmonyOS Asset Store 与 iOS Keychain。
 - 设置：分组进入身份、外观、语言、显示刷新率与渲染上限、垂直同步、皮肤、观战画面和自动录制。
+- 更新：三端均检查 GitHub Releases；Android 应用内下载 APK、SHA-256 校验并交给系统安装，HarmonyOS/iOS 跳转发布页（系统分发限制）。
 
 ## 路线图
 
-以下勾选表示 Android 源码入口已接通。构建、兼容性与真机验收单列。
+以下勾选表示三端源码入口已对齐；构建、签名、兼容性与真机验收单列。
 
 - [x] 信息架构：服务器、好友、回放、管理、设置五个入口；社区筛选并入服务器页；点击卡片直接观战。
 - [x] 服务器：手动直连 `IP:Port`、收藏与最近观战、15 秒进服超时与「重试 / 返回大厅」。
 - [x] 好友：在线玩家搜索、官方与 DDStats 离线精确 ID 查询、无框 0.6 Tee 头像、一键跟随、置顶及复制 ID。
-- [x] 回放：Android 自动录制与保留设置、`.demo` 导入及文件关联、±5 秒、玩家视角切换。
-- [x] 管理台：竖屏 RCON、保存服务器、玩家操作与日志、「查看实时画面」复用大厅鉴权连接。纯管理态聊天仍待定（RCON 不提供聊天历史）。
+- [x] 回放：三端自动录制与保留设置、`.demo` 导入、±5 秒、玩家视角切换；系统级 `.demo` 文件关联仅 Android（iOS/HarmonyOS 使用应用内文件选择导入）。
+- [x] 管理台：三端竖屏 RCON、常用服务器保存与系统安全存储密码、玩家操作与日志、「查看实时画面」复用大厅鉴权连接。纯管理态聊天仍待定（RCON 不提供聊天历史）。
 - [x] 设置：M3 配色、全量语言、Vulkan/GLES、FPS、皮肤来源、观战画面、音量、存储清理。
-- [x] 资源：Android 支持当前贴图预览、DDNet 实体层筛选、工坊 PNG 校验下载、本地贴图与音效包导入，以及横屏会话内重载。
+- [x] 资源：Android 支持当前贴图预览、DDNet 实体层筛选、工坊 PNG 校验下载、本地贴图与音效包导入，以及横屏会话内重载；HarmonyOS/iOS 支持工坊目录筛选排序与本地资源导入。
 - [x] 横屏增强：单指拖动、双指缩放、聊天框滚动、快捷浮层（FPS/静音/聊天/禅模式）、观战与回放常亮。
 - [ ] 全横屏 SafeArea：挖孔与底部手势条的最终真机验收。
-- [x] 更新：Android 启动时检查 GitHub Releases，关于页通过官方源或配置的镜像下载整包，SHA-256 校验后交给系统安装。
-- [ ] 更新发行验收：发行签名覆盖安装与真机下载校验闭环。
-- [x] 架构收尾：服务器列表、社区汇总、玩家明细与好友匹配迁入统一 C ABI v2，删除三端重复的拉服、解析和匹配代码。
+- [x] 更新：三端均检查 GitHub Releases；Android 应用内下载整包、SHA-256 校验并交给系统安装，HarmonyOS/iOS 打开发布页获取安装包。
+- [ ] 0.4 正式发布验收：Android/HarmonyOS/iOS 发行签名、真机覆盖安装与三端关键路径验收。
+- [x] 架构收尾：服务器列表、社区汇总、玩家明细、好友匹配、在线玩家搜索、地址归一化与工坊目录查询迁入统一 C ABI v6，删除三端重复业务代码。
 
 详细 TODO、外部接口与参考实现见 `AGENTS.md`。
 
@@ -106,11 +107,12 @@ Release 签名通过 `DDNET_KEYSTORE`、`DDNET_KEYSTORE_PASSWORD`、`DDNET_KEY_A
 ```powershell
 $env:DEVECO_SDK_HOME='D:\DevEco Studio\sdk'
 $env:JAVA_HOME='D:\DevEco Studio\jbr'
-Set-Location 'mobile\harmonyos\lobby'
-& 'D:\DevEco Studio\tools\hvigor\bin\hvigorw.bat' --mode module -p product=default -p module=entry@default assembleHap
+.\scripts\harmony\build_hap_ps.ps1 -BuildMode debug
 ```
 
-### iOS（macOS，1.1）
+Release 签名通过 `HARMONY_STORE_FILE`、`HARMONY_STORE_PASSWORD`、`HARMONY_KEY_ALIAS`、`HARMONY_CERT_FILE`、`HARMONY_PROFILE_FILE` 注入。
+
+### iOS（macOS）
 
 ```sh
 scripts/ios/cmake_ios.sh <device|sim-arm64|sim-x86_64> <App> <bundle-id> <Debug|Release> <build-dir>
