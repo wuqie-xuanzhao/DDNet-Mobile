@@ -25,6 +25,7 @@ struct FriendSearchView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var lookupTask: Task<Void, Never>?
     @State private var addingName = ""
+    @State private var playerMatches: [FriendPlayerMatch] = []
 
     private var friends: [String] { saved.split(separator: "\n").map(String.init) }
 
@@ -36,21 +37,17 @@ struct FriendSearchView: View {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var playerMatches: [FriendPlayerMatch] {
-        let needle = trimmedQuery.lowercased()
-        guard !needle.isEmpty else { return [] }
-        var seen = Set<String>()
-        var result: [FriendPlayerMatch] = []
-        for server in servers {
-            for client in server.clients {
-                if result.count >= 40 { return result }
-                guard client.name.lowercased().contains(needle) else { continue }
-                let key = "\(server.pingAddress)|\(client.name.lowercased())"
-                guard seen.insert(key).inserted else { continue }
-                result.append(FriendPlayerMatch(id: key, server: server, client: client))
+    private func refreshPlayerMatches() {
+        let value = trimmedQuery
+        guard !value.isEmpty else {
+            playerMatches = []
+            return
+        }
+        playerMatches = searchLobbyPlayers(value).flatMap { server in
+            server.clients.map { client in
+                FriendPlayerMatch(id: "\(server.pingAddress)|\(client.name.lowercased())", server: server, client: client)
             }
         }
-        return result
     }
 
     private func saveFriend(_ name: String) {
@@ -253,7 +250,12 @@ struct FriendSearchView: View {
                     Button("完成") { dismiss() }
                 }
             }
-            .onChange(of: query) { _, value in scheduleSearch(value) }
+            .onAppear { refreshPlayerMatches() }
+            .onChange(of: query) { _, value in
+                refreshPlayerMatches()
+                scheduleSearch(value)
+            }
+            .onChange(of: servers) { _, _ in refreshPlayerMatches() }
             .onDisappear {
                 searchTask?.cancel()
                 lookupTask?.cancel()

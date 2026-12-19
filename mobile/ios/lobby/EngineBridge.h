@@ -35,6 +35,7 @@ int DDNetLobbyServerSnapshot(char *pOut, int Capacity, int *pLength);
 int DDNetLobbyFriendsReplace(const char *pJson);
 int DDNetLobbyQuerySet(const char *pJson);
 int DDNetLobbyView(char *pOut, int Capacity, int *pLength);
+int DDNetLobbyPlayerSearchJson(const char *pQuery, char *pOut, int Capacity, int *pLength);
 /* Cheap struct revision/loading probe so polls can skip JSON rebuilds. */
 int DDNetLobbyServerRevision(uint64_t *pRevision, int *pLoading);
 

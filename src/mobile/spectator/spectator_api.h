@@ -310,6 +310,8 @@ QmSpectatorStatus qm_spectator_friends_replace(QmSpectator *p_self, const char *
  * Missing keys keep their previous values (partial update). */
 QmSpectatorStatus qm_spectator_lobby_query_set_json(QmSpectator *p_self, const char *p_json);
 QmSpectatorStatus qm_spectator_lobby_view_json(const QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length);
+/* Online player name search over loaded server clients; returns lobby-view-shaped JSON (servers with one matched client each, max 40). */
+QmSpectatorStatus qm_spectator_player_search_json(const QmSpectator *p_self, const char *p_query, char *p_out, uint32_t capacity, uint32_t *p_length);
 /* SpectateSession */
 /* Spectate session: shells must go through these functions as the single source of truth and must not keep their own authoritative copy in the shell (see ABI evolution decision doc, section 3). */
 QmSpectatorStatus qm_spectator_spectate_session_snapshot(const QmSpectator *p_self, QmSpectatorSpectateSessionSnapshot *p_out);

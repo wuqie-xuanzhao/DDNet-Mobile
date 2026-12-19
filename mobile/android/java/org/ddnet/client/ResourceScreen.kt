@@ -181,6 +181,7 @@ internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false, ac
 	var error by remember { mutableStateOf("") }
 	var notice by remember { mutableStateOf("") }
 	var refresh by remember { mutableIntStateOf(0) }
+	var queryReady by remember { mutableStateOf(false) }
 	val gridState = rememberSaveable(saver = LazyStaggeredGridState.Saver) { LazyStaggeredGridState() }
 	val userRoot = remember(context) { context.getExternalFilesDir(null)?.resolve("user") }
 
@@ -233,6 +234,11 @@ internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false, ac
 		reloadWorkshop()
 	}
 	LaunchedEffect(slot, query, workshopSort) {
+		if(!queryReady) {
+			queryReady = true
+			return@LaunchedEffect
+		}
+		delay(300)
 		val parsed = withContext(Dispatchers.IO) {
 			parseCatalogSnapshot(SpectatorNative.resourceCatalogQuery(slot.folder, query, workshopSort.ordinal))
 		}

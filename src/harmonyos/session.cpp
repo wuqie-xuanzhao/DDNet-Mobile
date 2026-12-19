@@ -1392,6 +1392,7 @@ static napi_value RegisterSession(napi_env Env, napi_value Exports)
 		{"friendsReplace", nullptr, FriendsReplace, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"setUserRoot", nullptr, SetUserRoot, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"resourceRefresh", nullptr, ResourceRefresh, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"playerSearch", nullptr, PlayerSearch, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"resourceCatalog", nullptr, ResourceCatalog, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"resourceCatalogQuery", nullptr, ResourceCatalogQuery, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"resourceLibrary", nullptr, ResourceLibrary, nullptr, nullptr, nullptr, napi_default, nullptr},

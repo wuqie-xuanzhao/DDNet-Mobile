@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <limits>
 #include <memory>
+#include <set>
 #include <utility>
 
 namespace
@@ -778,6 +779,92 @@ namespace qm_spectator_api
 			Out.append("]}");
 		}
 		Out.append("]}");
+		return Out;
+	}
+
+	std::string BuildPlayerSearchJson(const QmServerListData *pData, const char *pSearch, uint32_t Limit)
+	{
+		const uint32_t MaxMatches = Limit == 0 ? 40 : Limit;
+		std::string Out;
+		Out.reserve(1024);
+		Out.append("{\"revision\":0,\"loading\":false,\"ping_revision\":0,\"ping_sort_stale\":false,\"friend_online_count\":0,\"servers\":[");
+		if(pData != nullptr && pSearch != nullptr)
+		{
+			const std::string Needle = LowerAscii(Trimmed(pSearch));
+			if(!Needle.empty())
+			{
+				std::set<std::string> Seen;
+				uint32_t Count = 0;
+				for(const QmServerListServer &Server : pData->m_Servers)
+				{
+					if(Count >= MaxMatches)
+					{
+						break;
+					}
+					const QmSpectatorServerInfo &Info = Server.m_Info;
+					if(Info.clients == nullptr)
+					{
+						continue;
+					}
+					for(uint32_t ClientIndex = 0; ClientIndex < Info.client_count && Count < MaxMatches; ClientIndex++)
+					{
+						const QmSpectatorServerClient &Client = Info.clients[ClientIndex];
+						if(!ContainsNoCase(Client.name, Needle))
+						{
+							continue;
+						}
+						const std::string Key = LowerAscii(Info.address) + "|" + LowerAscii(Client.name);
+						if(!Seen.insert(Key).second)
+						{
+							continue;
+						}
+						if(Count != 0)
+						{
+							Out.push_back(',');
+						}
+						Count++;
+						const std::string DisplayName = qm_spectator_api::ServerDisplayName(Info.name, Info.game_type);
+						const std::string RegionCode = qm_spectator_api::ServerRegionCode(Info.location);
+						const std::string RegionLabel = qm_spectator_api::ServerRegionLabel(RegionCode);
+						Out.append("{\"address\":");
+						AppendStringField(&Out, Info.address);
+						Out.append(",\"connect_address\":");
+						AppendStringField(&Out, Info.connect_address);
+						Out.append(",\"name\":");
+						AppendStringField(&Out, Info.name);
+						Out.append(",\"map\":");
+						AppendStringField(&Out, Info.map_name);
+						Out.append(",\"game_type\":");
+						AppendStringField(&Out, Info.game_type);
+						Out.append(",\"community\":");
+						AppendStringField(&Out, Info.community);
+						Out.append(",\"location\":");
+						AppendStringField(&Out, Info.location);
+						Out.append(",\"display_name\":");
+						AppendStringField(&Out, DisplayName.c_str());
+						Out.append(",\"region_code\":");
+						AppendStringField(&Out, RegionCode.c_str());
+						Out.append(",\"region_label\":");
+						AppendStringField(&Out, RegionLabel.c_str());
+						Out.append(",\"players\":");
+						AppendUnsigned(&Out, Info.num_players);
+						Out.append(",\"max_players\":");
+						AppendUnsigned(&Out, Info.max_players);
+						Out.append(",\"ping_ms\":");
+						AppendNumber(&Out, Info.ping_ms);
+						Out.append(",\"flags\":");
+						AppendUnsigned(&Out, Info.flags);
+						QmSpectatorServerInfo Single = Info;
+						Single.clients = &Client;
+						Single.client_count = 1;
+						Out.append(",\"clients\":");
+						AppendServerClientsJson(&Out, Single);
+						Out.push_back('}');
+					}
+				}
+			}
+		}
+		Out.append("],\"friend_groups\":[]}");
 		return Out;
 	}
 

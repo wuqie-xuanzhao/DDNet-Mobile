@@ -278,16 +278,19 @@ struct Index {
   }
 
   private tryResumePendingGameRetry(): void {
-    if (this.store === undefined) {
+    if (this.store === undefined || this.launching) {
       return;
     }
-    const parameters = takePendingGameRetry(this.store);
-    if (parameters === undefined) {
-      return;
-    }
-    // Wait for the previous GameAbility process to finish tearing down.
+    // Wait for the previous GameAbility process to finish tearing down, then
+    // consume the pending retry only if no other launch started meanwhile.
     setTimeout(() => {
-      void this.launchGameWithParameters(parameters);
+      if (this.store === undefined || this.launching) {
+        return;
+      }
+      const parameters = takePendingGameRetry(this.store);
+      if (parameters !== undefined) {
+        void this.launchGameWithParameters(parameters);
+      }
     }, 1500);
   }
 

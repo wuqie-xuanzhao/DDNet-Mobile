@@ -1,5 +1,6 @@
 import { common, Want } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
+import { persistPendingGameRetry } from '../GameRetry';
 import { accentHexFor } from '../LobbyTheme';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import pointer from '@ohos.multimodalInput.pointer';
@@ -318,8 +319,7 @@ struct Game {
     }
     try {
       const store = preferences.getPreferencesSync(this.context as common.UIAbilityContext, { name: 'lobby' });
-      store.putSync('pendingGameRetry', raw);
-      store.flushSync();
+      persistPendingGameRetry(store, raw);
     } catch (error) {
       hilog.error(0, 'DDNet', 'Could not persist game retry: %{public}s', String(error));
     }

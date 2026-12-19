@@ -1004,11 +1004,12 @@ fun FriendsScreen(
 	val matches by produceState(emptyList<FriendPresence>(), servers, query) {
 		value = emptyList()
 		if(query.isNotEmpty()) {
-			value = withContext(Dispatchers.Default) {
-				servers.asSequence().flatMap { server ->
-					server.clients.asSequence().filter { it.name.contains(query, ignoreCase = true) }
-						.map { FriendPresence(server, it) }
-				}.distinctBy { it.server.address to it.client.name }.take(40).toList()
+			value = withContext(Dispatchers.IO) {
+				SpectatorNative.playerSearch(query)?.let { body ->
+					LobbyRepository.decode(body).servers.flatMap { server ->
+						server.clients.map { client -> FriendPresence(server, client) }
+					}
+				} ?: emptyList()
 			}
 		}
 	}

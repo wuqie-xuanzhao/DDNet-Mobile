@@ -1,4 +1,5 @@
-import { FriendProfile, LobbyClient, LobbyServer, LobbyViewFriend } from '../LobbyData';
+import session from 'libmain.so';
+import { FriendProfile, LobbyClient, LobbyServer, LobbyViewFriend, parseLobbyView } from '../LobbyData';
 import { buildFriendRowKey } from '../LobbyLogic';
 
 export function friendProfile(friendProfiles: FriendProfile[], friend: string): FriendProfile | undefined {
@@ -114,33 +115,25 @@ export interface LobbyPlayerMatch {
   client: LobbyClient;
 }
 
-// 与 Android FriendsScreen 的在线玩家搜索同口径：在已加载的服务器快照中按
-// 玩家名包含匹配（忽略大小写），按服务器地址+玩家名去重，最多 40 条。
-// 仅对已解码快照做展示层筛选，不新增跨端业务接口。
-export function friendPlayerMatches(servers: LobbyServer[], query: string): LobbyPlayerMatch[] {
-  const needle = query.trim().toLowerCase();
+// 在线玩家搜索由 C ABI 完成（忽略大小写包含、地址+玩家名去重、最多 40 条）；
+// 壳层只解码返回的大厅视图服务器与客户端结果。
+export function friendPlayerMatches(query: string): LobbyPlayerMatch[] {
+  const needle = query.trim();
   if (needle.length === 0) {
     return [];
   }
-  const seen = new Set<string>();
-  const result: LobbyPlayerMatch[] = [];
-  for (const server of servers) {
-    for (const client of server.clients) {
-      if (result.length >= 40) {
-        return result;
+  try {
+    const view = parseLobbyView(session.playerSearch(needle) as string);
+    const result: LobbyPlayerMatch[] = [];
+    for (const server of view.servers) {
+      for (const client of server.clients) {
+        result.push({ server: server, client: client });
       }
-      if (client.name.toLowerCase().indexOf(needle) < 0) {
-        continue;
-      }
-      const key = `${server.address}|${client.name}`;
-      if (seen.has(key)) {
-        continue;
-      }
-      seen.add(key);
-      result.push({ server: server, client: client });
     }
+    return result;
+  } catch {
+    return [];
   }
-  return result;
 }
 
 export function friendIsAdded(friends: string[], name: string): boolean {

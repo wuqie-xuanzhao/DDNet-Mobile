@@ -105,6 +105,7 @@ export const setLobbyQuery: (json: string) => number;
 export const friendsReplace: (json: string) => number;
 export const setUserRoot: (userRoot: string) => number;
 export const resourceRefresh: () => number;
+export const playerSearch: (query: string) => string;
 export const resourceCatalog: () => string;
 export const resourceCatalogQuery: (folder: string, search: string, sort: number) => string;
 export const resourceLibrary: () => string;

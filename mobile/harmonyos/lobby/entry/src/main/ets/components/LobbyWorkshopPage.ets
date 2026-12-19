@@ -78,10 +78,18 @@ export struct LobbyWorkshopPage {
   @State private lightboxEntryId: string = '';
   @State private lightboxHash: string = '';
   @State private lightboxImage: image.PixelMap | undefined = undefined;
+  private queryTimer: number = -1;
   @Prop contentPadding: number = 16;
   @Prop contentMaxWidth: number = 0;
   onBackToSettings: () => void = () => {
   };
+
+  aboutToDisappear(): void {
+    if (this.queryTimer >= 0) {
+      clearTimeout(this.queryTimer);
+      this.queryTimer = -1;
+    }
+  }
 
   aboutToAppear(): void {
     this.refreshWorkshopLocal();
@@ -504,7 +512,13 @@ export struct LobbyWorkshopPage {
           .onChange((value: string) => {
             this.wsQuery = value;
             this.wsAppliedKey = '';
-            void this.pollWorkshop();
+            if (this.queryTimer >= 0) {
+              clearTimeout(this.queryTimer);
+            }
+            this.queryTimer = setTimeout(() => {
+              this.queryTimer = -1;
+              void this.pollWorkshop();
+            }, 300);
           })
         Row({ space: 8 }) {
           ForEach(['按名称', '按作者', '按下载量'], (label: string, sortIndex: number) => {

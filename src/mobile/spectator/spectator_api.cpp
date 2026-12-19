@@ -701,6 +701,17 @@ extern "C" QmSpectatorStatus qm_spectator_lobby_view_json(const QmSpectator *p_s
 		DisplayPings.m_Revision, SortStale, DifficultySnap.get());
 	return CopyJsonToBuffer(Json, p_out, capacity, p_length);
 }
+
+extern "C" QmSpectatorStatus qm_spectator_player_search_json(const QmSpectator *p_self, const char *p_query, char *p_out, uint32_t capacity, uint32_t *p_length)
+{
+	if(p_self == nullptr || p_query == nullptr || p_length == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	const std::shared_ptr<const CQmServerBrowserService::SData> p_data = p_self->ServerBrowser.Data();
+	return CopyJsonToBuffer(qm_spectator_api::BuildPlayerSearchJson(p_data.get(), p_query, 40), p_out, capacity, p_length);
+}
+
 extern "C" QmSpectatorStatus qm_spectator_spectate_session_snapshot(const QmSpectator *p_self, QmSpectatorSpectateSessionSnapshot *p_out)
 {
 	if(p_self == nullptr || p_out == nullptr || !BeginSnapshot(p_out))

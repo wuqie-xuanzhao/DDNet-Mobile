@@ -760,6 +760,31 @@ extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME
 	return SpectatorJson(pEnv, SpectatorFromJlong(Handle), qm_spectator_lobby_view_json);
 }
 
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativePlayerSearch)(JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Query)
+{
+	const QmSpectator *pHandle = SpectatorFromJlong(Handle);
+	if(pHandle == nullptr)
+	{
+		return nullptr;
+	}
+	const std::string QueryValue = CopyUtf8(pEnv, Query, 512);
+	for(int Attempt = 0; Attempt < 4; Attempt++)
+	{
+		uint32_t Length = 0;
+		if(qm_spectator_player_search_json(pHandle, QueryValue.c_str(), nullptr, 0, &Length) != QM_SPECTATOR_STATUS_OK || Length == 0)
+		{
+			return nullptr;
+		}
+		std::string Json(Length, '\0');
+		if(qm_spectator_player_search_json(pHandle, QueryValue.c_str(), Json.data(), Length, &Length) == QM_SPECTATOR_STATUS_OK)
+		{
+			Json.resize(Length);
+			return BytesFromString(pEnv, Json);
+		}
+	}
+	return nullptr;
+}
+
 extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorSetUserRoot)(JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray UserRoot)
 {
 	const std::string Path = CopyUtf8(pEnv, UserRoot, 4096);

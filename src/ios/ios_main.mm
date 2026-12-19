@@ -66,8 +66,8 @@ static int LegacyFrameRate()
 	return Maximum > 0 ? static_cast<int>(Maximum) : 60;
 }
 
-// Settings live in the ABI handle; legacy UserDefaults keys seed it once,
-// mirroring Android's initializeSettings-from-store pattern.
+// Runtime settings live in the ABI handle; UserDefaults keys seed it on cold
+// start from the shell persistence mirror, mirroring Android SharedPreferences.
 static void SeedLobbySettings(QmSpectator *pHandle)
 {
 	NSUserDefaults *pDefaults = [NSUserDefaults standardUserDefaults];
@@ -349,6 +349,19 @@ extern "C" int DDNetLobbyQuerySet(const char *pJson)
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
 	return qm_spectator_lobby_query_set_json(pHandle, pJson);
+}
+
+extern "C" int DDNetLobbyPlayerSearchJson(const char *pQuery, char *pOut, int Capacity, int *pLength)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr || pQuery == nullptr || pLength == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	uint32_t Length = 0;
+	const QmSpectatorStatus Status = qm_spectator_player_search_json(pHandle, pQuery, pOut, Capacity > 0 ? static_cast<uint32_t>(Capacity) : 0, &Length);
+	*pLength = static_cast<int>(Length);
+	return Status;
 }
 
 extern "C" int DDNetLobbyView(char *pOut, int Capacity, int *pLength)

@@ -178,7 +178,7 @@ private struct SpectatorOverlayView: View {
 
     private var disconnectButton: some View {
         menuButton("断开连接 / 退出", destructive: true) {
-            DDNetIosMenuAction(2)
+            DDNetIosMenuAction(lobbyMenuActionDisconnect)
             close()
         }
     }

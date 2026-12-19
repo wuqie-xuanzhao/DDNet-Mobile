@@ -112,6 +112,10 @@ namespace qm_spectator_api
 		bool SortStale = false,
 		const SQmMapDifficultySnapshot *pDifficulty = nullptr);
 
+	// Online player search across loaded server clients: case-insensitive substring match
+	// on player name, dedupe by lowercase server address + player name, max Limit (0 = 40) entries.
+	std::string BuildPlayerSearchJson(const QmServerListData *pData, const char *pSearch, uint32_t Limit = 40);
+
 } // namespace qm_spectator_api
 
 #endif

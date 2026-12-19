@@ -1135,6 +1135,7 @@ private struct LobbyWorkshop: View {
     @State private var lightbox: LobbyLightboxTarget?
     @State private var localThumbPaths: [String: String] = [:]
     @State private var query = ""
+    @State private var queryTask: Task<Void, Never>?
 
     private let fallbackFolders = ["game", "entities", "entity_bg", "hud", "particles", "emoticons", "extras"]
     private let fallbackLabels = ["游戏", "DDNet 实体层", "实体层背景图", "HUD", "粒子", "表情", "其他"]
@@ -1350,8 +1351,16 @@ private struct LobbyWorkshop: View {
         .navigationTitle("资源与工坊")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "搜索名称或作者")
-        .onChange(of: query) { _, _ in pollCatalog() }
+        .onChange(of: query) { _, _ in
+            queryTask?.cancel()
+            queryTask = Task {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled else { return }
+                pollCatalog()
+            }
+        }
         .onChange(of: sortIndex) { _, _ in pollCatalog() }
+        .onDisappear { queryTask?.cancel() }
         .sheet(item: $lightbox) { target in
             switch target {
             case let .catalog(entry, local):

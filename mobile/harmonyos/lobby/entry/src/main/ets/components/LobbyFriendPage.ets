@@ -68,7 +68,7 @@ export struct LobbyFriendPage {
   }
 
   private playerMatches(): LobbyPlayerMatch[] {
-    return friendPlayerMatches(this.servers, this.friendQuery);
+    return friendPlayerMatches(this.friendQuery);
   }
 
   private hasFriendRows(): boolean {

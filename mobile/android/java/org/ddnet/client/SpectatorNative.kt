@@ -124,6 +124,9 @@ internal object SpectatorNative {
 	fun lobbyView(): String? =
 		nativeSpectatorLobbyView(handle)?.toString(Charsets.UTF_8)
 
+	fun playerSearch(query: String): String? =
+		nativePlayerSearch(handle, query.toByteArray(Charsets.UTF_8))?.toString(Charsets.UTF_8)
+
 	@Synchronized
 	fun initializeSettings(
 		frameRate: Int,
@@ -353,6 +356,7 @@ internal object SpectatorNative {
 	private external fun nativeServerBrowserPings(handle: Long): ByteArray?
 	private external fun nativeSpectatorLobbyQuerySet(handle: Long, json: ByteArray): Int
 	private external fun nativeSpectatorLobbyView(handle: Long): ByteArray?
+	private external fun nativePlayerSearch(handle: Long, query: ByteArray): ByteArray?
 	private external fun nativeFriendsReplace(handle: Long, json: ByteArray): Int
 	private external fun nativeSpectatorDestroy(handle: Long)
 	private external fun nativeSpectatorSettingsInit(

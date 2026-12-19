@@ -85,6 +85,49 @@ napi_value ResourceCatalogQuery(napi_env Env, napi_callback_info Info)
 	return nullptr;
 }
 
+napi_value PlayerSearch(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[1];
+	size_t Count = 1;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
+	{
+		napi_throw_type_error(Env, nullptr, "playerSearch takes one string argument");
+		return nullptr;
+	}
+	std::string Query;
+	if(!HarmonyGetStringArgument(Env, aArguments[0], &Query, 512))
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid player search query");
+		return nullptr;
+	}
+	QmSpectator *pHandle = HarmonySpectatorHandle();
+	if(pHandle == nullptr)
+	{
+		napi_throw_error(Env, nullptr, "player search unavailable");
+		return nullptr;
+	}
+	std::string Json;
+	for(int Attempt = 0; Attempt < 4; Attempt++)
+	{
+		uint32_t Length = 0;
+		if(qm_spectator_player_search_json(pHandle, Query.c_str(), nullptr, 0, &Length) != QM_SPECTATOR_STATUS_OK || Length == 0)
+		{
+			break;
+		}
+		Json.resize(Length);
+		if(qm_spectator_player_search_json(pHandle, Query.c_str(), Json.data(), Length, &Length) == QM_SPECTATOR_STATUS_OK)
+		{
+			Json.resize(Length);
+			napi_value Result;
+			napi_create_string_utf8(Env, Json.c_str(), Json.size(), &Result);
+			return Result;
+		}
+		Json.clear();
+	}
+	napi_throw_error(Env, nullptr, "player search unavailable");
+	return nullptr;
+}
+
 static void SetIntProperty(napi_env Env, napi_value Object, const char *pName, int32_t Value)
 {
 	napi_value Property = nullptr;

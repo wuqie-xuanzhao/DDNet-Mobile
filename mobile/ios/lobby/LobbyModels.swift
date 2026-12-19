@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 // Literals below mirror spectator_api.h (QM_SPECTATOR_ABI_VERSION = 6,
 // PING states 0...4).
 let lobbyAbiExpectedVersion: Int32 = 6
+// Mirrors QM_MOBILE_MENU_ACTION_DISCONNECT in spectator/mobile_menu.h.
+let lobbyMenuActionDisconnect: Int32 = 2
 
 func readLobbySettings() -> (frameRate: Int, autoSpectate: Bool, hideHud: Bool, vsync: Bool)? {
     var frameRate: Int32 = 0
@@ -117,7 +119,8 @@ func lobbyResolvedLanguageFile(selection: String) -> String {
 
 func applyLobbySettings(frameRate: Int, autoSpectate: Bool, hideHud: Bool, vsync: Bool) {
     let defaults = UserDefaults.standard
-    // SeedLobbySettings reads these keys on cold start; persist every change.
+    // UserDefaults is the cold-start persistence mirror (same role as Android
+    // SharedPreferences); the ABI settings snapshot stays the runtime truth.
     defaults.set(frameRate, forKey: "frameRate")
     defaults.set(autoSpectate, forKey: "autoSpectate")
     defaults.set(hideHud, forKey: "hideHud")
@@ -344,7 +347,7 @@ final class LobbySession: ObservableObject {
                 }
                 if Date().timeIntervalSince(lastProgress) >= 15 {
                     self.timedOut = true
-                    DDNetIosMenuAction(2)
+                    DDNetIosMenuAction(lobbyMenuActionDisconnect)
                     return
                 }
             }
@@ -579,6 +582,34 @@ func lobbyViewData() throws -> Data {
         }
     }
     throw URLError(.cannotParseResponse)
+}
+
+func lobbyPlayerSearchData(_ query: String) throws -> Data {
+    for _ in 0..<3 {
+        var length: Int32 = 0
+        guard query.withCString({ DDNetLobbyPlayerSearchJson($0, nil, 0, &length) }) == 0, length > 0 else {
+            throw URLError(.cannotParseResponse)
+        }
+        let capacity = Int(length) + 65536
+        var buffer = [CChar](repeating: 0, count: capacity)
+        let status = query.withCString { queryPointer in
+            buffer.withUnsafeMutableBufferPointer { pointer in
+                DDNetLobbyPlayerSearchJson(queryPointer, pointer.baseAddress, Int32(capacity), &length)
+            }
+        }
+        if status == 0 {
+            return Data(bytes: buffer, count: Int(length))
+        }
+    }
+    throw URLError(.cannotParseResponse)
+}
+
+func searchLobbyPlayers(_ query: String) -> [Server] {
+    guard let data = try? lobbyPlayerSearchData(query) else { return [] }
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    guard let view = try? decoder.decode(LobbyView.self, from: data) else { return [] }
+    return lobbyViewServers(view)
 }
 
 func setLobbyQuery(_ fields: [String: Any]) {
