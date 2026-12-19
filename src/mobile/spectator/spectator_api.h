@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define QM_SPECTATOR_ABI_VERSION 5u
+#define QM_SPECTATOR_ABI_VERSION 6u
 
 typedef struct QmSpectator QmSpectator;
 typedef struct QmSpectatorPingRequest QmSpectatorPingRequest;

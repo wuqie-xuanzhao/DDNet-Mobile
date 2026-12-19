@@ -23,6 +23,9 @@ class LobbyParsingTest {
 					"game_type": "DDraceNetwork",
 					"community": "ddnet",
 					"location": "eu",
+					"display_name": "DDNet 测试服",
+					"region_code": "eu",
+					"region_label": "欧洲",
 					"map_difficulty": "高阶 ★★★★☆",
 					"players": 2,
 					"max_players": 16,
@@ -81,6 +84,9 @@ class LobbyParsingTest {
 		assertEquals("TestMap", first.mapName)
 		assertEquals("ddnet", first.communityId)
 		assertEquals("eu", first.location)
+		assertEquals("DDNet 测试服", first.displayName)
+		assertEquals("eu", first.regionCode)
+		assertEquals("欧洲", first.regionLabel)
 		assertEquals("高阶 ★★★★☆", first.mapDifficultyLabel)
 		assertEquals(2, first.players)
 		assertEquals(16, first.maxPlayers)
@@ -152,16 +158,7 @@ class LobbyParsingTest {
 	}
 
 	@Test
-	fun formatsServerLocationsAndOmitsNullPingsInQuery() {
-		assertEquals("中国", formatServerLocation("as:cn"))
-		assertEquals("德国", formatServerLocation("eu:de"))
-		assertEquals("新加坡", formatServerLocation("SG"))
-		assertEquals("泰国", formatServerLocation("as:th"))
-		assertEquals("俄罗斯", formatServerLocation("eu:ru"))
-		assertEquals("美国", formatServerLocation("na:us"))
-		assertEquals("欧洲", formatServerLocation("eu"))
-		assertEquals("", formatServerLocation("  "))
-
+	fun omitsNullPingsInQuery() {
 		val query = LobbyRepository.buildLobbyQueryJson(
 			serverSearch = "",
 			serverCommunity = "all",

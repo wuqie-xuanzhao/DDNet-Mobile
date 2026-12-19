@@ -26,7 +26,7 @@
 #include <utility>
 #include <vector>
 
-static_assert(QM_SPECTATOR_ABI_VERSION == 5, "The mobile spectator C ABI version must be bumped deliberately");
+static_assert(QM_SPECTATOR_ABI_VERSION == 6, "The mobile spectator C ABI version must be bumped deliberately");
 
 namespace
 {
@@ -806,7 +806,7 @@ TEST(MobileSpectator, AbiVersionAndSettingsApplyRoundTrip)
 	QmSpectatorVersion Version{};
 	Version.struct_size = sizeof(Version);
 	ASSERT_EQ(qm_spectator_get_version(&Version), QM_SPECTATOR_STATUS_OK);
-	EXPECT_EQ(Version.abi_version, 5u);
+	EXPECT_EQ(Version.abi_version, 6u);
 	EXPECT_EQ(qm_spectator_get_version(nullptr), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
 
 	QmSpectator *pHandle = nullptr;

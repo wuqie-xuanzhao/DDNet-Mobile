@@ -65,7 +65,7 @@ internal object SpectatorNative {
 	const val FRIEND_PROFILE_FLAG_HAS_COLOR_FEET = 2
 
 	// Must match QM_SPECTATOR_ABI_VERSION in spectator_api.h.
-	private const val EXPECTED_ABI_VERSION = 5
+	private const val EXPECTED_ABI_VERSION = 6
 
 	init {
 		System.loadLibrary("DDNet")

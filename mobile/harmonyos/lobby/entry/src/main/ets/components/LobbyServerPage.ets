@@ -84,6 +84,9 @@ export struct LobbyServerPage {
         return false;
       }
     }
+    if (this.occupied && server.players <= 0) {
+      return false;
+    }
     if (this.selectedMode.length > 0) {
       const modes = this.selectedMode.split(',').map((mode: string) => mode.trim().toLowerCase())
         .filter((mode: string) => mode.length > 0);

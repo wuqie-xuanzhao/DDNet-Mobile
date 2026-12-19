@@ -4,9 +4,9 @@ import UniformTypeIdentifiers
 
 // Settings, ping and session organisation all go through the C ABI bridges
 // in EngineBridge.h; Swift only renders and forwards user intent.
-// Literals below mirror spectator_api.h (QM_SPECTATOR_ABI_VERSION = 5,
+// Literals below mirror spectator_api.h (QM_SPECTATOR_ABI_VERSION = 6,
 // PING states 0...4).
-let lobbyAbiExpectedVersion: Int32 = 5
+let lobbyAbiExpectedVersion: Int32 = 6
 
 func readLobbySettings() -> (frameRate: Int, autoSpectate: Bool, hideHud: Bool, vsync: Bool)? {
     var frameRate: Int32 = 0

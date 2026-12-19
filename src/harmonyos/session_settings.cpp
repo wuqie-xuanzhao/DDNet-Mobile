@@ -23,14 +23,10 @@ napi_value NormalizeServerAddress(napi_env Env, napi_callback_info Info)
 		return nullptr;
 	}
 	std::string Input;
-	if(!HarmonyGetStringArgument(Env, aArguments[0], &Input, 512))
-	{
-		napi_throw_range_error(Env, nullptr, "server address is too large");
-		return nullptr;
-	}
 	char aOut[512];
 	std::string Result;
-	if(qm_spectator_normalize_server_address(Input.c_str(), aOut, sizeof(aOut)) == QM_SPECTATOR_STATUS_OK)
+	if(HarmonyGetStringArgument(Env, aArguments[0], &Input, 512) &&
+		qm_spectator_normalize_server_address(Input.c_str(), aOut, sizeof(aOut)) == QM_SPECTATOR_STATUS_OK)
 	{
 		Result = aOut;
 	}
