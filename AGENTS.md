@@ -223,7 +223,7 @@ iOS：
 - [x] 三端检查 GitHub Releases；Android 应用内下载校验安装，HarmonyOS/iOS 打开发布页。
 - [x] 版本统一为 `0.4.0`：Android/HarmonyOS 构建脚本、HarmonyOS `app.json5`、iOS `CFBundleShortVersionString` 均以 0.4 为默认值，tag 构建覆盖为 tag 版本。
 - [x] 已验证（0.4）：C++ `MobileSpectator.*` 30/30；Android arm64-v8a Debug 构建、JUnit 与 APK 校验（versionName 0.4.0）；HarmonyOS Debug HAP 构建、平板安装、五页大厅、好友搜索、工坊搜索、RCON 保存/重启读取（Asset Store）；iOS 模拟器 Debug 构建、大厅启动与 0.4.0 版本。
-- [ ] 0.4 正式发布验收：Android/HarmonyOS/iOS 发行签名、真机关键路径与覆盖安装。
+- [ ] 0.4 正式发布验收：Android/HarmonyOS/iOS 发行签名、真机关键路径与覆盖安装。清单见 `docs/0.4-正式发布清单.md`。
 
 ### Android 真机反馈后续
 
@@ -362,4 +362,4 @@ iOS：
 - [x] Android M7 更新通道、镜像、完整 APK 校验与安装入口。模拟器已识别 GitHub 预览版。
 - [ ] M7 发布验收：下载校验闭环、发行签名覆盖安装和真机门禁。
 - [x] HarmonyOS / iOS 0.4 架构对齐：五页大厅、C ABI v6、在线玩家搜索、地址归一化、工坊目录查询、RCON 安全存储与更新检查入口。
-- [ ] 0.4 正式发布验收：三端发行签名、真机关键路径、覆盖安装与预发布转正式。
+- [ ] 0.4 正式发布验收：三端发行签名、真机关键路径、覆盖安装与预发布转正式。清单见 `docs/0.4-正式发布清单.md`。

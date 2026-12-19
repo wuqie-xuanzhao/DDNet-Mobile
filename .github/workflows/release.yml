@@ -139,6 +139,15 @@ jobs:
       - name: Build HAP
         shell: pwsh
         run: |
+          $formal = $false
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^v(\d+)\.(\d+)(\.\d+)?$') {
+            $major = [int]$Matches[1]
+            $minor = [int]$Matches[2]
+            $formal = $major -gt 0 -or ($major -eq 0 -and $minor -ge 4)
+          }
+          if ($formal -and $env:HAS_HARMONY_SIGNING -ne 'true') {
+            throw "HarmonyOS signing secrets are required for 0.4+ formal releases."
+          }
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME.StartsWith('v')) {
             $versionName = $env:GITHUB_REF_NAME.Substring(1)
             $env:DDNET_VERSION_NAME = $versionName
@@ -200,6 +209,14 @@ jobs:
           DDNET_VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || '0.4.0' }}
         run: |
           set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE:-}" == tag && "${GITHUB_REF_NAME:-}" =~ ^v([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]]; then
+            major="${BASH_REMATCH[1]}"
+            minor="${BASH_REMATCH[2]}"
+            if { [ "$major" -gt 0 ] || { [ "$major" -eq 0 ] && [ "$minor" -ge 4 ]; }; } && [ "${HAS_IOS_SIGNING}" != "true" ]; then
+              echo "iOS signing secrets are required for 0.4+ formal releases."
+              exit 1
+            fi
+          fi
           bash scripts/ios/cmake_ios.sh device DDNet org.ddnet.client Release build-ios-device
 
       - name: Package IPA
