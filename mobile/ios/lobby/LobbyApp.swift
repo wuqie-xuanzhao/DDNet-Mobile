@@ -67,10 +67,9 @@ func lobbyDidReturn(_ controller: UnsafeMutableRawPointer, _ error: UnsafePointe
 }
 
 struct LobbyTabs: View {
-    private enum Tab { case servers, friends, community, demos }
+    private enum Tab { case servers, friends, demos, admin, settings }
 
     @State private var selectedTab = Tab.servers
-    @State private var settings = false
     @State private var servers: [Server] = []
     @State private var directoryLoaded = false
     @State private var selectedCommunity = ""
@@ -78,49 +77,33 @@ struct LobbyTabs: View {
     @State private var communitySummaries: [CommunitySummary] = []
 
     var body: some View {
+        // 与 Android 信息架构一致：服务器/好友/回放/管理/设置五页；
+        // 社区筛选收进服务器页筛选面板，不再单设一页。
         TabView(selection: $selectedTab) {
             NavigationStack {
                 ServerBrowser(servers: $servers, loaded: $directoryLoaded, community: $selectedCommunity,
                               search: $serverSearch, communities: $communitySummaries)
-                    .toolbar {
-                        Button("设置", systemImage: "gearshape") { settings = true }
-                            .labelStyle(.iconOnly)
-                    }
             }
             .tabItem { Label("服务器", systemImage: "server.rack") }
             .tag(Tab.servers)
 
             NavigationStack {
-                FriendList(servers: servers, directoryLoaded: directoryLoaded, settings: $settings)
+                FriendList(servers: servers, directoryLoaded: directoryLoaded)
             }
                 .tabItem { Label("好友", systemImage: "person.2") }
                 .tag(Tab.friends)
 
-            NavigationStack {
-                List(communitySummaries) { community in
-                    Button {
-                        serverSearch = ""
-                        selectedCommunity = community.id
-                        selectedTab = .servers
-                    } label: {
-                        LabeledContent(community.name, value: "\(community.servers) 服 · \(community.players) 人")
-                    }
-                }
-                .navigationTitle("社区")
-                .toolbar {
-                    Button("设置", systemImage: "gearshape") { settings = true }
-                        .labelStyle(.iconOnly)
-                }
-            }
-            .tabItem { Label("社区", systemImage: "square.grid.2x2") }
-            .tag(Tab.community)
-
-            NavigationStack { DemoLibrary(settings: $settings) }
+            NavigationStack { DemoLibrary() }
                 .tabItem { Label("回放", systemImage: "play.rectangle") }
                 .tag(Tab.demos)
-        }
-        .sheet(isPresented: $settings) {
+
+            RconView(initialAddress: "", showClose: false, stopOnDisappear: false) {}
+                .tabItem { Label("管理", systemImage: "wrench.and.screwdriver") }
+                .tag(Tab.admin)
+
             NavigationStack { LobbySettings(clearPings: { _ = DDNetLobbyClearPings() }) }
+                .tabItem { Label("设置", systemImage: "gearshape") }
+                .tag(Tab.settings)
         }
         .task {
             guard let tab = ProcessInfo.processInfo.environment["QM_TEST_TAB"] else { return }
@@ -128,461 +111,13 @@ struct LobbyTabs: View {
             try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
             switch tab {
             case "friends": selectedTab = .friends
-            case "community": selectedTab = .community
             case "demos": selectedTab = .demos
-            case "settings": settings = true
+            case "admin": selectedTab = .admin
+            case "settings": selectedTab = .settings
             default: break
             }
         }
     }
-}
-
-private struct ServerBrowser: View {
-    @EnvironmentObject private var session: LobbySession
-    @Binding var servers: [Server]
-    @State private var error = false
-    @State private var loading = false
-    @Binding var loaded: Bool
-    @AppStorage("occupiedOnly") private var occupiedOnly = true
-    @AppStorage("sortByPing") private var sortByPing = false
-    @AppStorage("pingCacheRevision") private var pingCacheRevision = 0
-    @AppStorage("serverCountry") private var serverCountry = ""
-    @AppStorage("serverMode") private var serverMode = ""
-    @AppStorage("pinnedFilters") private var pinnedCsv = ""
-    @State private var filterOpen = false
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Binding var community: String
-    @Binding var search: String
-    @Binding var communities: [CommunitySummary]
-    @State private var displayed: [Server] = []
-    @State private var lastServerRevision: UInt64?
-    @State private var lastViewRevision: UInt64?
-    @State private var lastPingRevision: UInt64 = 0
-    @State private var lastViewFingerprint = ""
-
-    private var viewFingerprint: String {
-        [search, community, serverCountry, serverMode, String(occupiedOnly), String(sortByPing), String(pingCacheRevision)].joined(separator: "|")
-    }
-
-    private func refreshView(forcePingUpdate: Bool = false) {
-        setLobbyQuery([
-            "server_search": search,
-            "server_community": community,
-            "server_country": serverCountry,
-            "server_mode": serverMode,
-            "only_non_empty": occupiedOnly,
-            "include_clients": false,
-            "server_sort": sortByPing ? "ping" : "players",
-        ])
-        let fingerprint = viewFingerprint
-        if !forcePingUpdate, lastViewFingerprint == fingerprint, let revision = lastViewRevision,
-           let current = lobbyFullRevision(), current.serverRevision == revision, current.pingRevision == lastPingRevision {
-            return
-        }
-        if let view = fetchLobbyView() {
-            displayed = lobbyViewServers(view)
-            lastViewRevision = view.revision
-            if let current = lobbyFullRevision() {
-                lastPingRevision = current.pingRevision
-            }
-            lastViewFingerprint = fingerprint
-        }
-    }
-
-    private var pinnedKeys: [String] {
-        pinnedCsv.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
-    }
-
-    private func togglePin(_ key: String) {
-        var keys = pinnedKeys
-        if let index = keys.firstIndex(of: key) {
-            keys.remove(at: index)
-        } else {
-            keys.append(key)
-        }
-        pinnedCsv = keys.joined(separator: "\n")
-    }
-
-    private static func countryLabel(_ code: String) -> String {
-        let known: [String: String] = [
-            "cn": "中国", "hk": "香港", "tw": "台湾", "mo": "澳门", "jp": "日本", "kr": "韩国", "sg": "新加坡",
-            "de": "德国", "fr": "法国", "nl": "荷兰", "fi": "芬兰", "pl": "波兰", "ru": "俄罗斯", "tr": "土耳其",
-            "gb": "英国", "uk": "英国", "us": "美国", "ca": "加拿大", "br": "巴西", "cl": "智利", "ar": "阿根廷",
-            "au": "澳大利亚", "za": "南非", "ua": "乌克兰", "se": "瑞典", "es": "西班牙", "it": "意大利",
-            "cz": "捷克", "at": "奥地利", "ch": "瑞士", "be": "比利时", "dk": "丹麦", "no": "挪威",
-            "eu": "欧洲", "as": "亚洲", "na": "北美洲", "sa": "南美洲", "af": "非洲", "oc": "大洋洲",
-        ]
-        if let label = known[code] { return label }
-        if code.count == 2 {
-            return Locale(identifier: "zh_CN").localizedString(forRegionCode: code.uppercased()) ?? code.uppercased()
-        }
-        return code.uppercased()
-    }
-
-    private var countryOptions: [CountryOption] {
-        var byLabel: [String: Set<String>] = [:]
-        var counts: [String: Int] = [:]
-        var unknownCodes = Set<String>()
-        for server in servers {
-            let raw = server.location.trimmingCharacters(in: .whitespaces)
-            let code = (raw.split(separator: ":").last.map(String.init) ?? raw).lowercased()
-            if code.isEmpty {
-                unknownCodes.insert("__unknown__")
-                continue
-            }
-            let label = Self.countryLabel(code)
-            if label == code.uppercased() {
-                unknownCodes.insert(code)
-                continue
-            }
-            byLabel[label, default: []].insert(code)
-            counts[label, default: 0] += 1
-        }
-        var options = byLabel.map { CountryOption(label: $0.key, codes: $0.value.sorted().joined(separator: ",")) }
-            .sorted { (counts[$0.label] ?? 0) > (counts[$1.label] ?? 0) }
-        if !unknownCodes.isEmpty {
-            options.append(CountryOption(label: "未知", codes: unknownCodes.sorted().joined(separator: ",")))
-        }
-        return options
-    }
-
-    private var modeOptions: [String] {
-        var counts: [String: Int] = [:]
-        var display: [String: String] = [:]
-        for server in servers {
-            let trimmed = server.mode.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty { continue }
-            let key = trimmed.lowercased()
-            counts[key, default: 0] += 1
-            display[key] = trimmed
-        }
-        return counts.sorted { $0.value > $1.value }.prefix(8).compactMap { display[$0.key] }
-    }
-
-    private func toggleCountryCodes(_ codesCsv: String) {
-        let codes = codesCsv.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        var current = Set(serverCountry.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
-        if codes.allSatisfy({ current.contains($0) }) {
-            codes.forEach { current.remove($0) }
-        } else {
-            codes.forEach { current.insert($0) }
-        }
-        serverCountry = current.sorted().joined(separator: ",")
-        refreshView()
-    }
-
-    private func toggleModeType(_ type: String) {
-        var current = Set(serverMode.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
-        if current.contains(type) {
-            current.remove(type)
-        } else {
-            current.insert(type)
-        }
-        serverMode = current.joined(separator: ",")
-        refreshView()
-    }
-
-    private var pinnedChips: [PinnedChipInfo] {
-        let countrySelected = Set(serverCountry.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
-        let modeSelected = Set(serverMode.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
-        return pinnedKeys.compactMap { key in
-            if key.hasPrefix("community:") {
-                let id = String(key.dropFirst("community:".count))
-                let name = communities.first { $0.id == id }?.name ?? id
-                return PinnedChipInfo(key: key, label: name, selected: community == id)
-            }
-            if key.hasPrefix("country:") {
-                let codes = String(key.dropFirst("country:".count))
-                let label = countryOptions.first { $0.codes == codes }?.label ?? codes
-                let selected = codes.split(separator: ",").allSatisfy { countrySelected.contains(String($0).trimmingCharacters(in: .whitespaces)) }
-                return PinnedChipInfo(key: key, label: label, selected: selected)
-            }
-            if key.hasPrefix("mode:") {
-                let type = String(key.dropFirst("mode:".count))
-                return PinnedChipInfo(key: key, label: type, selected: modeSelected.contains(type))
-            }
-            return nil
-        }
-    }
-
-    private func handlePinnedChip(_ key: String) {
-        if key.hasPrefix("community:") {
-            let id = String(key.dropFirst("community:".count))
-            community = community == id ? "" : id
-            refreshView()
-        } else if key.hasPrefix("country:") {
-            toggleCountryCodes(String(key.dropFirst("country:".count)))
-        } else if key.hasPrefix("mode:") {
-            toggleModeType(String(key.dropFirst("mode:".count)))
-        }
-    }
-
-    @ViewBuilder
-    private func serverRow(_ server: Server) -> some View {
-        NavigationLink(value: server) {
-            LabeledContent {
-                VStack(alignment: .trailing) {
-                    Text(server.capacity > 0 ? "\(server.players)/\(server.capacity)" : "\(server.players)")
-                        .accessibilityLabel("\(server.players) 位玩家")
-                    if server.pingMs >= 0 {
-                        Text("\(server.pingMs) ms").font(.caption).foregroundStyle(.secondary)
-                    } else if server.pingMs == -1 {
-                        Text("—").font(.caption).foregroundStyle(.secondary)
-                    }
-                }.monospacedDigit()
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(server.name).font(.headline)
-                    Text([server.map, server.mapDifficulty, server.mode].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-
-    var body: some View {
-        let addresses = Array(Set(displayed.prefix(80).map(\.pingAddress))).sorted()
-        Group {
-            if horizontalSizeClass == .regular {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                        ForEach(displayed) { server in
-                            serverRow(server)
-                                .padding(12)
-                                .background(Color(.secondarySystemBackground))
-                                .clipShape(RoundedRectangle(cornerRadius: 16))
-                        }
-                    }
-                    .padding(12)
-                }
-            } else {
-                List {
-                    HStack {
-                        Picker("社区", selection: $community) {
-                            Text("全部社区").tag("")
-                            ForEach(communities) { item in Text(item.name).tag(item.id) }
-                        }.pickerStyle(.menu)
-                        Spacer()
-                        Button { filterOpen = true } label: { Label("筛选", systemImage: "slider.horizontal.3") }
-                    }
-                    if !pinnedKeys.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                ForEach(pinnedChips) { chip in
-                                    Button { handlePinnedChip(chip.key) } label: {
-                                        HStack(spacing: 4) {
-                                            Image(systemName: "star.fill").font(.caption2)
-                                            Text(chip.label).font(.subheadline)
-                                        }
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 6)
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .tint(chip.selected ? Color.accentColor : .secondary)
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
-                    }
-                    ForEach(displayed) { server in
-                        serverRow(server)
-                    }
-                }
-            }
-        }
-        .overlay {
-            if displayed.isEmpty {
-                if loading || (!loaded && !error) {
-                    ProgressView("正在加载服务器")
-                } else if error && servers.isEmpty {
-                    ContentUnavailableView {
-                        Label("加载失败", systemImage: "wifi.exclamationmark")
-                    } description: {
-                        Text("无法获取服务器列表。")
-                    } actions: {
-                        Button("重试") { Task { await reload() } }
-                    }
-                } else {
-                    ContentUnavailableView("没有匹配的服务器", systemImage: "magnifyingglass")
-                        .allowsHitTesting(false)
-                }
-            }
-        }
-        .safeAreaInset(edge: .top) {
-            if error && !servers.isEmpty {
-                Text("刷新失败 · 显示上次结果")
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity).padding(.vertical, 6).background(.bar)
-            }
-        }
-        .navigationTitle("服务器")
-        .searchable(text: $search, prompt: "服务器、地图或模式")
-        .sheet(isPresented: $filterOpen) {
-            ServerFilterSheet(
-                communities: communities,
-                countryOptions: countryOptions,
-                modeOptions: modeOptions,
-                initialCountry: serverCountry,
-                initialMode: serverMode,
-                initialCommunity: community,
-                occupiedOnly: $occupiedOnly,
-                pinnedKeys: pinnedKeys,
-                onTogglePin: { togglePin($0) },
-                onCommit: { newCommunity, newCountry, newMode in
-                    community = newCommunity
-                    serverCountry = newCountry
-                    serverMode = newMode
-                    refreshView()
-                }
-            )
-            .presentationDetents([.medium, .large])
-        }
-        .refreshable { await reload() }
-        .task { if !loaded { await reload() } }
-        .task(id: [String(pingCacheRevision)] + addresses) {
-            if !addresses.isEmpty { setLobbyPingTargets(addresses) }
-            while !Task.isCancelled {
-                if let current = lobbyFullRevision(), current.pingRevision != lastPingRevision {
-                    refreshView(forcePingUpdate: true)
-                }
-                try? await Task.sleep(nanoseconds: 450_000_000)
-            }
-        }
-        .onChange(of: search) { _, _ in refreshView() }
-        .onChange(of: community) { _, _ in refreshView() }
-        .onChange(of: serverCountry) { _, _ in refreshView() }
-        .onChange(of: serverMode) { _, _ in refreshView() }
-        .onChange(of: occupiedOnly) { _, _ in refreshView() }
-        .onChange(of: sortByPing) { _, _ in _ = DDNetLobbyResort(); refreshView(forcePingUpdate: true) }
-        .navigationDestination(for: Server.self) { server in
-            List {
-                Section("服务器") {
-                    LabeledContent("地图", value: server.map.isEmpty ? "未知" : server.map)
-                    if !server.mapDifficulty.isEmpty {
-                        LabeledContent("难度", value: server.mapDifficulty)
-                    }
-                    LabeledContent("模式", value: server.mode.isEmpty ? "未知" : server.mode)
-                    LabeledContent("在线", value: "\(server.players)")
-                    LabeledContent("社区", value: communities.first { $0.id == server.community }?.name ?? server.community)
-                    if !server.location.isEmpty {
-                        LabeledContent("地区", value: server.location)
-                    }
-                    if server.flags & 1 != 0 {
-                        LabeledContent("密码", value: "需要")
-                    }
-                    if server.pingMs >= 0 {
-                        LabeledContent("延迟", value: "\(server.pingMs) ms")
-                    } else if server.pingMs == -1 {
-                        LabeledContent("延迟", value: "—")
-                    }
-                }
-                Section {
-                    Button("进入服务器", systemImage: "play.fill") { session.start(server: server.id) }
-                    ShareLink(item: server.id) { Label("分享服务器地址", systemImage: "square.and.arrow.up") }
-                }
-            }
-            .navigationTitle(server.name)
-            .navigationBarTitleDisplayMode(.inline)
-        }
-    }
-
-    @MainActor
-    private func applySnapshot(_ data: Data) -> Bool {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard let entries = try? decoder.decode(LobbySnapshot.self, from: data), !entries.loading else {
-            return false
-        }
-        communities = (entries.communities ?? []).map {
-            CommunitySummary(id: $0.id, name: $0.name, servers: $0.servers, players: $0.players)
-        }
-        servers = (entries.servers ?? []).compactMap { entry in
-            let connect = entry.connectAddress.isEmpty ? entry.address : entry.connectAddress
-            guard !entry.name.isEmpty, !entry.address.isEmpty else { return nil }
-            return Server(id: connect, name: entry.name, map: entry.map,
-                          mode: entry.gameType, players: max(0, entry.players),
-                          capacity: max(0, entry.maxPlayers),
-                          clients: (entry.clients ?? []).compactMap { player in
-                              guard !player.name.isEmpty else { return nil }
-                              return ServerClient(name: player.name, clan: player.clan,
-                                                  skinName: player.skin ?? "",
-                                                  colorBody: player.colorBody,
-                                                  colorFeet: player.colorFeet)
-                          }, community: entry.community.isEmpty ? "other" : entry.community,
-                          pingAddress: entry.address,
-                          flags: entry.flags ?? 0, location: entry.location ?? "",
-                          mapDifficulty: entry.mapDifficulty ?? "")
-        }
-        guard !servers.isEmpty else { return false }
-        if !community.isEmpty && !servers.contains(where: { $0.community == community }) { community = "" }
-        error = false
-        loaded = true
-        refreshView()
-        return true
-    }
-
-    @MainActor
-    private func reload() async {
-        if !loaded, let cachedData = try? lobbySnapshotData() {
-            _ = applySnapshot(cachedData)
-        }
-        guard !loading, DDNetLobbyServerRefresh() == 0 else { return }
-        loading = true
-        defer { loading = false }
-        do {
-            let deadline = Date().addingTimeInterval(30)
-            while Date() < deadline {
-                let data = try lobbySnapshotData()
-                let decoder = JSONDecoder()
-                decoder.keyDecodingStrategy = .convertFromSnakeCase
-                let entries = try decoder.decode(LobbySnapshot.self, from: data)
-                // Revision short-circuit: still exit polling on loading, but
-                // skip rebuilding the list when the data revision is unchanged.
-                if let revision = entries.revision, revision == lastServerRevision, !servers.isEmpty {
-                    loaded = true
-                    error = false
-                    return
-                }
-                lastServerRevision = entries.revision
-                guard !entries.loading else {
-                    try await Task.sleep(nanoseconds: 150_000_000)
-                    continue
-                }
-                guard applySnapshot(data) else { throw URLError(.zeroByteResource) }
-                return
-            }
-            throw URLError(.timedOut)
-        } catch {
-            if !Task.isCancelled { self.error = true }
-        }
-    }
-}
-
-private enum SettingsSheetKind: Identifiable {
-    case workshop
-    case log
-    case changelog
-    case license
-    case thirdparty
-    var id: String {
-        switch self {
-        case .workshop: return "workshop"
-        case .log: return "log"
-        case .changelog: return "changelog"
-        case .license: return "license"
-        case .thirdparty: return "thirdparty"
-        }
-    }
-}
-
-private func attributedMarkdown(_ source: String) -> AttributedString {
-    var options = AttributedString.MarkdownParsingOptions()
-    options.interpretedSyntax = .inlineOnlyPreservingWhitespace
-    return (try? AttributedString(markdown: source, options: options)) ?? AttributedString(source)
-}
-
-private func changelogBodyAttributed(_ item: ReleaseNoteItem) -> AttributedString {
-    attributedMarkdown(item.body.isEmpty ? "暂无更新说明" : item.body)
 }
 
 private struct StorageRowItem: Identifiable {
@@ -591,7 +126,7 @@ private struct StorageRowItem: Identifiable {
     var id: String { label }
 }
 
-private struct ReleaseNoteItem: Decodable, Identifiable {
+struct ReleaseNoteItem: Decodable, Identifiable {
     let tag: String
     let publishedAt: String
     let body: String
@@ -609,7 +144,6 @@ private struct ReleaseNoteItem: Decodable, Identifiable {
 }
 
 private struct LobbySettings: View {
-    @Environment(\.dismiss) private var dismiss
     let clearPings: () -> Void
     @AppStorage("appearance") private var appearance = 0
     @AppStorage("occupiedOnly") private var occupiedOnly = true
@@ -639,7 +173,7 @@ private struct LobbySettings: View {
     @State private var soundImportPresented = false
     @State private var soundError = ""
     @AppStorage("autoDemoRecord") private var autoDemoRecord = true
-    @AppStorage("autoDemoMax") private var autoDemoMax = 10
+    @AppStorage("autoDemoMax") private var autoDemoMax = 20
     @AppStorage("gameFps") private var gameShowFps = false
     @AppStorage("gameNameplates") private var gameNameplates = true
     @AppStorage("gameClan") private var gameNameplatesClan = false
@@ -1031,7 +565,7 @@ private struct LobbySettings: View {
             }
             Section("服务器") {
                 Toggle("只显示有玩家的服务器", isOn: $occupiedOnly)
-                Toggle("按 Ping 排序", isOn: $sortByPing)
+                Text("排序在服务器页的排序菜单中选择").font(.caption).foregroundStyle(.secondary)
             }
             Section("存储与缓存") {
                 if storageRows.isEmpty {
@@ -1087,7 +621,6 @@ private struct LobbySettings: View {
         }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         .sheet(item: $settingsSheet) { kind in
             switch kind {
             case .workshop:
@@ -1260,9 +793,169 @@ private struct WsLocalEntry: Decodable, Identifiable {
     let author: String
     let source: String
     let hash: String
+    let file: String
+    let preview: String
     let size: Int
     let updatedAt: Int
     let active: Bool
+}
+
+// 与 Android/HarmonyOS 同口径的路径解析：目录预览走缓存路径（未就绪为空串需轮询），
+// 本地资源走 ABI 的 local_path（kind 1 预览优先、0 本体）。
+private func lobbyPathString(_ call: (UnsafeMutablePointer<CChar>?, Int32, UnsafeMutablePointer<Int32>?) -> Int32) -> String {
+    var length: Int32 = 0
+    guard call(nil, 0, &length) == 0, length > 0 else { return "" }
+    var buffer = [CChar](repeating: 0, count: Int(length) + 1)
+    let status = buffer.withUnsafeMutableBufferPointer { call($0.baseAddress, Int32(buffer.count), &length) }
+    guard status == 0, length > 0 else { return "" }
+    return String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+}
+
+private func lobbyCatalogPreviewPath(hash: String, url: String) -> String {
+    lobbyPathString { DDNetLobbyResourcePreviewPath(hash, url, $0, $1, $2) }
+}
+
+private func lobbyLocalResourcePath(slot: Int, id: String, kind: Int32) -> String {
+    lobbyPathString { DDNetLobbyResourceLocalPath(Int32(slot), id, kind, $0, $1, $2) }
+}
+
+private func lobbyLoadImage(at path: String) -> UIImage? {
+    guard !path.isEmpty else { return nil }
+    return UIImage(contentsOfFile: path)
+}
+
+// 灯箱目标：目录条目（可下载/已下载时可应用或回滚）与本地条目，与 Android LightboxTarget 对齐。
+private enum LobbyLightboxTarget: Identifiable {
+    case catalog(WsCatalogEntry, local: WsLocalEntry?)
+    case local(WsLocalEntry)
+    var id: String {
+        switch self {
+        case let .catalog(entry, _): return "catalog-\(entry.key)"
+        case let .local(entry): return "local-\(entry.id)"
+        }
+    }
+}
+
+private struct LobbyWorkshopPreview: View {
+    let title: String
+    let subtitle: String
+    let path: String
+    let actionTitle: String?
+    let onAction: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    @State private var image: UIImage?
+    @State private var loaded = false
+    @State private var backdrop = 0 // 0 棋盘格 / 1 深 / 2 浅
+    @State private var scale: CGFloat = 1
+    @State private var lastScale: CGFloat = 1
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button { dismiss() } label: { Image(systemName: "xmark") }
+                    .accessibilityLabel("关闭预览")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline).lineLimit(1)
+                    Text("\(subtitle) · 双指缩放或双击放大")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                if scale != 1 {
+                    Button("1:1") { scale = 1; lastScale = 1 }
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            ZStack {
+                backdropView
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .scaleEffect(scale)
+                        .gesture(
+                            MagnificationGesture()
+                                .onChanged { value in scale = min(max(lastScale * value, 1), 5) }
+                                .onEnded { _ in lastScale = scale }
+                        )
+                        .onTapGesture(count: 2) {
+                            if scale > 1.2 { scale = 1; lastScale = 1 } else { scale = 2.5; lastScale = 2.5 }
+                        }
+                } else {
+                    Text(loaded ? "无法显示预览" : "正在加载高清预览…").foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            HStack(spacing: 8) {
+                Picker("背景", selection: $backdrop) {
+                    Text("棋盘格").tag(0)
+                    Text("深色").tag(1)
+                    Text("浅色").tag(2)
+                }
+                .pickerStyle(.segmented)
+                if let actionTitle, let onAction {
+                    Button(actionTitle) { onAction(); dismiss() }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+            .padding(12)
+        }
+        .task(id: path) {
+            loaded = false
+            image = await Task.detached(priority: .userInitiated) { lobbyLoadImage(at: path) }.value
+            loaded = true
+        }
+    }
+
+    @ViewBuilder
+    private var backdropView: some View {
+        switch backdrop {
+        case 1:
+            Color(red: 0.06, green: 0.07, blue: 0.09)
+        case 2:
+            Color(red: 0.91, green: 0.92, blue: 0.94)
+        default:
+            Canvas { context, size in
+                let cell: CGFloat = 24
+                var y: CGFloat = 0
+                var row = 0
+                while y < size.height {
+                    var x: CGFloat = 0
+                    var col = 0
+                    while x < size.width {
+                        context.fill(Path(CGRect(x: x, y: y, width: cell, height: cell)),
+                                     with: .color((row + col) % 2 == 0 ? Color(white: 0.23) : Color(white: 0.13)))
+                        x += cell; col += 1
+                    }
+                    y += cell; row += 1
+                }
+            }
+        }
+    }
+}
+
+private struct LobbyThumbImage: View {
+    let path: String
+    @State private var image: UIImage?
+    @State private var loaded = false
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground))
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit().padding(3)
+            } else if loaded {
+                Image(systemName: "photo").foregroundStyle(.secondary)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .frame(width: 56, height: 56)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .task(id: path) {
+            image = await Task.detached(priority: .userInitiated) { lobbyLoadImage(at: path) }.value
+            loaded = true
+        }
+    }
 }
 
 private struct WsSlotInfo: Decodable, Identifiable {
@@ -1278,6 +971,92 @@ private struct WsLibrarySnapshot: Decodable {
     let slots: [WsSlotInfo]
 }
 
+private struct LobbyCatalogThumb: View {
+    let hash: String
+    let url: String
+    @State private var image: UIImage?
+    @State private var loaded = false
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground))
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit().padding(3)
+            } else if loaded {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .frame(width: 56, height: 56)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .task(id: hash) {
+            var path = ""
+            for _ in 0..<14 {
+                path = lobbyCatalogPreviewPath(hash: hash, url: url)
+                if !path.isEmpty { break }
+                try? await Task.sleep(nanoseconds: 600_000_000)
+            }
+            image = await Task.detached(priority: .userInitiated) { lobbyLoadImage(at: path) }.value
+            loaded = true
+        }
+    }
+}
+
+private struct LobbyCatalogLightbox: View {
+    let entry: WsCatalogEntry
+    let local: WsLocalEntry?
+    let slotIndex: Int
+    let previewPath: () async -> String
+    let onAction: (Int32) -> Void
+    @State private var path: String?
+    var body: some View {
+        Group {
+            if let path {
+                LobbyWorkshopPreview(
+                    title: entry.name,
+                    subtitle: "\(entry.author.isEmpty ? "" : entry.author + " · ")下载 \(entry.downloads)",
+                    path: path,
+                    actionTitle: local == nil ? "下载到本地库" : local!.active ? "回滚" : "应用",
+                    onAction: {
+                        if let local {
+                            onAction(local.active
+                                ? DDNetLobbyResourceClearPointer(Int32(slotIndex))
+                                : DDNetLobbyResourceApply(Int32(slotIndex), local.id))
+                        } else {
+                            onAction(DDNetLobbyResourceDownload(entry.hash))
+                        }
+                    })
+            } else {
+                VStack(spacing: 12) {
+                    ProgressView()
+                    Text("正在加载高清预览…").foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task { path = await previewPath() }
+    }
+}
+
+private struct LobbyLocalLightbox: View {
+    let entry: WsLocalEntry
+    let slotIndex: Int
+    let path: String
+    let onAction: (Int32) -> Void
+    var body: some View {
+        LobbyWorkshopPreview(
+            title: entry.name,
+            subtitle: "\(entry.author.isEmpty ? "" : entry.author + " · ")\(entry.source == "workshop" ? "工坊下载" : "本地导入") · \(max(1, entry.size / 1024)) KB",
+            path: path,
+            actionTitle: entry.active ? "回滚" : "应用",
+            onAction: {
+                onAction(entry.active
+                    ? DDNetLobbyResourceClearPointer(Int32(slotIndex))
+                    : DDNetLobbyResourceApply(Int32(slotIndex), entry.id))
+            })
+    }
+}
+
 private struct LobbyWorkshop: View {
     @Environment(\.dismiss) private var dismiss
     @State private var slotIndex = 0
@@ -1288,6 +1067,9 @@ private struct LobbyWorkshop: View {
     @State private var locals: [WsLocalEntry] = []
     @State private var slots: [WsSlotInfo] = []
     @State private var importPresented = false
+    @State private var lightbox: LobbyLightboxTarget?
+    @State private var localThumbPaths: [String: String] = [:]
+    @State private var query = ""
 
     private let fallbackFolders = ["game", "entities", "entity_bg", "hud", "particles", "emoticons", "extras"]
     private let fallbackLabels = ["游戏", "DDNet 实体层", "实体层背景图", "HUD", "粒子", "表情", "其他"]
@@ -1307,7 +1089,11 @@ private struct LobbyWorkshop: View {
     }
 
     private var visibleEntries: [WsCatalogEntry] {
-        let filtered = catalog.filter { $0.folder == currentFolder }
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = catalog.filter {
+            $0.folder == currentFolder
+                && (needle.isEmpty || $0.name.lowercased().contains(needle) || $0.author.lowercased().contains(needle))
+        }
         switch sortIndex {
         case 1:
             return filtered.sorted { $0.author != $1.author ? $0.author < $1.author : $0.name < $1.name }
@@ -1323,6 +1109,28 @@ private struct LobbyWorkshop: View {
               let snapshot = try? JSONDecoder().decode(WsLibrarySnapshot.self, from: data) else { return }
         slots = snapshot.slots
         locals = slots.indices.contains(slotIndex) ? slots[slotIndex].entries : []
+        var paths: [String: String] = [:]
+        for entry in locals {
+            var path = lobbyLocalResourcePath(slot: slotIndex, id: entry.id, kind: 1)
+            if path.isEmpty {
+                path = lobbyLocalResourcePath(slot: slotIndex, id: entry.id, kind: 0)
+            }
+            paths[entry.id] = path
+        }
+        localThumbPaths = paths
+    }
+
+    private func localMatch(for entry: WsCatalogEntry) -> WsLocalEntry? {
+        locals.first { !$0.hash.isEmpty && $0.hash == entry.hash }
+    }
+
+    private func catalogPreviewPath(for entry: WsCatalogEntry) async -> String {
+        for _ in 0..<14 {
+            let path = lobbyCatalogPreviewPath(hash: entry.hash, url: entry.preview)
+            if !path.isEmpty { return path }
+            try? await Task.sleep(nanoseconds: 600_000_000)
+        }
+        return ""
     }
 
     private func pollCatalog() {
@@ -1406,7 +1214,9 @@ private struct LobbyWorkshop: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(locals) { entry in
-                    HStack {
+                    HStack(spacing: 10) {
+                        LobbyThumbImage(path: localThumbPaths[entry.id] ?? "")
+                            .accessibilityLabel("点击放大预览")
                         VStack(alignment: .leading, spacing: 2) {
                             Text(entry.name).lineLimit(1)
                             Text("\(entry.author.isEmpty ? "" : entry.author + " · ")\(entry.source == "workshop" ? "工坊下载" : "本地导入") · \(max(1, entry.size / 1024)) KB\(entry.active ? " · 使用中" : "")")
@@ -1416,9 +1226,13 @@ private struct LobbyWorkshop: View {
                         Spacer()
                         if !entry.active {
                             Button("应用") { workshopAction(DDNetLobbyResourceApply(Int32(slotIndex), entry.id)) }
+                        } else {
+                            Button("回滚") { workshopAction(DDNetLobbyResourceClearPointer(Int32(slotIndex))) }
                         }
                         Button("删除", role: .destructive) { workshopAction(DDNetLobbyResourceDelete(Int32(slotIndex), entry.id)) }
                     }
+                    .contentShape(Rectangle())
+                    .onTapGesture { lightbox = .local(entry) }
                 }
                 HStack {
                     Button("导入文件") { importPresented = true }
@@ -1450,7 +1264,9 @@ private struct LobbyWorkshop: View {
                     Text("暂无目录条目").foregroundStyle(.secondary)
                 }
                 ForEach(visibleEntries) { entry in
-                    HStack {
+                    HStack(spacing: 10) {
+                        LobbyCatalogThumb(hash: entry.hash, url: entry.preview)
+                            .accessibilityLabel("点击放大预览")
                         VStack(alignment: .leading, spacing: 2) {
                             Text(entry.name).lineLimit(1)
                             Text("\(entry.author.isEmpty ? "" : entry.author + " · ")下载 \(entry.downloads)")
@@ -1464,11 +1280,26 @@ private struct LobbyWorkshop: View {
                             Button("下载") { workshopAction(DDNetLobbyResourceDownload(entry.hash)) }
                         }
                     }
+                    .contentShape(Rectangle())
+                    .onTapGesture { lightbox = .catalog(entry, local: localMatch(for: entry)) }
                 }
             }
         }
         .navigationTitle("资源与工坊")
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, prompt: "搜索名称或作者")
+        .sheet(item: $lightbox) { target in
+            switch target {
+            case let .catalog(entry, local):
+                LobbyCatalogLightbox(entry: entry, local: local, slotIndex: slotIndex,
+                                     previewPath: { await catalogPreviewPath(for: entry) },
+                                     onAction: workshopAction)
+            case let .local(entry):
+                LobbyLocalLightbox(entry: entry, slotIndex: slotIndex,
+                                   path: localThumbPaths[entry.id] ?? lobbyLocalResourcePath(slot: slotIndex, id: entry.id, kind: 0),
+                                   onAction: workshopAction)
+            }
+        }
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         .onAppear {
             refreshLocals()

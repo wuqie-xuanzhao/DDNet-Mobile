@@ -21,8 +21,11 @@ int DDNetRconPlayerAt(void *pHandle, int Index, int *pId, char *pName, int NameC
 	char *pAddress, int AddressCapacity, char *pClient, int ClientCapacity, int *pFlags);
 
 void DDNetIosMenuAction(int Action);
+/* 三端通用横屏快捷设置位掩码（1 FPS / 2 静音 / 4 聊天 / 8 禅模式 / 16 隐藏 HUD / 32 垂直同步）。 */
+int DDNetIosQuickSettingsSnapshot(void);
+void DDNetIosSetQuickSetting(int Flag, int Enabled);
 /* 一次取全菜单状态：地址填入缓冲，HUD/垂直同步经出参返回。 */
-int DDNetIosMenuSnapshot(char *pAddress, int AddressCapacity, int *pHideHud, int *pVsync);
+int DDNetIosMenuSnapshot(char *pAddress, int AddressCapacity, int *pHideHud, int *pVsync, char *pInfo, int InfoCapacity);
 
 int DDNetLobbyServerRefresh(void);
 int DDNetLobbyServerSnapshot(char *pOut, int Capacity, int *pLength);
@@ -70,7 +73,13 @@ int DDNetLobbyResourceLibrary(char *pOut, int Capacity, int *pLength);
 int DDNetLobbyResourceDownload(const char *pHash);
 int DDNetLobbyResourceApply(int SlotIndex, const char *pId);
 int DDNetLobbyResourceClearActive(int SlotIndex);
+int DDNetLobbyResourceClearPointer(int SlotIndex);
+int DDNetLobbyResourcePreviewPath(const char *pHash, const char *pUrl, char *pOut, int Capacity, int *pLength);
+int DDNetLobbyResourceLocalPath(int SlotIndex, const char *pId, int Kind, char *pOut, int Capacity, int *pLength);
 int DDNetLobbyResourceDelete(int SlotIndex, const char *pId);
+/* 导入校验（与 Android/HarmonyOS 共用 ABI）：返回 1 合法、0 不合法。 */
+int DDNetLobbyValidateTexture(const void *pData, int Length, int Columns, int Rows, int RequireRgba);
+int DDNetLobbyValidateDemo(const char *pPath);
 int DDNetLobbyResourceImport(int SlotIndex, const char *pSourcePath, const char *pDisplayName);
 
 int DDNetLobbySoundPackImport(const char *pSourcePath);

@@ -99,7 +99,7 @@ static void SeedLobbySettings(QmSpectator *pHandle)
 	NSNumber *pAutoDemo = [pDefaults objectForKey:@"autoDemoRecord"];
 	const bool AutoDemoRecord = pAutoDemo != nil ? [pAutoDemo boolValue] : true;
 	NSNumber *pAutoDemoMax = [pDefaults objectForKey:@"autoDemoMax"];
-	const int32_t AutoDemoMax = pAutoDemoMax != nil ? static_cast<int32_t>([pAutoDemoMax integerValue]) : 10;
+	const int32_t AutoDemoMax = pAutoDemoMax != nil ? static_cast<int32_t>([pAutoDemoMax integerValue]) : 20;
 	ApplyLobbySettings(pHandle, LegacyFrameRate(), AutoSpectate, [pDefaults boolForKey:@"hideHud"], [pDefaults boolForKey:@"vsync"],
 		pLanguage != nil ? pLanguage.UTF8String : "", AutoDemoRecord, AutoDemoMax);
 }
@@ -403,6 +403,62 @@ extern "C" int DDNetLobbyResourceClearActive(int SlotIndex)
 	return qm_spectator_resource_clear_active(pHandle, SlotIndex);
 }
 
+extern "C" int DDNetLobbyResourceClearPointer(int SlotIndex)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	return qm_spectator_resource_clear_pointer(pHandle, SlotIndex);
+}
+
+extern "C" int DDNetLobbyResourcePreviewPath(const char *pHash, const char *pUrl, char *pOut, int Capacity, int *pLength)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr || pHash == nullptr || pUrl == nullptr || pLength == nullptr || (Capacity > 0 && pOut == nullptr))
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	uint32_t Length = 0;
+	const QmSpectatorStatus Status = qm_spectator_resource_preview_path(pHandle, pHash, pUrl, pOut, Capacity > 0 ? static_cast<uint32_t>(Capacity) : 0, &Length);
+	*pLength = static_cast<int>(Length);
+	return Status;
+}
+
+extern "C" int DDNetLobbyResourceLocalPath(int SlotIndex, const char *pId, int Kind, char *pOut, int Capacity, int *pLength)
+{
+	QmSpectator *pHandle = LobbySpectator();
+	if(pHandle == nullptr || pId == nullptr || pLength == nullptr || (Capacity > 0 && pOut == nullptr))
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	uint32_t Length = 0;
+	const QmSpectatorStatus Status = qm_spectator_resource_local_path(pHandle, SlotIndex, pId, Kind, pOut, Capacity > 0 ? static_cast<uint32_t>(Capacity) : 0, &Length);
+	*pLength = static_cast<int>(Length);
+	return Status;
+}
+
+extern "C" int DDNetLobbyValidateTexture(const void *pData, int Length, int Columns, int Rows, int RequireRgba)
+{
+	int32_t Valid = 0;
+	if(pData == nullptr || Length <= 0)
+	{
+		return 0;
+	}
+	return qm_spectator_validate_texture(pData, static_cast<uint32_t>(Length), Columns, Rows, RequireRgba, &Valid) == QM_SPECTATOR_STATUS_OK && Valid != 0 ? 1 : 0;
+}
+
+extern "C" int DDNetLobbyValidateDemo(const char *pPath)
+{
+	int32_t Valid = 0;
+	if(pPath == nullptr)
+	{
+		return 0;
+	}
+	return qm_spectator_validate_demo(pPath, &Valid) == QM_SPECTATOR_STATUS_OK && Valid != 0 ? 1 : 0;
+}
+
 extern "C" int DDNetLobbyResourceDelete(int SlotIndex, const char *pId)
 {
 	QmSpectator *pHandle = LobbySpectator();
@@ -547,8 +603,19 @@ extern "C" void DDNetIosMenuAction(int Action)
 	QmMobileMenuEnqueueAction(Action);
 }
 
-// 一次锁取全：地址填进调用方缓冲，HUD/垂直同步经出参返回。
-extern "C" int DDNetIosMenuSnapshot(char *pAddress, int AddressCapacity, int *pHideHud, int *pVsync)
+// 三端通用横屏快捷设置位掩码（FPS/静音/聊天/禅模式/隐藏 HUD/垂直同步）。
+extern "C" int DDNetIosQuickSettingsSnapshot(void)
+{
+	return QmMobileQuickSettingsSnapshot();
+}
+
+extern "C" void DDNetIosSetQuickSetting(int Flag, int Enabled)
+{
+	QmMobileSetQuickSetting(Flag, Enabled != 0);
+}
+
+// 一次锁取全：地址与服务器信息文本填进调用方缓冲，HUD/垂直同步经出参返回。
+extern "C" int DDNetIosMenuSnapshot(char *pAddress, int AddressCapacity, int *pHideHud, int *pVsync, char *pInfo, int InfoCapacity)
 {
 	const SQmMobileMenuSnapshot Snapshot = QmMobileMenuSnapshot();
 	if(pAddress != nullptr && AddressCapacity > 0)
@@ -556,6 +623,12 @@ extern "C" int DDNetIosMenuSnapshot(char *pAddress, int AddressCapacity, int *pH
 		const size_t Length = std::min(Snapshot.m_ServerAddress.size(), static_cast<size_t>(AddressCapacity - 1));
 		std::memcpy(pAddress, Snapshot.m_ServerAddress.data(), Length);
 		pAddress[Length] = '\0';
+	}
+	if(pInfo != nullptr && InfoCapacity > 0)
+	{
+		const size_t Length = std::min(Snapshot.m_ServerInfo.size(), static_cast<size_t>(InfoCapacity - 1));
+		std::memcpy(pInfo, Snapshot.m_ServerInfo.data(), Length);
+		pInfo[Length] = '\0';
 	}
 	if(pHideHud != nullptr)
 		*pHideHud = Snapshot.m_HideHud ? 1 : 0;

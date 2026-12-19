@@ -74,7 +74,7 @@ fi
 case "$TEST_TAB" in
 	friends) sleep 30; SHOT=ios-friends.png ;;
 	settings) sleep 10; SHOT=ios-settings.png ;;
-	community) sleep 10; SHOT=ios-community.png ;;
+	admin) sleep 10; SHOT=ios-admin.png ;;
 	demos) sleep 10; SHOT=ios-demos.png ;;
 	*) sleep 3; SHOT=ios-lobby.png ;;
 esac

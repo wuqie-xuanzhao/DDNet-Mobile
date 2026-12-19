@@ -193,10 +193,14 @@ struct RconView: View {
     @State private var selected: RconModel.Player?
     @State private var command = ""
     private let close: () -> Void
+    private let showClose: Bool
+    private let stopOnDisappear: Bool
 
-    init(initialAddress: String, close: @escaping () -> Void) {
+    init(initialAddress: String, showClose: Bool = true, stopOnDisappear: Bool = true, close: @escaping () -> Void) {
         _model = StateObject(wrappedValue: RconModel(address: initialAddress))
         self.close = close
+        self.showClose = showClose
+        self.stopOnDisappear = stopOnDisappear
     }
 
     var body: some View {
@@ -207,8 +211,10 @@ struct RconView: View {
             .navigationTitle("远程控制台")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { close() }
+                if showClose {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { close() }
+                    }
                 }
                 if model.authenticated {
                     ToolbarItem(placement: .primaryAction) {
@@ -218,7 +224,7 @@ struct RconView: View {
             }
         }
         .onAppear { model.start() }
-        .onDisappear { model.stop() }
+        .onDisappear { if stopOnDisappear { model.stop() } }
         .sheet(item: $selected) { player in
             RconPlayerSheet(player: player) { model.execute($0) }
         }

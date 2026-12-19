@@ -64,7 +64,7 @@ $effectiveTab = if($Tab) { $Tab } elseif($FriendName) { 'friends' } else { '' }
 $screenshot = switch($effectiveTab) {
 	'friends' { 'ios-friends.png' }
 	'settings' { 'ios-settings.png' }
-	'community' { 'ios-community.png' }
+	'admin' { 'ios-admin.png' }
 	'demos' { 'ios-demos.png' }
 	default { 'ios-lobby.png' }
 }

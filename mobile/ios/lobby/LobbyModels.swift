@@ -111,7 +111,7 @@ func applyLobbySettings(frameRate: Int, autoSpectate: Bool, hideHud: Bool, vsync
     let languageSelection = defaults.string(forKey: "languageFileSel") ?? "system"
     let languageFile = lobbyResolvedLanguageFile(selection: languageSelection)
     let autoDemo = (defaults.object(forKey: "autoDemoRecord") as? NSNumber)?.boolValue ?? true
-    let autoDemoMax = (defaults.object(forKey: "autoDemoMax") as? NSNumber)?.intValue ?? 10
+    let autoDemoMax = (defaults.object(forKey: "autoDemoMax") as? NSNumber)?.intValue ?? 20
     languageFile.withCString { language in
         _ = DDNetLobbySettingsApply(Int32(frameRate), autoSpectate ? 1 : 0, hideHud ? 1 : 0, vsync ? 1 : 0,
             language, autoDemo ? 1 : 0, Int32(autoDemoMax))
@@ -360,6 +360,159 @@ struct Server: Identifiable, Hashable {
     var flags: Int = 0
     let location: String
     var mapDifficulty: String = ""
+    // 与 Android/HarmonyOS 同口径短名：DDNet CHN 段名 + Axiom 类别-区段。
+    var displayName: String { shortenServerDisplayName(name: name, gameType: mode) }
+}
+
+private let chinaServerShortNameRegex = try! NSRegularExpression(pattern: "^DDNet\\s+CHN\\s*(\\d+)\\s+(.+?)\\s+[-–—]\\s+.+$", options: [.caseInsensitive])
+
+private func shortenChinaServerName(_ name: String) -> String {
+    guard name.lowercased().hasPrefix("ddnet chn") else { return name }
+    let range = NSRange(name.startIndex..., in: name)
+    guard let match = chinaServerShortNameRegex.firstMatch(in: name, range: range),
+          match.numberOfRanges > 2,
+          let numberRange = Range(match.range(at: 1), in: name),
+          let segmentRange = Range(match.range(at: 2), in: name) else { return name }
+    return "CHN \(name[numberRange]) \(name[segmentRange])"
+}
+
+private func axiomDifficultyKey(_ name: String) -> String? {
+    let lower = name.lowercased()
+    if lower.contains("ddmax") {
+        if lower.contains("easy") { return "DDmaX Easy" }
+        if lower.contains("next") { return "DDmaX Next" }
+        if lower.contains("pro") { return "DDmaX Pro" }
+        if lower.contains("nut") { return "DDmaX Nut" }
+        return "DDmaX"
+    }
+    if lower.contains("oldschool") || name.contains("传统") { return "Oldschool" }
+    if lower.contains("novice") || name.contains("普通") || name.contains("简单") { return "Novice" }
+    if lower.contains("moderate") || name.contains("中阶") { return "Moderate" }
+    if lower.contains("brutal") || name.contains("高阶") || name.contains("困难") { return "Brutal" }
+    if lower.contains("insane") || name.contains("疯狂") { return "Insane" }
+    if lower.contains("dummy") || name.contains("分身") { return "Dummy" }
+    if lower.contains("solo") || name.contains("单人") { return "Solo" }
+    if lower.contains("event") || name.contains("活动") { return "活动" }
+    if name.contains("极限") { return "极限" }
+    if name.contains("训练") { return "训练" }
+    if name.contains("娱乐") { return "娱乐" }
+    return nil
+}
+
+private func axiomShortType(_ type: String) -> String {
+    switch type {
+    case "Novice": return "简单"
+    case "Moderate": return "普通"
+    case "Brutal": return "困难"
+    case "Insane": return "疯狂"
+    case "Solo": return "单人"
+    case "Dummy": return "分身"
+    default: return type
+    }
+}
+
+private func axiomAxraceShortType(_ type: String) -> String {
+    switch type {
+    case "DDmaX Easy": return "古典 Easy"
+    case "DDmaX Next": return "古典 Next"
+    case "DDmaX Pro": return "古典 Pro"
+    case "DDmaX Nut": return "古典 Nut"
+    case "DDmaX": return "古典"
+    case "Oldschool": return "传统"
+    default: return axiomShortType(type)
+    }
+}
+
+private func axiomLocation(_ name: String) -> String? {
+    func isCjkStart(_ text: Substring) -> Bool {
+        guard let scalar = text.unicodeScalars.first else { return false }
+        return (0x4E00...0x9FFF).contains(scalar.value)
+    }
+    if let star = name.firstIndex(of: "✦") {
+        var end = star
+        while end > name.startIndex && name[name.index(before: end)] == " " {
+            end = name.index(before: end)
+        }
+        var start = end
+        while start > name.startIndex && name[name.index(before: start)] != " " {
+            start = name.index(before: start)
+        }
+        let token = name[start..<end]
+        return !token.isEmpty && isCjkStart(token) ? String(token) : nil
+    }
+    guard let brand = name.range(of: "Axiom", options: .caseInsensitive) else { return nil }
+    let candidate = name[brand.upperBound...].drop(while: { $0 == " " })
+    guard isCjkStart(candidate) else { return nil }
+    let token = candidate.prefix(while: { $0 != " " })
+    return token.isEmpty ? nil : String(token)
+}
+
+private func shortenServerDisplayName(name: String, gameType: String) -> String {
+    let lower = name.lowercased()
+    guard lower.contains("axiom") else { return shortenChinaServerName(name) }
+    guard var difficulty = axiomDifficultyKey(name) else { return name }
+    if name.contains("普通") && !lower.contains("novice") && !name.contains("简单") {
+        difficulty = "Moderate"
+    }
+    guard let dash = name.range(of: " - ") else { return name }
+    let tail = name[dash.upperBound...].drop(while: { $0 == " " })
+    guard !tail.isEmpty else { return name }
+    let tailFirst = tail.prefix(while: { $0 != " " })
+    let shortDifficulty = gameType.lowercased().contains("axrace") ? axiomAxraceShortType(difficulty) : axiomShortType(difficulty)
+    if let location = axiomLocation(name) {
+        return "\(shortDifficulty) - \(tailFirst) \(location)"
+    }
+    return "\(shortDifficulty) - \(tailFirst)"
+}
+
+// 与 Android ServerBookmarks / HarmonyOS LobbyLogic 同口径的服务器书签。
+struct ServerBookmark: Codable, Hashable {
+    let address: String
+    let name: String
+    var key: String { serverBookmarkKey(address) }
+}
+
+func serverBookmarkKey(_ address: String) -> String {
+    address.contains("://") ? String(address.split(separator: "://", maxSplits: 1).last ?? "") : address
+}
+
+func normalizeServerAddress(_ input: String) -> String? {
+    let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    let scheme: String
+    let authority: String
+    if let range = raw.range(of: "://") {
+        scheme = String(raw[..<range.lowerBound])
+        authority = String(raw[range.upperBound...])
+    } else {
+        scheme = "tw-0.6+udp"
+        authority = raw
+    }
+    guard scheme == "tw-0.6+udp" || scheme == "tw-0.7+udp", !authority.isEmpty,
+          authority.rangeOfCharacter(from: CharacterSet(charactersIn: "/?#@ ")) == nil,
+          let colon = authority.lastIndex(of: ":"), colon != authority.startIndex,
+          let port = Int(authority[authority.index(after: colon)...]), (1...65535).contains(port) else {
+        return nil
+    }
+    let host = String(authority[..<colon]).lowercased()
+    return "\(scheme)://\(host):\(port)"
+}
+
+func parseServerBookmarks(_ raw: Data?) -> [ServerBookmark] {
+    guard let raw, let items = try? JSONDecoder().decode([ServerBookmark].self, from: raw) else { return [] }
+    var seen = Set<String>()
+    return items.compactMap { item in
+        guard let address = normalizeServerAddress(item.address), seen.insert(serverBookmarkKey(address)).inserted else { return nil }
+        return ServerBookmark(address: address, name: item.name.isEmpty ? address : item.name)
+    }
+}
+
+func shortcutServers(_ bookmarks: [ServerBookmark], _ servers: [Server]) -> [Server] {
+    let byKey = Dictionary(uniqueKeysWithValues: servers.map { (serverBookmarkKey($0.pingAddress), $0) })
+    return bookmarks.map { bookmark in
+        byKey[bookmark.key] ?? Server(id: bookmark.address, name: bookmark.name, map: "", mode: "", players: 0,
+                                      capacity: 0, clients: [], community: "", pingAddress: bookmark.address,
+                                      location: "")
+    }
 }
 
 struct CountryOption: Identifiable {

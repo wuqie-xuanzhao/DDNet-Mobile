@@ -65,21 +65,37 @@ private struct SpectatorOverlayView: View {
     @State private var rconOpen = false
     @State private var hideHud = false
     @State private var vsync = false
+    @State private var quickFps = false
+    @State private var quickMute = false
+    @State private var quickChat = true
+    @State private var quickZen = false
+    @State private var quickCrosshair = true
 
     private let serverAddress: String
+    private let serverInfo: String
 
     init(close: @escaping () -> Void) {
         self.close = close
-        // 一次锁取全：地址、HUD 显隐、垂直同步。
+        // 一次锁取全：地址、服务器信息、HUD 显隐、垂直同步。
         var addressBuffer = [CChar](repeating: 0, count: 256)
+        var infoBuffer = [CChar](repeating: 0, count: 4096)
         var hideHudValue: Int32 = 0
         var vsyncValue: Int32 = 0
-        addressBuffer.withUnsafeMutableBufferPointer { buffer in
-            _ = DDNetIosMenuSnapshot(buffer.baseAddress, 256, &hideHudValue, &vsyncValue)
+        addressBuffer.withUnsafeMutableBufferPointer { addressPtr in
+            infoBuffer.withUnsafeMutableBufferPointer { infoPtr in
+                _ = DDNetIosMenuSnapshot(addressPtr.baseAddress, 256, &hideHudValue, &vsyncValue, infoPtr.baseAddress, 4096)
+            }
         }
         serverAddress = String(cString: addressBuffer)
+        serverInfo = String(cString: infoBuffer)
         _hideHud = State(initialValue: hideHudValue != 0)
         _vsync = State(initialValue: vsyncValue != 0)
+        let quick = DDNetIosQuickSettingsSnapshot()
+        _quickFps = State(initialValue: quick & 1 != 0)
+        _quickMute = State(initialValue: quick & 2 != 0)
+        _quickChat = State(initialValue: quick & 4 != 0)
+        _quickZen = State(initialValue: quick & 8 != 0)
+        _quickCrosshair = State(initialValue: quick & 64 != 0)
         let screen = ProcessInfo.processInfo.environment["QM_TEST_SCREEN"]
         _settingsOpen = State(initialValue: screen == "settings")
         _rconOpen = State(initialValue: screen == "rcon")
@@ -140,15 +156,23 @@ private struct SpectatorOverlayView: View {
     private var primaryButtons: some View {
         VStack(spacing: 10) {
             menuButton("继续观战", filled: true) { close() }
-            menuButton("F1 控制台") {
-                DDNetIosMenuAction(1)
-                close()
-            }
             menuButton("远程控制台", enabled: !serverAddress.isEmpty,
                        supporting: serverAddress.isEmpty ? "回放或离线时没有可用的服务器地址" : serverAddress) {
                 rconOpen = true
             }
             menuButton("观战设置") { settingsOpen = true }
+            if !serverInfo.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("服务器信息")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text(serverInfo)
+                        .font(.footnote)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(12)
+                .qmGlassCard(cornerRadius: 18)
+            }
         }
     }
 
@@ -167,6 +191,18 @@ private struct SpectatorOverlayView: View {
                         .onChange(of: hideHud) { _, _ in DDNetIosMenuAction(3) }
                     Toggle("垂直同步", isOn: $vsync)
                         .onChange(of: vsync) { _, _ in DDNetIosMenuAction(4) }
+                }
+                Section("快捷设置") {
+                    Toggle("显示 FPS", isOn: $quickFps)
+                        .onChange(of: quickFps) { _, value in DDNetIosSetQuickSetting(1, value ? 1 : 0) }
+                    Toggle("静音", isOn: $quickMute)
+                        .onChange(of: quickMute) { _, value in DDNetIosSetQuickSetting(2, value ? 1 : 0) }
+                    Toggle("聊天框", isOn: $quickChat)
+                        .onChange(of: quickChat) { _, value in DDNetIosSetQuickSetting(4, value ? 1 : 0) }
+                    Toggle("禅模式", isOn: $quickZen)
+                        .onChange(of: quickZen) { _, value in DDNetIosSetQuickSetting(8, value ? 1 : 0) }
+                    Toggle("中央准星", isOn: $quickCrosshair)
+                        .onChange(of: quickCrosshair) { _, value in DDNetIosSetQuickSetting(64, value ? 1 : 0) }
                 }
                 Section {
                     Text("不会打开桌面菜单或编辑器。")

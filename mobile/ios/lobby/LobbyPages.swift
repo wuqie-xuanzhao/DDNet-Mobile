@@ -151,7 +151,6 @@ struct DemoLibrary: View {
     }
 
     @EnvironmentObject private var session: LobbySession
-    @Binding var settings: Bool
     @State private var files: [Folder: [URL]] = [:]
     @State private var importing = false
     @State private var error: String?
@@ -179,8 +178,6 @@ struct DemoLibrary: View {
         }
         .navigationTitle("回放")
         .toolbar {
-            Button("设置", systemImage: "gearshape") { settings = true }
-                .labelStyle(.iconOnly)
             Button("导入回放", systemImage: "square.and.arrow.down") { importing = true }
                 .labelStyle(.iconOnly)
         }
@@ -206,6 +203,11 @@ struct DemoLibrary: View {
                     suffix += 1
                 }
                 try FileManager.default.copyItem(at: source, to: target)
+                if DDNetLobbyValidateDemo(target.path) == 0 {
+                    try? FileManager.default.removeItem(at: target)
+                    error = "回放文件不完整或版本不受支持。"
+                    return
+                }
                 refresh()
             } catch {
                 self.error = error.localizedDescription
@@ -285,7 +287,6 @@ struct FriendList: View {
     @EnvironmentObject private var session: LobbySession
     let servers: [Server]
     let directoryLoaded: Bool
-    @Binding var settings: Bool
     @AppStorage("pingCacheRevision") private var pingCacheRevision = 0
     @AppStorage("friends") private var saved = ""
     @AppStorage("pinnedFriends") private var savedPins = ""
@@ -408,8 +409,6 @@ struct FriendList: View {
         .navigationTitle("好友")
         .searchable(text: $search, prompt: "玩家名")
         .toolbar {
-            Button("设置", systemImage: "gearshape") { settings = true }
-                .labelStyle(.iconOnly)
             Button("导入好友", systemImage: "square.and.arrow.down") {
                 importing = true
             }
@@ -633,7 +632,7 @@ struct FriendList: View {
             session.start(server: server.id, followName: friend, followClan: client?.clan ?? "")
         } label: {
             HStack {
-                Label(server.name, systemImage: "eye")
+                Label(server.displayName, systemImage: "eye")
                 Spacer(minLength: 4)
                 if server.pingMs >= 0 {
                     Text("\(server.pingMs) ms")
@@ -648,5 +647,617 @@ struct FriendList: View {
         }
         .buttonStyle(.borderless)
     }
+}
+
+
+struct ServerBrowser: View {
+    @EnvironmentObject private var session: LobbySession
+    @Binding var servers: [Server]
+    @State private var error = false
+    @State private var loading = false
+    @Binding var loaded: Bool
+    @AppStorage("occupiedOnly") private var occupiedOnly = true
+    @AppStorage("sortByPing") private var sortByPing = false
+    @AppStorage("serverSortMode") private var sortModeRaw = ""
+    @AppStorage("serverSortReverse") private var sortReverse = false
+    @AppStorage("pingCacheRevision") private var pingCacheRevision = 0
+    @AppStorage("serverCountry") private var serverCountry = ""
+    @AppStorage("serverMode") private var serverMode = ""
+    @AppStorage("pinnedFilters") private var pinnedCsv = ""
+    @AppStorage("serverBookmarks") private var favoritesData = Data()
+    @AppStorage("recentServers") private var recentData = Data()
+    @State private var shortcut = ""
+    @State private var manualOpen = false
+    @State private var manualText = ""
+    @State private var manualError = ""
+    @State private var filterOpen = false
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Binding var community: String
+    @Binding var search: String
+    @Binding var communities: [CommunitySummary]
+    @State private var displayed: [Server] = []
+    @State private var lastServerRevision: UInt64?
+    @State private var lastViewRevision: UInt64?
+    @State private var lastPingRevision: UInt64 = 0
+    @State private var lastViewFingerprint = ""
+
+    private var viewFingerprint: String {
+        [search, community, serverCountry, serverMode, String(occupiedOnly), effectiveSortMode, String(sortReverse), String(pingCacheRevision)].joined(separator: "|")
+    }
+
+    // 独立排序（与筛选分离）；未设新键时沿用旧 sortByPing 开关。
+    private var effectiveSortMode: String {
+        if !sortModeRaw.isEmpty { return sortModeRaw }
+        return sortByPing ? "ping" : "players"
+    }
+
+    private var sortMenuLabel: String {
+        switch effectiveSortMode {
+        case "ping": return sortReverse ? "延迟↓" : "延迟↑"
+        case "population_latency": return sortReverse ? "综合↓" : "综合"
+        default: return "排序"
+        }
+    }
+
+    private func applySort(mode: String, reverse: Bool) {
+        sortModeRaw = mode
+        sortReverse = mode != "players" && reverse
+        sortByPing = mode == "ping"
+        _ = DDNetLobbyResort()
+        refreshView(forcePingUpdate: true)
+    }
+
+    private func refreshView(forcePingUpdate: Bool = false) {
+        setLobbyQuery([
+            "server_search": search,
+            "server_community": community,
+            "server_country": serverCountry,
+            "server_mode": serverMode,
+            "only_non_empty": occupiedOnly,
+            "include_clients": false,
+            "server_sort": effectiveSortMode,
+            "server_reverse": sortReverse && effectiveSortMode != "players",
+        ])
+        let fingerprint = viewFingerprint
+        if !forcePingUpdate, lastViewFingerprint == fingerprint, let revision = lastViewRevision,
+           let current = lobbyFullRevision(), current.serverRevision == revision, current.pingRevision == lastPingRevision {
+            return
+        }
+        if let view = fetchLobbyView() {
+            displayed = lobbyViewServers(view)
+            lastViewRevision = view.revision
+            if let current = lobbyFullRevision() {
+                lastPingRevision = current.pingRevision
+            }
+            lastViewFingerprint = fingerprint
+        }
+    }
+
+    private var pinnedKeys: [String] {
+        pinnedCsv.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+    }
+
+    private var favorites: [ServerBookmark] { parseServerBookmarks(favoritesData) }
+    private var recentServers: [ServerBookmark] { parseServerBookmarks(recentData) }
+
+    private var visibleServers: [Server] {
+        switch shortcut {
+        case "收藏": return shortcutServers(favorites, servers)
+        case "最近观战": return shortcutServers(recentServers, servers)
+        default: return displayed
+        }
+    }
+
+    private func isFavorite(_ server: Server) -> Bool {
+        favorites.contains { $0.key == serverBookmarkKey(server.pingAddress) }
+    }
+
+    private func storeBookmarks(_ bookmarks: [ServerBookmark], into data: (Data) -> Void) {
+        if let encoded = try? JSONEncoder().encode(bookmarks) { data(encoded) }
+    }
+
+    private func toggleFavorite(_ server: Server) {
+        var items = favorites
+        if let index = items.firstIndex(where: { $0.key == serverBookmarkKey(server.pingAddress) }) {
+            items.remove(at: index)
+        } else {
+            items.append(ServerBookmark(address: server.pingAddress, name: server.name))
+        }
+        storeBookmarks(items) { favoritesData = $0 }
+    }
+
+    private func recordRecent(_ address: String, name: String) {
+        guard let normalized = normalizeServerAddress(address) else { return }
+        var items = [ServerBookmark(address: normalized, name: name.isEmpty ? normalized : name)]
+        items += recentServers.filter { $0.address != normalized }
+        storeBookmarks(Array(items.prefix(30))) { recentData = $0 }
+    }
+
+    private func manualConnect() {
+        guard let address = normalizeServerAddress(manualText) else {
+            manualError = "地址格式不正确，需要 IP:Port 或 tw-0.6+udp://IP:Port"
+            return
+        }
+        let live = servers.first { serverBookmarkKey($0.pingAddress) == serverBookmarkKey(address) }
+        recordRecent(address, name: live?.name ?? "")
+        manualOpen = false
+        session.start(server: address)
+    }
+
+    private func togglePin(_ key: String) {
+        var keys = pinnedKeys
+        if let index = keys.firstIndex(of: key) {
+            keys.remove(at: index)
+        } else {
+            keys.append(key)
+        }
+        pinnedCsv = keys.joined(separator: "\n")
+    }
+
+    private static func countryLabel(_ code: String) -> String {
+        let known: [String: String] = [
+            "cn": "中国", "hk": "香港", "tw": "台湾", "mo": "澳门", "jp": "日本", "kr": "韩国", "sg": "新加坡",
+            "de": "德国", "fr": "法国", "nl": "荷兰", "fi": "芬兰", "pl": "波兰", "ru": "俄罗斯", "tr": "土耳其",
+            "gb": "英国", "uk": "英国", "us": "美国", "ca": "加拿大", "br": "巴西", "cl": "智利", "ar": "阿根廷",
+            "au": "澳大利亚", "za": "南非", "ua": "乌克兰", "se": "瑞典", "es": "西班牙", "it": "意大利",
+            "cz": "捷克", "at": "奥地利", "ch": "瑞士", "be": "比利时", "dk": "丹麦", "no": "挪威",
+            "eu": "欧洲", "as": "亚洲", "na": "北美洲", "sa": "南美洲", "af": "非洲", "oc": "大洋洲",
+        ]
+        if let label = known[code] { return label }
+        if code.count == 2 {
+            return Locale(identifier: "zh_CN").localizedString(forRegionCode: code.uppercased()) ?? code.uppercased()
+        }
+        return code.uppercased()
+    }
+
+    private var countryOptions: [CountryOption] {
+        var byLabel: [String: Set<String>] = [:]
+        var counts: [String: Int] = [:]
+        var unknownCodes = Set<String>()
+        for server in servers {
+            let raw = server.location.trimmingCharacters(in: .whitespaces)
+            let code = (raw.split(separator: ":").last.map(String.init) ?? raw).lowercased()
+            if code.isEmpty {
+                unknownCodes.insert("__unknown__")
+                continue
+            }
+            let label = Self.countryLabel(code)
+            if label == code.uppercased() {
+                unknownCodes.insert(code)
+                continue
+            }
+            byLabel[label, default: []].insert(code)
+            counts[label, default: 0] += 1
+        }
+        var options = byLabel.map { CountryOption(label: $0.key, codes: $0.value.sorted().joined(separator: ",")) }
+            .sorted { (counts[$0.label] ?? 0) > (counts[$1.label] ?? 0) }
+        if !unknownCodes.isEmpty {
+            options.append(CountryOption(label: "未知", codes: unknownCodes.sorted().joined(separator: ",")))
+        }
+        return options
+    }
+
+    private var modeOptions: [String] {
+        var counts: [String: Int] = [:]
+        var display: [String: String] = [:]
+        for server in servers {
+            let trimmed = server.mode.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty { continue }
+            let key = trimmed.lowercased()
+            counts[key, default: 0] += 1
+            display[key] = trimmed
+        }
+        return counts.sorted { $0.value > $1.value }.prefix(8).compactMap { display[$0.key] }
+    }
+
+    private func toggleCountryCodes(_ codesCsv: String) {
+        let codes = codesCsv.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        var current = Set(serverCountry.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+        if codes.allSatisfy({ current.contains($0) }) {
+            codes.forEach { current.remove($0) }
+        } else {
+            codes.forEach { current.insert($0) }
+        }
+        serverCountry = current.sorted().joined(separator: ",")
+        refreshView()
+    }
+
+    private func toggleModeType(_ type: String) {
+        var current = Set(serverMode.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+        if current.contains(type) {
+            current.remove(type)
+        } else {
+            current.insert(type)
+        }
+        serverMode = current.joined(separator: ",")
+        refreshView()
+    }
+
+    private var pinnedChips: [PinnedChipInfo] {
+        let countrySelected = Set(serverCountry.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+        let modeSelected = Set(serverMode.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+        return pinnedKeys.compactMap { key in
+            if key.hasPrefix("community:") {
+                let id = String(key.dropFirst("community:".count))
+                let name = communities.first { $0.id == id }?.name ?? id
+                return PinnedChipInfo(key: key, label: name, selected: community == id)
+            }
+            if key.hasPrefix("country:") {
+                let codes = String(key.dropFirst("country:".count))
+                let label = countryOptions.first { $0.codes == codes }?.label ?? codes
+                let selected = codes.split(separator: ",").allSatisfy { countrySelected.contains(String($0).trimmingCharacters(in: .whitespaces)) }
+                return PinnedChipInfo(key: key, label: label, selected: selected)
+            }
+            if key.hasPrefix("mode:") {
+                let type = String(key.dropFirst("mode:".count))
+                return PinnedChipInfo(key: key, label: type, selected: modeSelected.contains(type))
+            }
+            return nil
+        }
+    }
+
+    private func handlePinnedChip(_ key: String) {
+        if key.hasPrefix("community:") {
+            let id = String(key.dropFirst("community:".count))
+            community = community == id ? "" : id
+            refreshView()
+        } else if key.hasPrefix("country:") {
+            toggleCountryCodes(String(key.dropFirst("country:".count)))
+        } else if key.hasPrefix("mode:") {
+            toggleModeType(String(key.dropFirst("mode:".count)))
+        }
+    }
+
+    @ViewBuilder
+    private func serverRow(_ server: Server) -> some View {
+        NavigationLink(value: server) {
+            LabeledContent {
+                VStack(alignment: .trailing) {
+                    Text(server.capacity > 0 ? "\(server.players)/\(server.capacity)" : "\(server.players)")
+                        .accessibilityLabel("\(server.players) 位玩家")
+                    if server.pingMs >= 0 {
+                        Text("\(server.pingMs) ms").font(.caption).bold()
+                            .foregroundStyle(server.pingMs <= 79 ? Color.green : server.pingMs <= 159 ? Color.secondary : Color.orange)
+                    } else if server.pingMs == -1 {
+                        Text("无响应").font(.caption).bold().foregroundStyle(Color.red)
+                    }
+                }.monospacedDigit()
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(server.displayName).font(.headline)
+                    Text([server.map, server.mapDifficulty, server.mode].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .swipeActions(edge: .trailing) {
+            Button { toggleFavorite(server) } label: {
+                Label(isFavorite(server) ? "取消收藏" : "收藏", systemImage: isFavorite(server) ? "star.slash" : "star.fill")
+            }
+            .tint(.orange)
+        }
+    }
+
+    @ViewBuilder
+    private func shortcutChips() -> some View {
+        HStack(spacing: 8) {
+            ForEach(["收藏", "最近观战"], id: \.self) { label in
+                Button { shortcut = shortcut == label ? "" : label } label: {
+                    Text(label).font(.subheadline)
+                }
+                .buttonStyle(.bordered)
+                .tint(shortcut == label ? Color.accentColor : .secondary)
+            }
+            Spacer()
+        }
+    }
+
+    @ViewBuilder
+    private func serverControls() -> some View {
+        VStack(spacing: 8) {
+            shortcutChips()
+            HStack {
+                Picker("社区", selection: $community) {
+                    Text("全部社区").tag("")
+                    ForEach(communities) { item in Text(item.name).tag(item.id) }
+                }.pickerStyle(.menu)
+                Spacer()
+                Menu {
+                    Button("默认（人数优先）") { applySort(mode: "players", reverse: false) }
+                    Button("延迟从低到高") { applySort(mode: "ping", reverse: false) }
+                    Button("延迟从高到低") { applySort(mode: "ping", reverse: true) }
+                    Button("综合 · 低延迟且人数多优先") { applySort(mode: "population_latency", reverse: false) }
+                    Button("综合 · 反向排列") { applySort(mode: "population_latency", reverse: true) }
+                } label: { Label(sortMenuLabel, systemImage: "arrow.up.arrow.down") }
+                Button { filterOpen = true } label: { Label("筛选", systemImage: "slider.horizontal.3") }
+            }
+            if !pinnedKeys.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(pinnedChips) { chip in
+                            Button { handlePinnedChip(chip.key) } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "star.fill").font(.caption2)
+                                    Text(chip.label).font(.subheadline)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(chip.selected ? Color.accentColor : .secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        let addresses = Array(Set((visibleServers.prefix(80).map(\.pingAddress) + favorites.map(\.address) + recentServers.map(\.address)))).sorted()
+        VStack(spacing: 0) {
+            serverControls()
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+            Group {
+                if horizontalSizeClass == .regular {
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                            ForEach(visibleServers) { server in
+                                serverRow(server)
+                                    .padding(12)
+                                    .background(Color(.secondarySystemBackground))
+                                    .clipShape(RoundedRectangle(cornerRadius: 16))
+                            }
+                        }
+                        .padding(12)
+                    }
+                } else {
+                    List {
+                        ForEach(visibleServers) { server in
+                            serverRow(server)
+                        }
+                    }
+                }
+            }
+        }
+        .overlay {
+            if visibleServers.isEmpty {
+                if loading || (!loaded && !error) {
+                    ProgressView("正在加载服务器")
+                } else if error && servers.isEmpty {
+                    ContentUnavailableView {
+                        Label("加载失败", systemImage: "wifi.exclamationmark")
+                    } description: {
+                        Text("无法获取服务器列表。")
+                    } actions: {
+                        Button("重试") { Task { await reload() } }
+                    }
+                } else {
+                    ContentUnavailableView("没有匹配的服务器", systemImage: "magnifyingglass")
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .safeAreaInset(edge: .top) {
+            if error && !servers.isEmpty {
+                Text("刷新失败 · 显示上次结果")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity).padding(.vertical, 6).background(.bar)
+            }
+        }
+        .navigationTitle("服务器")
+        .searchable(text: $search, prompt: "服务器、地图或模式")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { manualText = ""; manualError = ""; manualOpen = true } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("手动直连")
+            }
+        }
+        .sheet(isPresented: $manualOpen) {
+            NavigationStack {
+                Form {
+                    Section("服务器地址") {
+                        TextField("IP:Port 或 tw-0.6+udp://IP:Port", text: $manualText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        if !manualError.isEmpty {
+                            Text(manualError).font(.footnote).foregroundStyle(.red)
+                        }
+                    }
+                    Section {
+                        Button("连接") { manualConnect() }
+                    }
+                    Section {
+                        Text("仅支持 tw-0.6+udp / tw-0.7+udp 地址，必须带端口。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                .navigationTitle("手动直连")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { manualOpen = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium])
+        }
+        .sheet(isPresented: $filterOpen) {
+            ServerFilterSheet(
+                communities: communities,
+                countryOptions: countryOptions,
+                modeOptions: modeOptions,
+                initialCountry: serverCountry,
+                initialMode: serverMode,
+                initialCommunity: community,
+                occupiedOnly: $occupiedOnly,
+                pinnedKeys: pinnedKeys,
+                onTogglePin: { togglePin($0) },
+                onCommit: { newCommunity, newCountry, newMode in
+                    community = newCommunity
+                    serverCountry = newCountry
+                    serverMode = newMode
+                    refreshView()
+                }
+            )
+            .presentationDetents([.medium, .large])
+        }
+        .refreshable { await reload() }
+        .task { if !loaded { await reload() } }
+        .task(id: [String(pingCacheRevision)] + addresses) {
+            if !addresses.isEmpty { setLobbyPingTargets(addresses) }
+            while !Task.isCancelled {
+                if let current = lobbyFullRevision(), current.pingRevision != lastPingRevision {
+                    refreshView(forcePingUpdate: true)
+                }
+                try? await Task.sleep(nanoseconds: 450_000_000)
+            }
+        }
+        .onChange(of: search) { _, _ in refreshView() }
+        .onChange(of: community) { _, _ in refreshView() }
+        .onChange(of: serverCountry) { _, _ in refreshView() }
+        .onChange(of: serverMode) { _, _ in refreshView() }
+        .onChange(of: occupiedOnly) { _, _ in refreshView() }
+        .onChange(of: sortModeRaw) { _, _ in _ = DDNetLobbyResort(); refreshView(forcePingUpdate: true) }
+        .onChange(of: sortReverse) { _, _ in _ = DDNetLobbyResort(); refreshView(forcePingUpdate: true) }
+        .navigationDestination(for: Server.self) { server in
+            List {
+                Section("服务器") {
+                    LabeledContent("地图", value: server.map.isEmpty ? "未知" : server.map)
+                    if !server.mapDifficulty.isEmpty {
+                        LabeledContent("难度", value: server.mapDifficulty)
+                    }
+                    LabeledContent("模式", value: server.mode.isEmpty ? "未知" : server.mode)
+                    LabeledContent("在线", value: server.capacity > 0 ? "\(server.players)/\(server.capacity)" : "\(server.players)")
+                    LabeledContent("社区", value: communities.first { $0.id == server.community }?.name ?? server.community)
+                    if !server.location.isEmpty {
+                        LabeledContent("地区", value: server.location)
+                    }
+                    if server.flags & 1 != 0 {
+                        LabeledContent("密码", value: "需要")
+                    }
+                    if server.pingMs >= 0 {
+                        LabeledContent("延迟", value: "\(server.pingMs) ms")
+                    } else if server.pingMs == -1 {
+                        LabeledContent("延迟", value: "—")
+                    }
+                }
+                Section {
+                    Button("进入服务器", systemImage: "play.fill") {
+                        recordRecent(server.pingAddress, name: server.name)
+                        session.start(server: server.id)
+                    }
+                    Button(isFavorite(server) ? "取消收藏" : "收藏", systemImage: isFavorite(server) ? "star.slash" : "star") {
+                        toggleFavorite(server)
+                    }
+                    ShareLink(item: server.id) { Label("分享服务器地址", systemImage: "square.and.arrow.up") }
+                }
+            }
+            .navigationTitle(server.name)
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    @MainActor
+    private func applySnapshot(_ data: Data) -> Bool {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let entries = try? decoder.decode(LobbySnapshot.self, from: data), !entries.loading else {
+            return false
+        }
+        communities = (entries.communities ?? []).map {
+            CommunitySummary(id: $0.id, name: $0.name, servers: $0.servers, players: $0.players)
+        }
+        servers = (entries.servers ?? []).compactMap { entry in
+            let connect = entry.connectAddress.isEmpty ? entry.address : entry.connectAddress
+            guard !entry.name.isEmpty, !entry.address.isEmpty else { return nil }
+            return Server(id: connect, name: entry.name, map: entry.map,
+                          mode: entry.gameType, players: max(0, entry.players),
+                          capacity: max(0, entry.maxPlayers),
+                          clients: (entry.clients ?? []).compactMap { player in
+                              guard !player.name.isEmpty else { return nil }
+                              return ServerClient(name: player.name, clan: player.clan,
+                                                  skinName: player.skin ?? "",
+                                                  colorBody: player.colorBody,
+                                                  colorFeet: player.colorFeet)
+                          }, community: entry.community.isEmpty ? "other" : entry.community,
+                          pingAddress: entry.address,
+                          flags: entry.flags ?? 0, location: entry.location ?? "",
+                          mapDifficulty: entry.mapDifficulty ?? "")
+        }
+        guard !servers.isEmpty else { return false }
+        if !community.isEmpty && !servers.contains(where: { $0.community == community }) { community = "" }
+        error = false
+        loaded = true
+        refreshView()
+        return true
+    }
+
+    @MainActor
+    private func reload() async {
+        if !loaded, let cachedData = try? lobbySnapshotData() {
+            _ = applySnapshot(cachedData)
+        }
+        guard !loading, DDNetLobbyServerRefresh() == 0 else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let deadline = Date().addingTimeInterval(30)
+            while Date() < deadline {
+                let data = try lobbySnapshotData()
+                let decoder = JSONDecoder()
+                decoder.keyDecodingStrategy = .convertFromSnakeCase
+                let entries = try decoder.decode(LobbySnapshot.self, from: data)
+                // Revision short-circuit: still exit polling on loading, but
+                // skip rebuilding the list when the data revision is unchanged.
+                if let revision = entries.revision, revision == lastServerRevision, !servers.isEmpty {
+                    loaded = true
+                    error = false
+                    return
+                }
+                lastServerRevision = entries.revision
+                guard !entries.loading else {
+                    try await Task.sleep(nanoseconds: 150_000_000)
+                    continue
+                }
+                guard applySnapshot(data) else { throw URLError(.zeroByteResource) }
+                return
+            }
+            throw URLError(.timedOut)
+        } catch {
+            if !Task.isCancelled { self.error = true }
+        }
+    }
+}
+
+enum SettingsSheetKind: Identifiable {
+    case workshop
+    case log
+    case changelog
+    case license
+    case thirdparty
+    var id: String {
+        switch self {
+        case .workshop: return "workshop"
+        case .log: return "log"
+        case .changelog: return "changelog"
+        case .license: return "license"
+        case .thirdparty: return "thirdparty"
+        }
+    }
+}
+
+private func attributedMarkdown(_ source: String) -> AttributedString {
+    var options = AttributedString.MarkdownParsingOptions()
+    options.interpretedSyntax = .inlineOnlyPreservingWhitespace
+    return (try? AttributedString(markdown: source, options: options)) ?? AttributedString(source)
+}
+
+func changelogBodyAttributed(_ item: ReleaseNoteItem) -> AttributedString {
+    attributedMarkdown(item.body.isEmpty ? "暂无更新说明" : item.body)
 }
 
