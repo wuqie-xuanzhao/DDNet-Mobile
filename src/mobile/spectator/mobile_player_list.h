@@ -1,11 +1,11 @@
 #ifndef MOBILE_SPECTATOR_MOBILE_PLAYER_LIST_H
 #define MOBILE_SPECTATOR_MOBILE_PLAYER_LIST_H
 
+#include "mobile_spectator_ui.h"
+
 #include <engine/input.h>
 
 #include <game/client/ui_rect.h>
-
-#include "mobile_spectator_ui.h"
 
 #include <algorithm>
 #include <optional>

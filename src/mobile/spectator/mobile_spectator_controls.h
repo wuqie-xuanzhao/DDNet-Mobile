@@ -191,7 +191,6 @@ namespace qm_mobile_spectator
 		}
 	};
 
-
 	inline void NeutralizeGameplayInput(CNetObj_PlayerInput &Input)
 	{
 		Input.m_Direction = 0;
