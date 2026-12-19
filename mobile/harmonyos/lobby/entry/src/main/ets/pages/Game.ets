@@ -1,4 +1,5 @@
 import { common, Want } from '@kit.AbilityKit';
+import { accentHexFor } from '../LobbyTheme';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import pointer from '@ohos.multimodalInput.pointer';
 import session from 'libmain.so';
@@ -41,9 +42,49 @@ const LOADING_DEMO = 2;
 const LOADING_SENDING_READY = 3;
 const LOADING_GETTING_READY = 4;
 
+@Component
+struct QuickSettingRow {
+  @Prop title: string = '';
+  @Prop detail: string = '';
+  @Prop value: boolean = false;
+  @StorageProp('lobbyAccent') accentIndex: number = 0;
+  @StorageProp('lobbyUseMisans') useMisans: boolean = true;
+  onChange: (value: boolean) => void = () => {
+  };
+
+  build() {
+    Row({ space: 12 }) {
+      Column({ space: 2 }) {
+        Text(this.title)
+          .fontFamily((this.useMisans ? 'MiSansSemibold' : ''))
+          .fontSize(16)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.ohos_id_color_text_primary'))
+        Text(this.detail)
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
+          .fontSize(12)
+          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      Toggle({ type: ToggleType.Switch, isOn: this.value })
+        .selectedColor(accentHexFor(this.accentIndex))
+        .onChange((value: boolean) => {
+          this.onChange(value);
+        })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+    .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
+    .borderRadius(14)
+  }
+}
+
 @Entry
 @Component
 struct Game {
+  @StorageProp('lobbyAccent') accentIndex: number = 0;
+  @StorageProp('lobbyUseMisans') useMisans: boolean = true;
   @State private status: GameStatusValue = {
     state: -1, loadingDetail: 0, downloadAmount: -1, downloadTotal: -1,
     ready: false, demo: false, fps: 0, backend: ''
@@ -54,18 +95,21 @@ struct Game {
   };
   @State private ready: boolean = false;
   @State private returning: boolean = false;
-  @State private closingDemo: boolean = false;
   @State private loadingText: string = '正在启动观战引擎…';
   @State private loadingHint: string = '';
   @State private loadingProgress: number = -1;
   @State private loadingSeconds: number = 0;
   @State private menuOpen: boolean = false;
   @State private rconOpen: boolean = false;
-  @State private menuHideHud: boolean = false;
   @State private menuVsync: boolean = false;
+  @State private quickFps: boolean = false;
+  @State private quickMute: boolean = false;
+  @State private quickChat: boolean = true;
+  @State private quickZen: boolean = false;
+  @State private quickHideHud: boolean = false;
+  @State private quickCrosshair: boolean = true;
   @State private spectatorAddress: string = '';
-  @State private seekValue: number = 0;
-  @State private draggingSeek: boolean = false;
+  @State private spectatorInfo: string = '';
 
   private context?: common.UIAbilityContext;
   private timer: number = -1;
@@ -74,6 +118,13 @@ struct Game {
 
   aboutToAppear(): void {
     this.context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    try {
+      const uiFont = this.getUIContext().getFont();
+      uiFont.registerFont({ familyName: 'MiSans', familySrc: $rawfile('fonts/misans_regular.ttf') });
+      uiFont.registerFont({ familyName: 'MiSansSemibold', familySrc: $rawfile('fonts/misans_semibold.ttf') });
+    } catch (error) {
+      hilog.warn(0, 'DDNet', 'Could not register game fonts: %{public}s', String(error));
+    }
     try {
       pointer.setPointerVisibleSync(false);
     } catch (error) {
@@ -133,8 +184,9 @@ struct Game {
         if (session.consumeSpectatorMenuRequest()) {
           const menu = session.spectatorMenuSnapshot();
           this.spectatorAddress = menu.address;
-          this.menuHideHud = menu.hideHud;
+          this.spectatorInfo = menu.info;
           this.menuVsync = menu.vsync;
+          this.refreshQuickSettings();
           this.menuOpen = true;
         }
       } catch (error) {
@@ -149,17 +201,18 @@ struct Game {
     }
 
     try {
-      const demo = session.demoSnapshot() as DemoSnapshotValue;
-      this.demo = demo;
-      if (!this.draggingSeek) {
-        this.seekValue = demo.progress * 100;
-      }
+      // 只读快照供菜单区分回放/观战；回放控制条由引擎共用 DemoBar 绘制触控（与安卓同一套）。
+      this.demo = session.demoSnapshot() as DemoSnapshotValue;
     } catch (error) {
+    }
+
+    if (this.menuOpen && !this.rconOpen) {
+      this.refreshQuickSettings();
     }
   }
 
   private updateLoading(status: GameStatusValue): void {
-    if (this.returning || this.closingDemo) {
+    if (this.returning) {
       return;
     }
     if (status.ready) {
@@ -250,48 +303,45 @@ struct Game {
     try {
       const menu = session.spectatorMenuSnapshot();
       this.spectatorAddress = menu.address;
-      this.menuHideHud = menu.hideHud;
+      this.spectatorInfo = menu.info;
       this.menuVsync = menu.vsync;
     } catch (error) {
     }
+    this.refreshQuickSettings();
     this.menuOpen = true;
   }
 
-  private toggleHideHud(): void {
-    session.spectatorMenuAction(3);
+  private refreshQuickSettings(): void {
     try {
-      this.menuHideHud = session.spectatorMenuSnapshot().hideHud;
+      const mask = session.quickSettingsSnapshot() as number;
+      this.quickFps = (mask & 1) !== 0;
+      this.quickMute = (mask & 2) !== 0;
+      this.quickChat = (mask & 4) !== 0;
+      this.quickZen = (mask & 8) !== 0;
+      this.quickHideHud = (mask & 16) !== 0;
+      this.quickCrosshair = (mask & 64) !== 0;
     } catch (error) {
     }
   }
 
-  private closeDemo(): void {
-    this.closingDemo = true;
-    this.ready = false;
-    this.loadingText = '正在关闭回放…';
-    this.loadingHint = '';
-    this.loadingProgress = -1;
-    session.demoClose();
-  }
-
-  private demoTime(): number {
-    if (this.draggingSeek) {
-      return this.demo.totalSeconds * this.seekValue / 100;
+  private setQuickSetting(flag: number, enabled: boolean): void {
+    if (flag === 1) {
+      this.quickFps = enabled;
+    } else if (flag === 2) {
+      this.quickMute = enabled;
+    } else if (flag === 4) {
+      this.quickChat = enabled;
+    } else if (flag === 8) {
+      this.quickZen = enabled;
+    } else if (flag === 16) {
+      this.quickHideHud = enabled;
+    } else if (flag === 64) {
+      this.quickCrosshair = enabled;
     }
-    return this.demo.currentSeconds;
-  }
-
-  private formatTime(seconds: number): string {
-    const total = Math.max(0, Math.floor(seconds));
-    const minutes = Math.floor(total / 60);
-    const secs = total % 60;
-    return `${minutes}:${secs.toString().padStart(2, '0')}`;
-  }
-
-  private speedLabel(): string {
-    const speed = this.demo.speed;
-    const text = speed >= 1 ? speed.toFixed(0) : speed.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
-    return `${text}x`;
+    try {
+      session.setQuickSetting(flag, enabled);
+    } catch (error) {
+    }
   }
 
   @Builder
@@ -300,8 +350,9 @@ struct Game {
       LoadingProgress()
         .width(48)
         .height(48)
-        .color($r('sys.color.ohos_id_color_emphasize'))
+        .color(accentHexFor(this.accentIndex))
       Text(this.loadingText)
+        .fontFamily((this.useMisans ? 'MiSansSemibold' : ''))
         .fontSize(20)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('sys.color.ohos_id_color_text_primary'))
@@ -310,22 +361,24 @@ struct Game {
         Progress({ value: this.loadingProgress * 100, total: 100, type: ProgressType.Linear })
           .width(280)
           .height(4)
-          .color($r('sys.color.ohos_id_color_emphasize'))
+          .color(accentHexFor(this.accentIndex))
       }
       if (this.loadingHint.length > 0) {
         Text(this.loadingHint)
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
           .fontSize(13)
           .fontColor($r('sys.color.ohos_id_color_text_secondary'))
           .textAlign(TextAlign.Center)
       }
       if (this.loadingSeconds >= 3 && !this.returning) {
         Text(`已等待 ${this.loadingSeconds} 秒`)
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
           .fontSize(12)
           .fontColor($r('sys.color.ohos_id_color_text_secondary'))
       }
       if (!this.returning && (this.status.state === STATE_CONNECTING || this.status.state === STATE_LOADING)) {
         Button('取消并返回大厅', { buttonStyle: ButtonStyleMode.NORMAL })
-          .height(40)
+          .height(40) .fontColor($r('sys.color.ohos_id_color_text_primary'))
           .margin({ top: 6 })
           .onClick(() => {
             session.spectatorMenuAction(2);
@@ -345,11 +398,13 @@ struct Game {
     Row({ space: 12 }) {
       Column({ space: 2 }) {
         Text(title)
+          .fontFamily((this.useMisans ? 'MiSansSemibold' : ''))
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
           .fontColor(danger ? $r('sys.color.ohos_id_color_alert') : $r('sys.color.ohos_id_color_text_primary'))
         if (detail.length > 0) {
           Text(detail)
+            .fontFamily((this.useMisans ? 'MiSans' : ''))
             .fontSize(12)
             .fontColor($r('sys.color.ohos_id_color_text_secondary'))
             .maxLines(1)
@@ -380,15 +435,18 @@ struct Game {
         .onClick(() => {
           this.menuOpen = false;
         })
-      Column({ space: 8 }) {
+      Scroll() {
+        Column({ space: 8 }) {
         Row() {
           Column({ space: 2 }) {
             Text('观战菜单')
+              .fontFamily((this.useMisans ? 'MiSansSemibold' : ''))
               .fontSize(20)
               .fontWeight(FontWeight.Bold)
               .fontColor($r('sys.color.ohos_id_color_text_primary'))
             if (this.status.fps > 0) {
               Text(`${this.status.backend.length > 0 ? this.status.backend : '渲染'} · ${Math.round(this.status.fps)} FPS · ${this.status.demo ? '回放' : '观战'}`)
+                .fontFamily((this.useMisans ? 'MiSans' : ''))
                 .fontSize(12)
                 .fontColor($r('sys.color.ohos_id_color_text_secondary'))
             }
@@ -396,41 +454,73 @@ struct Game {
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
           Button('关闭', { buttonStyle: ButtonStyleMode.NORMAL })
-            .height(36)
+            .height(36) .fontColor($r('sys.color.ohos_id_color_text_primary'))
             .onClick(() => {
               this.menuOpen = false;
             })
         }
         .width('100%')
         .padding({ bottom: 6 })
-        this.menuRow('继续观战', '回到当前画面', false, () => {
+        this.menuRow('继续观战', this.demo.active ? '回到当前回放' : '回到当前画面', false, () => {
           this.menuOpen = false;
-        })
-        this.menuRow('F1 控制台', '打开游戏内本地控制台', false, () => {
-          this.menuOpen = false;
-          session.spectatorMenuAction(1);
         })
         this.menuRow('RCON 管理', this.spectatorAddress.length > 0 ? this.spectatorAddress : '输入服务器地址和密码',
           false, () => {
             this.menuOpen = false;
             this.rconOpen = true;
           })
-        this.menuRow(this.menuHideHud ? '显示触控 HUD' : '隐藏触控 HUD', '只保留原生菜单入口', false, () => {
-          this.toggleHideHud();
+        QuickSettingRow({
+          title: '显示触控 HUD', detail: '触控按钮与灵动岛', value: !this.quickHideHud,
+          onChange: (value: boolean) => {
+            this.setQuickSetting(16, !value);
+          }
+        })
+        QuickSettingRow({
+          title: '中央准星', detail: '自由视角轻点选人参考', value: this.quickCrosshair,
+          onChange: (value: boolean) => {
+            this.setQuickSetting(64, value);
+          }
+        })
+        QuickSettingRow({
+          title: '显示 FPS', detail: '在画面左上角显示帧率', value: this.quickFps,
+          onChange: (value: boolean) => {
+            this.setQuickSetting(1, value);
+          }
+        })
+        QuickSettingRow({
+          title: '静音', detail: '临时关闭游戏声音', value: this.quickMute,
+          onChange: (value: boolean) => {
+            this.setQuickSetting(2, value);
+          }
+        })
+        QuickSettingRow({
+          title: '聊天框', detail: '显示或隐藏聊天区域', value: this.quickChat,
+          onChange: (value: boolean) => {
+            this.setQuickSetting(4, value);
+          }
+        })
+        QuickSettingRow({
+          title: '禅模式', detail: '隐藏触控控件，只留菜单入口', value: this.quickZen,
+          onChange: (value: boolean) => {
+            this.setQuickSetting(8, value);
+          }
         })
         Row({ space: 12 }) {
           Column({ space: 2 }) {
             Text('垂直同步')
+              .fontFamily((this.useMisans ? 'MiSansSemibold' : ''))
               .fontSize(16)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.ohos_id_color_text_primary'))
             Text('立即切换呈现节奏；关闭可降低输入延迟')
+              .fontFamily((this.useMisans ? 'MiSans' : ''))
               .fontSize(12)
               .fontColor($r('sys.color.ohos_id_color_text_secondary'))
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
           Toggle({ type: ToggleType.Switch, isOn: this.menuVsync })
+            .selectedColor(accentHexFor(this.accentIndex))
             .onChange((value: boolean) => {
               this.menuVsync = value;
               session.spectatorMenuAction(4);
@@ -440,6 +530,23 @@ struct Game {
         .padding({ left: 16, right: 16, top: 10, bottom: 10 })
         .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
         .borderRadius(14)
+        if (!this.demo.active) {
+          Text('服务器信息')
+            .fontFamily((this.useMisans ? 'MiSansSemibold' : ''))
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+            .width('100%')
+            .padding({ left: 4, top: 2 })
+          Text(this.spectatorInfo.length > 0 ? this.spectatorInfo : '尚未收到服务器信息…')
+            .fontFamily((this.useMisans ? 'MiSans' : ''))
+            .fontSize(13)
+            .fontColor($r('sys.color.ohos_id_color_text_primary'))
+            .width('100%')
+            .padding(14)
+            .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
+            .borderRadius(14)
+        }
         this.menuRow('断开并返回大厅', '结束当前观战或回放', true, () => {
           this.menuOpen = false;
           this.loadingText = '正在断开连接…';
@@ -448,74 +555,20 @@ struct Game {
           this.ready = false;
           session.spectatorMenuAction(2);
         })
+        }
+        .width('100%')
+        .padding(18)
       }
       .width('92%')
-      .constraintSize({ maxWidth: 560 })
-      .padding(18)
+      .constraintSize({ maxWidth: 560, maxHeight: '92%' })
       .margin({ bottom: 18 })
       .backgroundColor($r('sys.color.ohos_id_color_dialog_bg'))
       .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
       .borderRadius(24)
+      .scrollBar(BarState.Auto)
     }
     .width('100%')
     .height('100%')
-  }
-
-  @Builder
-  private demoBar() {
-    Row({ space: 10 }) {
-      Button(this.demo.paused ? '继续' : '暂停', { buttonStyle: ButtonStyleMode.NORMAL })
-        .width(64)
-        .height(38)
-        .onClick(() => {
-          session.demoTogglePause();
-        })
-      Text(this.formatTime(this.demoTime()))
-        .fontSize(12)
-        .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-        .width(46)
-      Slider({
-        value: this.seekValue,
-        min: 0,
-        max: 100,
-        step: 0.1,
-        style: SliderStyle.OutSet
-      })
-        .layoutWeight(1)
-        .selectedColor($r('sys.color.ohos_id_color_emphasize'))
-        .trackColor($r('sys.color.ohos_id_color_component_normal'))
-        .onChange((value: number, mode: SliderChangeMode) => {
-          this.seekValue = value;
-          if (mode === SliderChangeMode.Begin) {
-            this.draggingSeek = true;
-          } else if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
-            this.draggingSeek = false;
-            session.demoSeekPercent(value / 100);
-          }
-        })
-      Text(this.formatTime(this.demo.totalSeconds))
-        .fontSize(12)
-        .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-        .width(46)
-      Button(this.speedLabel(), { buttonStyle: ButtonStyleMode.NORMAL })
-        .width(58)
-        .height(38)
-        .onClick(() => {
-          session.demoAdjustSpeed(1);
-        })
-      Button('关闭', { buttonStyle: ButtonStyleMode.NORMAL })
-        .width(58)
-        .height(38)
-        .fontColor($r('sys.color.ohos_id_color_alert'))
-        .onClick(() => {
-          this.closeDemo();
-        })
-    }
-    .width('100%')
-    .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-    .backgroundColor($r('sys.color.ohos_id_color_dialog_bg'))
-    .backgroundBlurStyle(BlurStyle.COMPONENT_THICK)
-    .borderRadius(18)
   }
 
   @Builder
@@ -523,11 +576,12 @@ struct Game {
     Column({ space: 0 }) {
       Row({ space: 12 }) {
         Button('返回', { buttonStyle: ButtonStyleMode.NORMAL })
-          .height(38)
+          .height(38) .fontColor($r('sys.color.ohos_id_color_text_primary'))
           .onClick(() => {
             this.rconOpen = false;
           })
         Text('RCON 管理')
+          .fontFamily((this.useMisans ? 'MiSansSemibold' : ''))
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('sys.color.ohos_id_color_text_primary'))
@@ -554,14 +608,6 @@ struct Game {
 
       if (!this.ready) {
         this.loadingOverlay()
-      }
-
-      if (this.demo.active && this.ready && !this.menuOpen && !this.rconOpen) {
-        Column() {
-          this.demoBar()
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, bottom: 14 })
       }
 
       if (this.menuOpen) {

@@ -16,7 +16,7 @@
         "icon": "$media:app_icon",
         "startWindowIcon": "$media:app_icon",
         "startWindowBackground": "$color:start_window",
-        "orientation": "portrait",
+        "orientation": "follow_desktop",
         "launchType": "singleton",
         "exported": true,
         "skills": [{ "entities": ["entity.system.home"], "actions": ["action.system.home"] }]

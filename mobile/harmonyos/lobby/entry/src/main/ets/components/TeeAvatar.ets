@@ -8,6 +8,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 const LOG_TAG = 'DDNetTeeAvatar';
 const RAW_SKIN_DIRECTORY = 'engine/data/skins';
 const REMOTE_SKIN_BASE = 'https://skins.ddnet.org/skin/';
+const DDSTATS_SKIN_BASE = 'https://skins.ddstats.tw/';
 const REMOTE_SKIN_LIMIT = 2 * 1024 * 1024;
 const REMOTE_CACHE_LIMIT = 24;
 const TEE_CANVAS_SIZE = 64;
@@ -83,14 +84,15 @@ function readRawSkin(resources: resourceManager.ResourceManager, name: string): 
   }
 }
 
-async function readRemoteSkin(name: string): Promise<SkinSourceData | undefined> {
-  const cached = remoteSkinCache.get(name);
+async function readRemoteSkin(name: string, baseUrl: string = REMOTE_SKIN_BASE): Promise<SkinSourceData | undefined> {
+  const cacheKey = `${baseUrl}|${name}`;
+  const cached = remoteSkinCache.get(cacheKey);
   if (cached) {
-    return { path: `remote:${name}`, buffer: cached };
+    return { path: `remote:${cacheKey}`, buffer: cached };
   }
   const client = http.createHttp();
   try {
-    const response = await client.request(`${REMOTE_SKIN_BASE}${encodeURIComponent(name)}.png`, {
+    const response = await client.request(`${baseUrl}${encodeURIComponent(name)}.png`, {
       method: http.RequestMethod.GET,
       expectDataType: http.HttpDataType.ARRAY_BUFFER,
       connectTimeout: 5000,
@@ -106,8 +108,8 @@ async function readRemoteSkin(name: string): Promise<SkinSourceData | undefined>
     if (remoteSkinCache.size >= REMOTE_CACHE_LIMIT) {
       remoteSkinCache.clear();
     }
-    remoteSkinCache.set(name, buffer);
-    return { path: `remote:${name}`, buffer };
+    remoteSkinCache.set(cacheKey, buffer);
+    return { path: `remote:${cacheKey}`, buffer };
   } catch {
     return undefined;
   } finally {
@@ -115,7 +117,7 @@ async function readRemoteSkin(name: string): Promise<SkinSourceData | undefined>
   }
 }
 
-async function skinCandidates(context: common.UIAbilityContext, name: string): Promise<SkinSourceData[]> {
+async function skinCandidates(context: common.UIAbilityContext, name: string, offlineProfile: boolean = false): Promise<SkinSourceData[]> {
   const directory = `${context.filesDir}/engine/data/skins`;
   const candidates: SkinSourceData[] = [];
   const sandboxSkin = readSandboxSkin(directory, name);
@@ -127,7 +129,13 @@ async function skinCandidates(context: common.UIAbilityContext, name: string): P
     candidates.push(rawSkin);
   }
   if (name !== 'default') {
-    const remoteSkin = await readRemoteSkin(name);
+    if (offlineProfile) {
+      const ddstatsSkin = await readRemoteSkin(name, DDSTATS_SKIN_BASE);
+      if (ddstatsSkin) {
+        candidates.push(ddstatsSkin);
+      }
+    }
+    const remoteSkin = await readRemoteSkin(name, REMOTE_SKIN_BASE);
     if (remoteSkin) {
       candidates.push(remoteSkin);
     }
@@ -264,6 +272,7 @@ export struct TeeAvatar {
   @Prop @Watch('onSkinNameChanged') colorBody: number = -1;
   @Prop @Watch('onSkinNameChanged') colorFeet: number = -1;
   @Prop sizeVp: number = 46;
+  @Prop @Watch('onSkinNameChanged') offlineProfile: boolean = false;
 
   @State private ready: boolean = false;
   private skinImage: image.PixelMap | null = null;
@@ -310,7 +319,7 @@ export struct TeeAvatar {
     }
     const context = hostContext as common.UIAbilityContext;
     const name = sanitizeSkinName(this.skinName);
-    const candidates = await skinCandidates(context, name);
+    const candidates = await skinCandidates(context, name, this.offlineProfile);
     if (generation !== this.loadGeneration || !this.active) {
       return;
     }

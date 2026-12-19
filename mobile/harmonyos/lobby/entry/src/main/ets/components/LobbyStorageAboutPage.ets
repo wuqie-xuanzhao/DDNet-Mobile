@@ -1,4 +1,6 @@
 import { bundleManager, common } from '@kit.AbilityKit';
+import { accentHexFor, lobbyFont, lobbyFontSemibold, lobbySpring, TOKEN_CARD_RADIUS, TOKEN_CHEVRON_SIZE, TOKEN_ROW_PAD_Y_DOUBLE, TOKEN_ROW_PAD_Y_SINGLE, TOKEN_ROW_TITLE_SIZE, TOKEN_SCROLL_GAP, TOKEN_TOUCH_TARGET } from '../LobbyTheme';
+import { LobbyBackHeader } from './LobbySettingsRows';
 import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import { fileIo } from '@kit.CoreFileKit';
@@ -32,19 +34,57 @@ interface MdRelease {
 
 @Component
 export struct LobbyStorageAboutPage {
+  @StorageProp('lobbyAccent') accentIndex: number = 0;
+  @StorageProp('lobbyUseMisans') useMisans: boolean = true;
+  @Prop isWide: boolean = false;
   @Prop @Watch('onModeChange') mode: string = 'storage';
   @Prop contentPadding: number = 0;
+  @Prop contentMaxWidth: number = 0;
+  @Prop @Watch('onNewReleaseJsonChanged') newReleaseJson: string = '';
   onBack: () => void = () => {
   };
   @State private storageRows: StorageRow[] = [];
   @State private storageTotal: string = '';
+  @State private storageTotalBytes: number = 0;
   @State private aboutVersion: string = '';
   @State private changelogText: string = '';
   @State private changelogReleases: MdRelease[] = [];
+  @State private newRelease: MdRelease | null = null;
+  @State private newReleaseUrl: string = '';
   @State private changelogLoading: boolean = false;
+  @State private changelogOpacity: number = 1;
+  @State private changelogSlideY: number = 0;
+  private active: boolean = false;
 
   aboutToAppear(): void {
+    this.active = true;
+    this.onNewReleaseJsonChanged();
     this.onModeChange();
+  }
+
+  aboutToDisappear(): void {
+    this.active = false;
+  }
+
+  private onNewReleaseJsonChanged(): void {
+    if (this.newReleaseJson.length === 0) {
+      this.newRelease = null;
+      this.newReleaseUrl = '';
+      return;
+    }
+    try {
+      const payload = JSON.parse(this.newReleaseJson) as Record<string, string>;
+      const body: string = payload['body'] ?? '';
+      this.newRelease = {
+        tag: payload['tag'] ?? '',
+        date: payload['date'] ?? '',
+        blocks: this.parseMarkdownBlocks(body.length > 0 ? body : '发现新版本')
+      };
+      this.newReleaseUrl = payload['url'] ?? '';
+    } catch {
+      this.newRelease = null;
+      this.newReleaseUrl = '';
+    }
   }
 
   private onModeChange(): void {
@@ -84,6 +124,19 @@ export struct LobbyStorageAboutPage {
     } catch {
     }
     return total;
+  }
+
+  private topStorageShare(): number {
+    if (this.storageTotalBytes <= 0 || this.storageRows.length === 0) {
+      return 0;
+    }
+    let maxBytes: number = 0;
+    for (const row of this.storageRows) {
+      if (row.bytes > maxBytes) {
+        maxBytes = row.bytes;
+      }
+    }
+    return Math.round(maxBytes * 100 / this.storageTotalBytes);
   }
 
   private storageGroupPaths(label: string): string[] {
@@ -135,6 +188,7 @@ export struct LobbyStorageAboutPage {
       rows.push({ label: '日志', bytes: logBytes });
       this.storageRows = rows;
       this.storageTotal = `共 ${this.formatBytes(total)}`;
+      this.storageTotalBytes = total;
     } catch {
       this.storageRows = [];
     }
@@ -239,7 +293,12 @@ export struct LobbyStorageAboutPage {
     AlertDialog.show({
       title,
       message,
-      primaryButton: { value: '关闭', action: () => {} },
+      primaryButton: {
+        value: '关闭',
+        fontColor: accentHexFor(this.accentIndex),
+        backgroundColor: Color.Transparent,
+        action: () => {}
+      },
     });
   }
 
@@ -276,6 +335,9 @@ export struct LobbyStorageAboutPage {
     try {
       const raw = await this.fetchJsonTextMirrors(
         'https://api.github.com/repos/wuqie-xuanzhao/DDNet-Mobile/releases?per_page=30', 1024 * 1024);
+      if (!this.active) {
+        return;
+      }
       const releases = JSON.parse(raw) as Record<string, Object>[];
       let item: Record<string, Object> | null = null;
       let tag = '';
@@ -301,20 +363,20 @@ export struct LobbyStorageAboutPage {
         this.showAboutDialog('检查更新', '当前已是最新版本');
         return;
       }
+      if (!this.active) {
+        return;
+      }
       const pageUrl = `${item['html_url'] ?? 'https://github.com/wuqie-xuanzhao/DDNet-Mobile/releases'}`;
-      AlertDialog.show({
-        title: `新版本 ${tag}`,
-        message: body.length > 0 ? body : '发现新版本',
-        primaryButton: {
-          value: '打开发布页',
-          action: () => {
-            this.openExternalUrl(pageUrl);
-          }
-        },
-        secondaryButton: { value: '关闭', action: () => {} },
-      });
+      this.onNewReleaseData(JSON.stringify({
+        tag: tag,
+        date: `${item['published_at'] ?? ''}`.substring(0, 10),
+        body: body,
+        url: pageUrl
+      }));
     } catch {
-      this.showAboutDialog('检查更新', '无法获取版本信息，请稍后重试');
+      if (this.active) {
+        this.showAboutDialog('检查更新', '无法获取版本信息，请稍后重试');
+      }
     }
   }
 
@@ -500,6 +562,21 @@ export struct LobbyStorageAboutPage {
       }
       this.changelogReleases = releases;
       this.changelogText = releases.length > 0 ? '' : '暂无更新日志';
+      if (releases.length > 0) {
+        // 加载完成的内容入场：淡入 + 自上而下轻滑，与页面切换动画同曲线族。
+        this.changelogOpacity = 0;
+        this.changelogSlideY = 24;
+        this.getUIContext().postFrameCallback({
+          onFrame: (_frameTimeInNano: number): void => {
+            animateTo({ curve: lobbySpring() }, () => {
+              this.changelogOpacity = 1;
+              this.changelogSlideY = 0;
+            });
+          },
+          onIdle: (_timeLeftInNano: number): void => {
+          }
+        });
+      }
     } catch {
       this.changelogReleases = [];
       this.changelogText = '无法获取更新日志';
@@ -521,31 +598,46 @@ export struct LobbyStorageAboutPage {
 
   @Builder
   private backHeader(title: string) {
-    Row({ space: 8 }) {
-      SymbolGlyph($r('sys.symbol.chevron_left'))
-        .fontSize(22)
-        .fontColor([$r('sys.color.ohos_id_color_text_primary')])
-        .onClick(() => {
-          this.onBack();
-        })
-      Text(title)
-        .fontSize(20)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('sys.color.ohos_id_color_text_primary'))
-    }
-    .width('100%')
-    .padding({ left: 4, right: 4, top: 2, bottom: 10 })
+    LobbyBackHeader({
+      title: title,
+      showBack: true,
+      onBack: () => {
+        this.onBack();
+      }
+    })
   }
 
   @Builder
-  private actionRow(title: string, summary: string, onTap: () => void) {
+  private kvRow(title: string, value: string) {
+    Row({ space: 8 }) {
+      Text(title)
+        .fontFamily(lobbyFont(this.useMisans))
+        .fontSize(TOKEN_ROW_TITLE_SIZE)
+        .fontColor($r('sys.color.ohos_id_color_text_primary'))
+        .layoutWeight(1)
+      Text(value)
+        .fontFamily(lobbyFont(this.useMisans))
+        .fontSize(14)
+        .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+        .textAlign(TextAlign.End)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: TOKEN_ROW_PAD_Y_SINGLE, bottom: TOKEN_ROW_PAD_Y_SINGLE })
+  }
+
+  @Builder
+  private actionRow(title: string, summary: string, onTap: () => void, flat: boolean = false) {
     Row({ space: 12 }) {
       Column({ space: 2 }) {
         Text(title)
+          .fontFamily(lobbyFont(this.useMisans))
           .fontSize(16)
           .fontColor($r('sys.color.ohos_id_color_text_primary'))
         if (summary.length > 0) {
           Text(summary)
+            .fontFamily(lobbyFont(this.useMisans))
             .fontSize(12)
             .fontColor($r('sys.color.ohos_id_color_text_secondary'))
             .maxLines(1)
@@ -555,14 +647,14 @@ export struct LobbyStorageAboutPage {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
       SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(18)
+        .fontSize(TOKEN_CHEVRON_SIZE)
         .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
     }
     .width('100%')
-    .padding(16)
-    .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-    .borderRadius(14)
-    .margin({ bottom: 8 })
+    .padding({ left: 16, right: 16, top: summary.length > 0 ? TOKEN_ROW_PAD_Y_DOUBLE : TOKEN_ROW_PAD_Y_SINGLE, bottom: summary.length > 0 ? TOKEN_ROW_PAD_Y_DOUBLE : TOKEN_ROW_PAD_Y_SINGLE })
+    .backgroundColor(flat ? Color.Transparent : $r('sys.color.ohos_id_color_list_card_bg'))
+    .borderRadius(flat ? 0 : TOKEN_CARD_RADIUS)
+    .margin({ bottom: flat ? 0 : 8 })
     .onClick(() => {
       onTap();
     })
@@ -571,52 +663,104 @@ export struct LobbyStorageAboutPage {
   @Builder
   private storagePage() {
     Scroll() {
-      Column({ space: 12 }) {
+      Row() {
+        Column({ space: 12 }) {
         this.backHeader('存储与缓存')
         if (this.storageRows.length === 0) {
           Row() {
-            LoadingProgress().width(18).height(18)
+            LoadingProgress().width(18).height(18).color(accentHexFor(this.accentIndex))
             Text(' 统计中…')
+              .fontFamily(lobbyFont(this.useMisans))
               .fontSize(14)
               .fontColor($r('sys.color.ohos_id_color_text_secondary'))
           }
           .width('100%')
           .padding({ left: 4 })
-        }
-        ForEach(this.storageRows, (row: StorageRow) => {
-          Row({ space: 8 }) {
-            Text(row.label)
-              .fontSize(16)
-              .fontColor($r('sys.color.ohos_id_color_text_primary'))
-              .layoutWeight(1)
-            Text(this.formatBytes(row.bytes))
-              .fontSize(14)
-              .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-            if (row.bytes > 0) {
-              Button('清理', { buttonStyle: ButtonStyleMode.TEXTUAL })
-                .height(36)
-                .onClick(() => {
-                  this.clearStorageGroup(row.label);
-                })
+        } else {
+          Row({ space: 16 }) {
+            Column({ space: 4 }) {
+              Text('存储空间')
+                .fontFamily(lobbyFont(this.useMisans))
+                .fontSize(14)
+                .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+              Text(this.storageTotal.length > 0 ? this.storageTotal : '共 0 B')
+                .fontFamily(lobbyFontSemibold(this.useMisans))
+                .fontSize(22)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.ohos_id_color_text_primary'))
+              Text(`占比最高类别 ${this.topStorageShare()}%`)
+                .fontFamily(lobbyFont(this.useMisans))
+                .fontSize(12)
+                .fontColor($r('sys.color.ohos_id_color_text_secondary'))
             }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Stack({ alignContent: Alignment.Center }) {
+              Progress({ value: this.topStorageShare(), total: 100, type: ProgressType.Ring })
+                .width(76)
+                .height(76)
+                .color(accentHexFor(this.accentIndex))
+                .style({ strokeWidth: 8 })
+              Text(`${this.topStorageShare()}%`)
+                .fontFamily(lobbyFontSemibold(this.useMisans))
+                .fontSize(16)
+                .fontColor($r('sys.color.ohos_id_color_text_primary'))
+            }
+            .width(84)
+            .height(84)
           }
           .width('100%')
           .padding(16)
           .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-          .borderRadius(14)
-        }, (row: StorageRow) => row.label)
-        Button('查看诊断日志', { buttonStyle: ButtonStyleMode.NORMAL })
+          .borderRadius(TOKEN_CARD_RADIUS)
+          Column({ space: 0 }) {
+            ForEach(this.storageRows, (row: StorageRow, rowIndex: number) => {
+              Column({ space: 0 }) {
+                Row({ space: 8 }) {
+                  Text(row.label)
+                    .fontFamily(lobbyFont(this.useMisans))
+                    .fontSize(TOKEN_ROW_TITLE_SIZE)
+                    .fontColor($r('sys.color.ohos_id_color_text_primary'))
+                    .layoutWeight(1)
+                  Text(this.formatBytes(row.bytes))
+                    .fontFamily(lobbyFont(this.useMisans))
+                    .fontSize(14)
+                    .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+                  if (row.bytes > 0) {
+                    Button('清理', { buttonStyle: ButtonStyleMode.TEXTUAL })
+                      .height(44) .fontColor(accentHexFor(this.accentIndex))
+                      .onClick(() => {
+                        this.clearStorageGroup(row.label);
+                      })
+                  }
+                }
+                .width('100%')
+                .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+                if (rowIndex < this.storageRows.length - 1) {
+                  Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
+                }
+              }
+              .width('100%')
+            }, (row: StorageRow) => row.label)
+          }
           .width('100%')
-          .height(44)
+          .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
+          .borderRadius(TOKEN_CARD_RADIUS)
+        }
+        Button('查看诊断日志', { buttonStyle: ButtonStyleMode.NORMAL })
+          .width('100%') .fontColor($r('sys.color.ohos_id_color_text_primary'))
+          .height(48)
           .onClick(() => {
             const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
             const content = loadLogContent(context);
             AlertDialog.show({
               title: '诊断日志',
               message: content,
-              primaryButton: { value: '关闭', action: () => {} },
+              primaryButton: { value: '关闭', fontColor: accentHexFor(this.accentIndex), backgroundColor: Color.Transparent, action: () => {} },
               secondaryButton: {
                 value: '复制日志',
+                fontColor: accentHexFor(this.accentIndex),
+                backgroundColor: Color.Transparent,
                 action: () => {
                   void copyLogText(content);
                 }
@@ -624,8 +768,8 @@ export struct LobbyStorageAboutPage {
             });
           })
         Button('清理全部', { buttonStyle: ButtonStyleMode.TEXTUAL })
-          .width('100%')
-          .height(44)
+          .width('100%') .fontColor(accentHexFor(this.accentIndex))
+          .height(48)
           .onClick(() => {
             for (const row of this.storageRows) {
               this.clearStorageGroup(row.label);
@@ -633,73 +777,162 @@ export struct LobbyStorageAboutPage {
           })
       }
       .width('100%')
-      .padding(this.contentPadding)
+      .padding({ left: this.contentPadding, right: this.contentPadding + (this.isWide ? TOKEN_SCROLL_GAP : 0), top: this.contentPadding, bottom: this.contentPadding })
+      .constraintSize({ maxWidth: this.isWide ? 10000 : this.contentMaxWidth })
+    }
+    .width('100%')
+    .justifyContent(FlexAlign.Center)
     }
     .width('100%')
     .height('100%')
-    .scrollBar(BarState.Off)
+    .margin({ right: this.isWide ? TOKEN_SCROLL_GAP : 0 })
+    .scrollBar(BarState.Auto)
   }
 
   @Builder
   private aboutPage() {
     Scroll() {
-      Column({ space: 12 }) {
+      Row() {
+        Column({ space: 12 }) {
         this.backHeader('关于')
-        Column({ space: 6 }) {
-          Text('DDNet Mobile')
-            .fontSize(22)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('sys.color.ohos_id_color_text_primary'))
-          Text(this.aboutVersion.length > 0 ? `版本 ${this.aboutVersion}` : '版本未知')
-            .fontSize(14)
-            .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-          Text('作者 DYL · DDraceNetwork 观战、回放与服务器管理')
-            .fontSize(13)
-            .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+        Column({ space: 12 }) {
+          Row({ space: 12 }) {
+            Image($r('app.media.app_icon'))
+              .width(56)
+              .height(56)
+              .borderRadius(12)
+            Column({ space: 2 }) {
+              Text('DDNet Mobile')
+                .fontFamily(lobbyFontSemibold(this.useMisans))
+                .fontSize(22)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.ohos_id_color_text_primary'))
+              Text(this.aboutVersion.length > 0 ? `版本 ${this.aboutVersion}` : '版本未知')
+                .fontFamily(lobbyFont(this.useMisans))
+                .fontSize(14)
+                .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+              Text('作者 DYL · DDraceNetwork 观战、回放与服务器管理')
+                .fontFamily(lobbyFont(this.useMisans))
+                .fontSize(13)
+                .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+          }
+          .width('100%')
+          Button('检查更新')
+            .width('100%')
+            .height(48)
+            .backgroundColor(accentHexFor(this.accentIndex))
+            .fontColor(Color.White)
+            .borderRadius(24)
+            .onClick(() => {
+              void this.checkUpdates();
+            })
         }
         .width('100%')
         .padding(16)
         .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-        .borderRadius(14)
-        this.actionRow('检查更新', this.changelogLoading ? '检查中…' : '', () => {
-          void this.checkUpdates();
-        })
-        this.actionRow('更新日志', '', () => {
-          this.onBackChangelog();
-        })
-        this.actionRow('源代码', 'GitHub', () => {
-          this.openExternalUrl('https://github.com/wuqie-xuanzhao/DDNet-Mobile');
-        })
-        this.actionRow('开源许可证', '', () => {
-          this.showAboutDialog('开源许可证', this.licenseText());
-        })
-        this.actionRow('第三方许可证', '', () => {
-          this.showAboutDialog('第三方许可证',
-            'DDNet 引擎（Teeworlds / DDRace / DDNet）\n开源许可证见「开源许可证」\n\n' +
-            'SDL3\nzlib 许可证 · https://www.libsdl.org/\n\n' +
-            'HarmonyOS ArkUI 与系统组件\n随系统许可证\n\n' +
-            'ddnet-libs 预编译依赖\n随上游各自许可证，见源代码仓库');
-        })
+        .borderRadius(TOKEN_CARD_RADIUS)
+        Column({ space: 0 }) {
+          this.kvRow('版本', this.aboutVersion.length > 0 ? this.aboutVersion : '未知')
+          Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
+          this.kvRow('作者', 'DYL')
+          Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
+          this.kvRow('说明', '观战、回放与服务器管理')
+          Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
+          this.actionRow('更新日志', this.changelogLoading ? '加载中…' : '', () => {
+            this.onBackChangelog();
+          }, true)
+          Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
+          this.actionRow('源代码', 'GitHub', () => {
+            this.openExternalUrl('https://github.com/wuqie-xuanzhao/DDNet-Mobile');
+          }, true)
+          Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
+          this.actionRow('开源许可证', '', () => {
+            this.showAboutDialog('开源许可证', this.licenseText());
+          }, true)
+          Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
+          this.actionRow('第三方许可证', '', () => {
+            this.showAboutDialog('第三方许可证',
+              'DDNet 引擎（Teeworlds / DDRace / DDNet）\n开源许可证见「开源许可证」\n\n' +
+              'SDL3\nzlib 许可证 · https://www.libsdl.org/\n\n' +
+              'HarmonyOS ArkUI 与系统组件\n随系统许可证\n\n' +
+              'ddnet-libs 预编译依赖\n随上游各自许可证，见源代码仓库');
+          }, true)
+        }
+        .width('100%')
+        .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
+        .borderRadius(TOKEN_CARD_RADIUS)
       }
       .width('100%')
-      .padding(this.contentPadding)
+      .padding({ left: this.contentPadding, right: this.contentPadding + (this.isWide ? TOKEN_SCROLL_GAP : 0), top: this.contentPadding, bottom: this.contentPadding })
+      .constraintSize({ maxWidth: this.isWide ? 10000 : this.contentMaxWidth })
+    }
+    .width('100%')
+    .justifyContent(FlexAlign.Center)
     }
     .width('100%')
     .height('100%')
-    .scrollBar(BarState.Off)
+    .margin({ right: this.isWide ? TOKEN_SCROLL_GAP : 0 })
+    .scrollBar(BarState.Auto)
   }
 
   onBackChangelog: () => void = () => {
   };
+
+  onOpenNewRelease: () => void = () => {
+  };
+
+  onNewReleaseData: (json: string) => void = () => {
+  };
+
+  private tableColumnWeights(block: MdBlock): number[] {
+    const visibleLen = (text: string): number => {
+      // 按渲染后可见文本量列宽：[文本](URL) 只计文本，`**`/` 等标记不计。
+      let result: string = text;
+      let guard: number = 0;
+      while (guard++ < 8) {
+        const open: number = result.indexOf('](');
+        if (open < 0) {
+          break;
+        }
+        const close: number = result.indexOf(')', open + 2);
+        const labelStart: number = result.lastIndexOf('[', open);
+        if (close < 0 || labelStart < 0) {
+          break;
+        }
+        result = result.substring(0, labelStart) + result.substring(labelStart + 1, open) + result.substring(close + 1);
+      }
+      return result.replace(/[*`~]/g, '').length;
+    };
+    const weights: number[] = [];
+    for (let col: number = 0; col < block.header.length; col++) {
+      let maxLen: number = visibleLen(block.header[col]);
+      for (const row of block.rows) {
+        if (row[col] !== undefined) {
+          const len: number = visibleLen(row[col]);
+          if (len > maxLen) {
+            maxLen = len;
+          }
+        }
+      }
+      weights.push(Math.max(1, Math.round(maxLen / 6)));
+    }
+    return weights.length > 0 ? weights : [1];
+  }
 
   @Builder
   private inlineSpans(line: string) {
     ForEach(this.parseInline(line), (seg: MdSeg) => {
       Span(seg.text)
         .fontWeight(seg.bold ? FontWeight.Bold : FontWeight.Regular)
+        .decoration({ type: seg.link.length > 0 ? TextDecorationType.Underline : TextDecorationType.None })
         .fontStyle(seg.italic ? FontStyle.Italic : FontStyle.Normal)
-        .fontFamily(seg.code ? 'monospace' : 'sans-serif')
-        .fontColor(seg.link.length > 0 ? $r('sys.color.ohos_id_color_emphasize') :
+        .fontFamily(seg.code ? 'monospace' : lobbyFont(this.useMisans))
+        .fontColor(seg.link.length > 0 ? accentHexFor(this.accentIndex) :
           (seg.code ? $r('sys.color.ohos_id_color_text_primary') : $r('sys.color.ohos_id_color_text_primary')))
         .onClick(() => {
           if (seg.link.length > 0) {
@@ -717,6 +950,7 @@ export struct LobbyStorageAboutPage {
       Text() {
         this.inlineSpans(line.trim().substring(4))
       }
+      .fontFamily(lobbyFont(this.useMisans))
       .fontSize(15)
       .fontWeight(FontWeight.Bold)
       .width('100%')
@@ -724,6 +958,7 @@ export struct LobbyStorageAboutPage {
       Text() {
         this.inlineSpans(line.trim().substring(3))
       }
+      .fontFamily(lobbyFont(this.useMisans))
       .fontSize(16)
       .fontWeight(FontWeight.Bold)
       .width('100%')
@@ -731,15 +966,17 @@ export struct LobbyStorageAboutPage {
       Text() {
         this.inlineSpans(line.trim().substring(2))
       }
+      .fontFamily(lobbyFont(this.useMisans))
       .fontSize(18)
       .fontWeight(FontWeight.Bold)
       .width('100%')
     } else if (line.trim().startsWith('> ')) {
       Row({ space: 8 }) {
-        Column().width(3).backgroundColor($r('sys.color.ohos_id_color_emphasize'))
+        Column().width(3).height(28).borderRadius(2).backgroundColor(accentHexFor(this.accentIndex))
         Text() {
           this.inlineSpans(line.trim().substring(2))
         }
+        .fontFamily(lobbyFont(this.useMisans))
         .fontSize(14)
         .fontColor($r('sys.color.ohos_id_color_text_secondary'))
         .layoutWeight(1)
@@ -751,6 +988,7 @@ export struct LobbyStorageAboutPage {
         Text() {
           this.inlineSpans(line.trim().substring(2))
         }
+        .fontFamily(lobbyFont(this.useMisans))
         .fontSize(14)
         .layoutWeight(1)
       }
@@ -760,6 +998,7 @@ export struct LobbyStorageAboutPage {
       Text() {
         this.inlineSpans(line.trim())
       }
+      .fontFamily(lobbyFont(this.useMisans))
       .fontSize(14)
       .width('100%')
     }
@@ -787,27 +1026,34 @@ export struct LobbyStorageAboutPage {
               Text() {
                 this.inlineSpans(cell)
               }
+              .fontFamily(lobbyFont(this.useMisans))
               .fontSize(12)
               .fontWeight(FontWeight.Bold)
-              .layoutWeight(1)
+              .fontColor($r('sys.color.ohos_id_color_text_primary'))
+              .layoutWeight(this.tableColumnWeights(block)[col] ?? 1)
               .padding({ left: 8, right: 8, top: 6, bottom: 6 })
             }, (cell: string, col: number) => `${col}-${cell}`)
           }
           .width('100%')
           .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
+          Divider().color($r('sys.color.ohos_id_color_list_separator'))
           ForEach(block.rows, (row: string[], rowIndex: number) => {
-            Divider().color($r('sys.color.ohos_id_color_list_separator'))
             Row() {
               ForEach(row, (cell: string, col: number) => {
                 Text() {
                   this.inlineSpans(cell)
                 }
+                .fontFamily(lobbyFont(this.useMisans))
                 .fontSize(12)
-                .layoutWeight(1)
+                .fontColor($r('sys.color.ohos_id_color_text_primary'))
+                .layoutWeight(this.tableColumnWeights(block)[col] ?? 1)
                 .padding({ left: 8, right: 8, top: 6, bottom: 6 })
               }, (cell: string, col: number) => `${rowIndex}-${col}-${cell}`)
             }
             .width('100%')
+            if (rowIndex < block.rows.length - 1) {
+              Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 8, right: 8 })
+            }
           }, (row: string[], rowIndex: number) => `${rowIndex}`)
         }
       }
@@ -824,15 +1070,26 @@ export struct LobbyStorageAboutPage {
     }
   }
 
+  // 单个版本卡片的正文块：由 LobbyReleaseCard 的 bodyBuilder 槽位渲染，
+  // 展开/折叠与箭头旋转状态归卡片自身管理。
+  @Builder
+  private releaseBlocks(release: MdRelease) {
+    ForEach(release.blocks, (block: MdBlock, blockIndex: number) => {
+      this.mdBlock(block)
+    }, (block: MdBlock, blockIndex: number) => `${release.tag}-${blockIndex}`)
+  }
+
   @Builder
   private changelogPage() {
     Scroll() {
-      Column({ space: 12 }) {
+      Row() {
+        Column({ space: 12 }) {
         this.backHeader('更新日志')
         if (this.changelogLoading) {
           Row({ space: 8 }) {
-            LoadingProgress().width(18).height(18)
+            LoadingProgress().width(18).height(18).color(accentHexFor(this.accentIndex))
             Text('加载中…')
+              .fontFamily(lobbyFont(this.useMisans))
               .fontSize(14)
               .fontColor($r('sys.color.ohos_id_color_text_secondary'))
           }
@@ -840,46 +1097,181 @@ export struct LobbyStorageAboutPage {
           .padding({ left: 4 })
         } else if (this.changelogReleases.length === 0) {
           Text(this.changelogText.length > 0 ? this.changelogText : '暂无更新日志')
+            .fontFamily(lobbyFont(this.useMisans))
             .fontSize(14)
             .fontColor($r('sys.color.ohos_id_color_text_primary'))
             .width('100%')
             .padding(16)
             .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-            .borderRadius(14)
+            .borderRadius(TOKEN_CARD_RADIUS)
         } else {
+          Column() {
           ForEach(this.changelogReleases, (release: MdRelease) => {
-            Column({ space: 8 }) {
-              Text(release.date.length > 0 ? `${release.tag}  ${release.date}` : release.tag)
-                .fontSize(16)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('sys.color.ohos_id_color_text_primary'))
-                .width('100%')
-              ForEach(release.blocks, (block: MdBlock, blockIndex: number) => {
-                this.mdBlock(block)
-              }, (block: MdBlock, blockIndex: number) => `${release.tag}-${blockIndex}`)
-            }
-            .width('100%')
-            .padding(16)
-            .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-            .borderRadius(14)
+            LobbyReleaseCard({
+              release: release,
+              bodyBuilder: (release: MdRelease) => {
+                this.releaseBlocks(release);
+              }
+            })
           }, (release: MdRelease) => release.tag)
+          }
+          .width('100%')
+          .opacity(this.changelogOpacity)
+          .translate({ y: this.changelogSlideY })
         }
       }
       .width('100%')
-      .padding(this.contentPadding)
+      .padding({ left: this.contentPadding, right: this.contentPadding + (this.isWide ? TOKEN_SCROLL_GAP : 0), top: this.contentPadding, bottom: this.contentPadding })
+      .constraintSize({ maxWidth: this.isWide ? 10000 : this.contentMaxWidth })
+    }
+    .width('100%')
+    .justifyContent(FlexAlign.Center)
     }
     .width('100%')
     .height('100%')
-    .scrollBar(BarState.Off)
+    .margin({ right: this.isWide ? TOKEN_SCROLL_GAP : 0 })
+    .scrollBar(BarState.Auto)
+  }
+
+  @Builder
+  private newReleasePage() {
+    Scroll() {
+      Row() {
+        Column({ space: 12 }) {
+        LobbyBackHeader({
+          title: this.newRelease !== null ? `新版本 ${this.newRelease.tag}` : '新版本',
+          showBack: true,
+          onBack: () => {
+            this.onBack();
+          }
+        })
+        if (this.newRelease !== null) {
+          Column({ space: 8 }) {
+            Text((this.newRelease?.date ?? '').length > 0 ? `${this.newRelease?.tag ?? ''}  ${this.newRelease?.date ?? ''}` : (this.newRelease?.tag ?? ''))
+              .fontFamily(lobbyFontSemibold(this.useMisans))
+              .fontSize(16)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('sys.color.ohos_id_color_text_primary'))
+              .width('100%')
+            ForEach(this.newRelease.blocks, (block: MdBlock, blockIndex: number) => {
+              this.mdBlock(block)
+            }, (block: MdBlock, blockIndex: number) => `${this.newRelease?.tag ?? 'new'}-${blockIndex}`)
+          }
+          .width('100%')
+          .padding(16)
+          .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
+          .borderRadius(TOKEN_CARD_RADIUS)
+        }
+        Button('打开发布页')
+          .width('100%')
+          .height(48)
+          .backgroundColor(accentHexFor(this.accentIndex))
+          .fontColor(Color.White)
+          .borderRadius(24)
+          .onClick(() => {
+            this.openExternalUrl(this.newReleaseUrl);
+          })
+        }
+        .width('100%')
+        .padding({ left: this.contentPadding, right: this.contentPadding + (this.isWide ? TOKEN_SCROLL_GAP : 0), top: this.contentPadding, bottom: this.contentPadding })
+        .constraintSize({ maxWidth: this.isWide ? 10000 : this.contentMaxWidth })
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
+      }
+      .width('100%')
+      .height('100%')
+      .margin({ right: this.isWide ? TOKEN_SCROLL_GAP : 0 })
+      .scrollBar(BarState.Auto)
   }
 
   build() {
-    if (this.mode === 'storage') {
+    if (this.mode === 'newRelease') {
+      this.newReleasePage()
+    } else if (this.mode === 'storage') {
       this.storagePage()
     } else if (this.mode === 'changelog') {
       this.changelogPage()
     } else {
       this.aboutPage()
     }
+  }
+}
+
+// 更新日志版本卡：头部点击展开/收起，正文淡入轻滑、箭头同曲线旋转，状态归卡片自管。
+// 收起先播淡出再卸载正文，展开先挂载再下一帧播淡入，与页面切换同走 lobbySpring 标尺；
+// 头部行保证 TOKEN_TOUCH_TARGET 高度并带按压反馈，不另造裸点击行。
+@Component
+struct LobbyReleaseCard {
+  @StorageProp('lobbyUseMisans') useMisans: boolean = true;
+  @Prop release: MdRelease = { tag: '', date: '', blocks: [] };
+  @BuilderParam bodyBuilder: (release: MdRelease) => void;
+  @State private expanded: boolean = true;
+  @State private chevronAngle: number = 180;
+  @State private contentOpacity: number = 1;
+  @State private contentShiftY: number = 0;
+
+  private toggleExpanded(): void {
+    if (this.expanded) {
+      animateTo({
+        curve: lobbySpring(),
+        onFinish: () => { this.expanded = false; }
+      }, () => {
+        this.chevronAngle = 0;
+        this.contentOpacity = 0;
+        this.contentShiftY = -6;
+      });
+      return;
+    }
+    this.expanded = true;
+    this.contentOpacity = 0;
+    this.contentShiftY = -6;
+    this.getUIContext().postFrameCallback({
+      onFrame: (_frameTimeInNano: number): void => {
+        animateTo({ curve: lobbySpring() }, () => {
+          this.chevronAngle = 180;
+          this.contentOpacity = 1;
+          this.contentShiftY = 0;
+        });
+      },
+      onIdle: (_timeLeftInNano: number): void => {
+      }
+    });
+  }
+
+  build() {
+    Column({ space: 8 }) {
+      Row({ space: 8 }) {
+        Text(this.release.date.length > 0 ? `${this.release.tag}  ${this.release.date}` : this.release.tag)
+          .fontFamily(lobbyFont(this.useMisans))
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('sys.color.ohos_id_color_text_primary'))
+          .layoutWeight(1)
+        SymbolGlyph($r('sys.symbol.chevron_down'))
+          .fontSize(16)
+          .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
+          .rotate({ z: 1, angle: this.chevronAngle, centerX: '50%', centerY: '50%' })
+      }
+      .width('100%')
+      .constraintSize({ minHeight: TOKEN_TOUCH_TARGET })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .accessibilityText(this.expanded ? '收起更新日志' : '展开更新日志')
+      .onClick(() => {
+        this.toggleExpanded();
+      })
+      if (this.expanded) {
+        Column({ space: 8 }) {
+          this.bodyBuilder(this.release)
+        }
+        .width('100%')
+        .opacity(this.contentOpacity)
+        .translate({ y: this.contentShiftY })
+      }
+    }
+    .width('100%')
+    .padding(16)
+    .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
+    .borderRadius(TOKEN_CARD_RADIUS)
   }
 }

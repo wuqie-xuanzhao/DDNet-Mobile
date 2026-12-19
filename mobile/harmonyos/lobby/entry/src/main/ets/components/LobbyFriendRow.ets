@@ -1,9 +1,13 @@
 import { LobbyServer } from '../LobbyData';
+import { accentHexFor, TOKEN_TOUCH_TARGET } from '../LobbyTheme';
 import { formatPingMs } from '../LobbyLogic';
 import { TeeAvatar } from './TeeAvatar';
+import { LobbyCapsuleActionButton } from './LobbySettingsRows';
 
 @Component
 export struct LobbyFriendRow {
+  @StorageProp('lobbyAccent') accentIndex: number = 0;
+  @StorageProp('lobbyUseMisans') useMisans: boolean = true;
   @Prop friend: string = '';
   @Prop skinName: string = 'default';
   @Prop colorBody: number;
@@ -42,6 +46,7 @@ export struct LobbyFriendRow {
         Column({ space: 6 }) {
           Row({ space: 6 }) {
             Text(this.friend)
+              .fontFamily((this.useMisans ? 'MiSansSemibold' : ''))
               .fontSize(16)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.ohos_id_color_text_primary'))
@@ -50,8 +55,9 @@ export struct LobbyFriendRow {
               .layoutWeight(1)
             if (this.clan.length > 0) {
               Text(`[${this.clan}]`)
+                .fontFamily((this.useMisans ? 'MiSans' : ''))
                 .fontSize(12)
-                .fontColor($r('sys.color.ohos_id_color_emphasize'))
+                .fontColor(accentHexFor(this.accentIndex))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
@@ -59,24 +65,15 @@ export struct LobbyFriendRow {
           .width('100%')
           if (this.servers.length === 0 && this.lastSeen.length > 0) {
             Text(`上次在线 ${this.lastSeen}`)
+              .fontFamily((this.useMisans ? 'MiSans' : ''))
               .fontSize(12)
               .fontColor($r('sys.color.ohos_id_color_text_secondary'))
           }
           ForEach(this.servers, (server: LobbyServer) => {
-            Button({ type: ButtonType.Capsule, buttonStyle: ButtonStyleMode.NORMAL }) {
-              Row({ space: 4 }) {
-                SymbolGlyph($r('sys.symbol.play_circle'))
-                  .fontSize(14)
-                  .fontColor([$r('sys.color.ohos_id_color_emphasize')])
-                Text(`跟随 · ${server.name} ${this.pingLabel(server)}`)
-                  .fontSize(12)
-                  .fontColor($r('sys.color.ohos_id_color_text_primary'))
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-            }
-            .height(32)
-            .onClick(() => { this.onJoin(server.address); })
+            LobbyCapsuleActionButton({
+              label: `跟随 · ${server.displayName} ${this.pingLabel(server)}`,
+              onTap: () => { this.onJoin(server.address); }
+            })
           }, (server: LobbyServer) => server.address)
         }
         .alignItems(HorizontalAlign.Start)
@@ -88,8 +85,8 @@ export struct LobbyFriendRow {
               .fontSize(18)
               .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
           }
-          .width(36)
-          .height(36)
+          .width(TOKEN_TOUCH_TARGET)
+          .height(TOKEN_TOUCH_TARGET)
           .accessibilityText(this.pinned ? '取消置顶' : '置顶')
           .onClick(() => { this.onTogglePin(); })
           Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -97,8 +94,8 @@ export struct LobbyFriendRow {
               .fontSize(18)
               .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
           }
-          .width(36)
-          .height(36)
+          .width(TOKEN_TOUCH_TARGET)
+          .height(TOKEN_TOUCH_TARGET)
           .accessibilityText('移除好友')
           .onClick(() => {
             this.onRemove();
@@ -116,11 +113,13 @@ export struct LobbyFriendRow {
 }
 @Component
 export struct LobbyFriendSectionHeader {
+  @StorageProp('lobbyUseMisans') useMisans: boolean = true;
   @Prop title: string = '';
 
   build() {
     Row() {
       Text(this.title)
+        .fontFamily((this.useMisans ? 'MiSansSemibold' : ''))
         .fontSize(14)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('sys.color.ohos_id_color_text_secondary'))

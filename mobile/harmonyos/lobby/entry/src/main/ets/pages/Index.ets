@@ -9,16 +9,18 @@ import session from 'libmain.so';
 import { buildLobbyQueryJson, CountryFilterOption, FriendProfile, LobbyClient, LobbyCommunity, LobbyServer, LobbyView,
   LobbyViewFriend, LobbyViewGroup, GameLanguageOption, loadCachedServers, loadFriendProfile, loadServers, lookupPlayer, PinnedChip,
   parseLobbyView, replaceFriends } from '../LobbyData';
-import { formatServerLocation, migrateLegacyHistory,
-  parseStoredProfiles, resolveFrameRate, roundRefreshRate } from '../LobbyLogic';
+import { bookmarkKey, buildSettingsSnapshot, DisplayChangeListener, formatServerLocation, migrateLegacyHistory,
+  normalizeServerAddress, parseBookmarks, parseStoredProfiles, registerDisplayRefresh, resolveFrameRate,
+  roundRefreshRate, ServerBookmark, unregisterDisplayRefresh } from '../LobbyLogic';
+import { collectDemos, demoDirectoryFor, exportDemoFile, importDemoFile } from '../DemoFiles';
 import { LobbyFriendPage } from '../components/LobbyFriendPage';
+import { EMPTY_FRIEND_SEARCH_SNAPSHOT, FriendPlayerController, FriendPlayerSearchSnapshot } from '../FriendPlayerSearch';
 import { LobbyTabBar, LobbyTabBarItem } from '../components/LobbyTabBar';
 import { RconAdmin } from '../components/RconAdmin';
 import { LobbySettingsPage } from '../components/LobbySettingsPage';
-import { LobbyCommunityPage } from '../components/LobbyCommunityPage';
 import { LobbyDemoPage } from '../components/LobbyDemoPage';
 import { LobbyServerPage } from '../components/LobbyServerPage';
-import { LobbyServerDetail } from '../components/LobbyServerDetail';
+import { accentSelectedIndex, setAccentIndex, setOledDark, setUseMisans, TOKEN_CONTENT_MAX_WIDTH } from '../LobbyTheme';
 
 const PROFILE_TTL_MS = 24 * 60 * 60 * 1000;
 const PROFILE_RETRY_MS = 30 * 60 * 1000;
@@ -30,8 +32,26 @@ struct Index {
   @State private communities: LobbyCommunity[] = [];
   @State private communityIndex: number = 0;
   @State private sortByPing: boolean = false;
+  @State private populationSort: boolean = false;
+  @State private reverseSort: boolean = false;
   @State private friendProfiles: FriendProfile[] = [];
   @State private appearance: number = 0;
+  @StorageProp('lobbyOledDark') oledDarkFlag: boolean = false;
+
+  // OLED 纯黑：本设备系统深色子背景本身即纯黑，开/关无可见差异；
+  // 非 OLED 的强制深色改用抬升灰底（#17171A），与纯黑拉开可见差距。
+  private systemDarkMode(): boolean {
+    try {
+      return (this.getUIContext().getHostContext() as common.UIAbilityContext).config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    } catch { return false; }
+  }
+
+  private rootBackground(): Resource | string {
+    const dark = this.appearance === 2 || (this.appearance !== 1 && this.systemDarkMode());
+    if (dark && this.oledDarkFlag) return '#000000';
+    return this.appearance === 2 ? '#17171A' : $r('sys.color.ohos_id_color_sub_background');
+  }
+
   @State private languageFileSel: string = 'system';
   @State private languageOptions: GameLanguageOption[] = [];
   @State private frameRates: number[] = [60, 30];
@@ -57,13 +77,19 @@ struct Index {
   @State private replayDemos: string[] = [];
   @State private name: string = '';
   @State private friendQuery: string = '';
+  // 搜索玩家名快照（官方精确查询/DDStats 档案），与好友列表筛选并行展示。
+  @State private friendSearchSnapshot: FriendPlayerSearchSnapshot = EMPTY_FRIEND_SEARCH_SNAPSHOT;
   @State private busy: boolean = false;
   @State private failed: boolean = false;
   @State private loaded: boolean = false;
   @State private occupied: boolean = true;
   @State private serverCountry: string = '';
   @State private autoDemoRecord: boolean = true;
-  @State private autoDemoMax: number = 10;
+  @State private autoDemoMax: number = 20;
+  @State private favoriteServers: ServerBookmark[] = [];
+  @State private recentServers: ServerBookmark[] = [];
+  @State private serverShortcut: string = '';
+  private settingsInitialized: boolean = false;
   // Game options shared with Android (GamePreferences wire ids 1..18,
   // minus 9/10/16 which travel as explicit session parameters above).
   @State private gameShowFps: boolean = false;
@@ -96,7 +122,7 @@ struct Index {
   private windowSizeListener?: (size: window.Size) => void;
   private windowEventListener?: (event: window.WindowEventType) => void;
   private windowVisibilityListener?: (visible: boolean) => void;
-  private displayChangeListener?: (displayId: number) => void;
+  private displayChangeListener?: DisplayChangeListener;
   private store?: preferences.Preferences;
   private frameRateManual: boolean = false;
   private preferredFrameRate: number = 0;
@@ -107,10 +133,17 @@ struct Index {
   private profilePending: boolean = false;
   private active: boolean = false;
   private lastViewKey: string = '';
-  private addingFriend: boolean = false;
+  private friendPlayerController: FriendPlayerController = new FriendPlayerController();
 
   aboutToAppear(): void {
     this.active = true;
+    this.friendPlayerController.bindHandlers({
+      onSnapshot: (snapshot: FriendPlayerSearchSnapshot) => { this.friendSearchSnapshot = snapshot; },
+      getFriends: () => this.friends,
+      saveFriends: (friends: string[]) => this.saveFriends(friends),
+      notify: (message: string) => this.notify(message),
+      clearManualName: () => { this.name = ''; }
+    });
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     try {
       this.store = preferences.getPreferencesSync(context, { name: 'lobby' });
@@ -121,8 +154,10 @@ struct Index {
       this.pinnedFriends = pins.length > 0 ? pins.split('\n') : [];
       this.pinnedFiltersCsv = this.store.getSync('pinnedFilters', '') as string;
       this.autoDemoRecord = this.store.getSync('autoDemo', true) as boolean;
-      const savedAutoDemoMax = this.store.getSync('autoDemoMax', 10) as number;
-      this.autoDemoMax = savedAutoDemoMax >= 0 && savedAutoDemoMax <= 1000 ? savedAutoDemoMax : 10;
+      const savedAutoDemoMax = this.store.getSync('autoDemoMax', 20) as number;
+      this.autoDemoMax = savedAutoDemoMax >= 0 && savedAutoDemoMax <= 1000 ? savedAutoDemoMax : 20;
+      this.favoriteServers = parseBookmarks(this.store.getSync('favoriteServers', '[]') as string);
+      this.recentServers = parseBookmarks(this.store.getSync('recentServers', '[]') as string);
       this.gameShowFps = this.store.getSync('gameFps', false) as boolean;
       this.gameNameplates = this.store.getSync('gameNameplates', true) as boolean;
       this.gameNameplatesClan = this.store.getSync('gameClan', false) as boolean;
@@ -152,6 +187,10 @@ struct Index {
       this.skinUrl = this.store.getSync('skinUrl', 'https://skins.ddnet.org/skin/') as string;
       const savedAppearance = this.store.getSync('appearance', 0) as number;
       this.appearance = savedAppearance === 1 || savedAppearance === 2 ? savedAppearance : 0;
+      const savedAccent = this.store.getSync('accent', 0) as number;
+      setAccentIndex(savedAccent >= 0 && savedAccent <= 4 ? savedAccent : 0);
+      setUseMisans(this.store.getSync('useMisans', true) as boolean);
+      setOledDark(this.store.getSync('oledDark', false) as boolean);
       const savedLanguage = this.store.getSync('language', 0) as number;
       const legacyLanguage = savedLanguage >= 0 && savedLanguage <= 5 ? savedLanguage : 0;
       const savedLanguageSel = this.store.getSync('languageFileSel', '') as string;
@@ -184,6 +223,7 @@ struct Index {
       }
       session.setCacheDir(cacheDir);
       session.setUserRoot(`${context.filesDir}/engine/user`);
+      this.initializeSettings();
       const cached = loadCachedServers();
       if (cached !== undefined && !this.loaded) {
         this.communities = cached.communities;
@@ -208,15 +248,16 @@ struct Index {
   }
 
   onBackPress(): boolean {
-    if (this.selectedTab === 4 && this.dest.length > 0) {
-      this.dest = this.dest === 'changelog' ? 'about' : '';
-      return true;
-    }
-    return false;
+    if (this.selectedTab !== 4 || this.dest.length === 0) { return false; }
+    // 只改 dest；转场动画由 LobbySettingsPage 的 dest @Watch 统一触发。
+    if (this.dest === 'changelog' || this.dest === 'newRelease') { this.dest = 'about'; return true; }
+    if (this.viewportWidth >= 600) { return false; }
+    this.dest = ''; return true;
   }
 
   aboutToDisappear(): void {
     this.active = false;
+    this.friendPlayerController.cancel();
     this.unregisterDisplayRefresh();
     this.unregisterWindowSize();
   }
@@ -261,9 +302,7 @@ struct Index {
     try {
       const screen = display.getDefaultDisplaySync();
       current = roundRefreshRate(screen.refreshRate);
-      const supported = (screen.supportedRefreshRates ?? [])
-        .map((rate: number): number => roundRefreshRate(rate))
-        .filter((rate: number): boolean => rate >= 30 && rate <= 240);
+      const supported = (screen.supportedRefreshRates ?? []) .map((rate: number): number => roundRefreshRate(rate)) .filter((rate: number): boolean => rate >= 30 && rate <= 240);
       rates = supported.length > 0 ? supported : [30, 60, 90, 120, 144, 165, 240];
       rates.push(30);
       rates = Array.from(new Set<number>(rates)).sort((a: number, b: number) => a - b);
@@ -280,27 +319,15 @@ struct Index {
 
   private registerDisplayRefresh(): void {
     this.unregisterDisplayRefresh();
-    try {
-      this.displayChangeListener = (displayId: number): void => {
-        if (this.active) {
-          this.refreshFrameRateOptions();
-        }
-      };
-      display.on('change', this.displayChangeListener);
-    } catch (error) {
-      this.displayChangeListener = undefined;
-      hilog.warn(0, 'DDNet', 'Could not observe display refresh rate: %{public}s', String(error));
-    }
+    this.displayChangeListener = registerDisplayRefresh(() => {
+      if (this.active) {
+        this.refreshFrameRateOptions();
+      }
+    });
   }
 
   private unregisterDisplayRefresh(): void {
-    try {
-      if (this.displayChangeListener !== undefined) {
-        display.off('change', this.displayChangeListener);
-      }
-    } catch (error) {
-      hilog.warn(0, 'DDNet', 'Could not stop observing display refresh rate: %{public}s', String(error));
-    }
+    unregisterDisplayRefresh(this.displayChangeListener);
     this.displayChangeListener = undefined;
   }
 
@@ -369,8 +396,11 @@ struct Index {
     }
   }
 
+  private isLandscape(): boolean { return this.viewportWidth > this.viewportHeight; }
+
   private isExpanded(): boolean {
-    return this.viewportWidth >= 600 && this.viewportWidth > this.viewportHeight * 1.15;
+    // 竖屏一律底部浮动页签；横屏且宽>=600vp 才走左侧栏（见 EntryAbility 方向跟随桌面）。
+    return this.isLandscape() && this.viewportWidth >= 600;
   }
 
   private loadLanguageOptions(context: common.UIAbilityContext): void {
@@ -415,6 +445,35 @@ struct Index {
     this.languageOptions = fallback;
   }
 
+  // 设置以 ABI 快照为运行时真值；preferences 只做持久化镜像（与 Android/iOS 同模式）。
+  private applySettingsToAbi(): boolean {
+    try {
+      return (session.settingsApply(buildSettingsSnapshot({
+        frameRate: this.frameRate, autoSpectate: this.autoSpectate, hideHud: this.hideHud, vsync: this.vsync,
+        skinSource: this.skinSource, playerName: this.playerName, playerClan: this.playerClan,
+        skinUrl: this.skinUrl, languageFile: this.languageFile(), backend: '',
+        showFps: this.gameShowFps, nameplates: this.gameNameplates, nameplatesClan: this.gameNameplatesClan,
+        showGuide: this.gameHookGuide, showOthers: this.gameOtherTeams, showChat: this.gameShowChat,
+        showKillfeed: this.gameShowKillfeed, highDetail: this.gameHighDetail, showMotd: this.gameShowMotd,
+        autoDemoRecord: this.autoDemoRecord, autoDemoMax: this.autoDemoMax,
+        sndVolume: this.gameMainVolume, sndVolumeAmbient: this.gameAmbientVolume,
+        sndVolumeEffect: this.gameEffectsVolume, sndVolumeUi: this.gameUiVolume
+      })) as number) === 0;
+    } catch {
+      return false;
+    }
+  }
+
+  private initializeSettings(): void {
+    if (!this.settingsInitialized) {
+      this.settingsInitialized = this.applySettingsToAbi();
+    }
+  }
+
+  private syncSettings(): void {
+    this.settingsInitialized = this.applySettingsToAbi();
+  }
+
   private languageLabel(): string {
     for (const option of this.languageOptions) {
       if (option.file === this.languageFileSel) {
@@ -449,9 +508,7 @@ struct Index {
     return '';
   }
 
-  private isCompact(): boolean {
-    return this.viewportWidth < 600;
-  }
+  private isCompact(): boolean { return this.viewportWidth < 600; }
 
   private contentPadding(): number {
     if (this.isExpanded()) {
@@ -460,9 +517,8 @@ struct Index {
     return this.isCompact() ? 16 : 24;
   }
 
-  private pageTopPadding(): number {
-    return this.viewportHeight < 600 ? 4 : 8;
-  }
+
+  private pageTopPadding(): number { return this.viewportHeight < 600 ? 4 : 8; }
 
   private serverColumns(): string {
     if (this.viewportWidth >= 1200) {
@@ -572,10 +628,7 @@ struct Index {
       counts.set(key, (counts.get(key) ?? 0) + 1);
       display.set(key, trimmed);
     }
-    return Array.from(counts.entries())
-      .sort((a: [string, number], b: [string, number]) => b[1] - a[1])
-      .slice(0, 8)
-      .map((entry: [string, number]) => display.get(entry[0]) ?? entry[0]);
+    return Array.from(counts.entries()) .sort((a: [string, number], b: [string, number]) => b[1] - a[1]) .slice(0, 8) .map((entry: [string, number]) => display.get(entry[0]) ?? entry[0]);
   }
 
   private pinnedChips(): PinnedChip[] {
@@ -602,7 +655,7 @@ struct Index {
   }
 
   private currentTitle(): string {
-    return ['服务器', '好友', '社区', '回放', '设置'][this.selectedTab] ?? '大厅';
+    return ['服务器', '好友', '回放', '管理', '设置'][this.selectedTab] ?? '大厅';
   }
 
   @Builder
@@ -631,10 +684,10 @@ struct Index {
       .tabBar(this.tabBarItem(0, '服务器', $r('sys.symbol.ohos_wifi')))
     TabContent() { this.friendPage() }
       .tabBar(this.tabBarItem(1, '好友', $r('sys.symbol.person_crop_circle_fill_1')))
-    TabContent() { this.communityPage() }
-      .tabBar(this.tabBarItem(2, '社区', $r('sys.symbol.list_bullet')))
     TabContent() { this.demoPage() }
-      .tabBar(this.tabBarItem(3, '回放', $r('sys.symbol.play_circle')))
+      .tabBar(this.tabBarItem(2, '回放', $r('sys.symbol.play_circle')))
+    TabContent() { this.adminPage() }
+      .tabBar(this.tabBarItem(3, '管理', $r('sys.symbol.wrench_and_screwdriver')))
     TabContent() { this.settingsPage() }
       .tabBar(this.tabBarItem(4, '设置', $r('sys.symbol.gearshape')))
   }
@@ -644,7 +697,7 @@ struct Index {
     this.selectedTab = index;
     this.updatePings();
     this.updateHistory();
-    if (index === 3) {
+    if (index === 2) {
       try {
         this.refreshDemos();
       } catch {
@@ -694,7 +747,8 @@ struct Index {
       serverMode: this.serverMode,
       onlyNonEmpty: this.occupied,
       includeClients: false,
-      serverSort: this.sortByPing ? 'ping' : 'players',
+      serverSort: this.populationSort ? 'population_latency' : this.sortByPing ? 'ping' : 'players',
+      serverReverse: this.reverseSort,
       friendSearch: this.friendQuery,
       friendFilter,
       presenceKnown: this.loaded,
@@ -769,6 +823,7 @@ struct Index {
     try {
       this.store?.putSync(key, value);
       await this.store?.flush();
+      this.syncSettings();
     } catch {
       this.notify('无法保存设置');
     }
@@ -778,6 +833,7 @@ struct Index {
     try {
       this.store?.putSync(key, value);
       await this.store?.flush();
+      this.syncSettings();
     } catch {
       this.notify('无法保存设置');
     }
@@ -795,8 +851,19 @@ struct Index {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const modes = [ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET,
       ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT, ConfigurationConstant.ColorMode.COLOR_MODE_DARK];
+    const mode = modes[this.appearance] ?? modes[0];
     try {
-      context.getApplicationContext().setColorMode(modes[this.appearance] ?? modes[0]);
+      // API 18+ 用 UIAbility 级 setColorMode（优先级高于应用级）；低版本回退应用级。
+      let applied = false;
+      try {
+        context.setColorMode(mode);
+        applied = true;
+      } catch {
+        applied = false;
+      }
+      if (!applied) {
+        context.getApplicationContext().setColorMode(mode);
+      }
     } catch {
       this.notify('无法切换主题');
     }
@@ -945,32 +1012,6 @@ struct Index {
     }
   }
 
-  private async addFriend(): Promise<void> {
-    const name = this.name.trim();
-    if (name.length === 0 || /[\r\n]/.test(name) || this.addingFriend ||
-      this.friends.some((friend: string) => friend.toLowerCase() === name.toLowerCase())) {
-      return;
-    }
-    this.addingFriend = true;
-    try {
-      const canonical: string = await lookupPlayer(name);
-      if (canonical.length === 0) {
-        this.notify('未找到该玩家');
-        return;
-      }
-      if (this.friends.some((friend: string) => friend.toLowerCase() === canonical.toLowerCase())) {
-        this.notify('已经是好友');
-        return;
-      }
-      await this.saveFriends([...this.friends, canonical]);
-      this.name = '';
-    } catch {
-      this.notify('无法查询该玩家，请稍后重试');
-    } finally {
-      this.addingFriend = false;
-    }
-  }
-
   private async setOccupied(value: boolean): Promise<void> {
     this.occupied = value;
     this.updatePings();
@@ -985,152 +1026,99 @@ struct Index {
 
   private demoDirectory(): string {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    return `${context.filesDir}/engine/user/demos`;
-  }
-
-  private demosIn(directory: string): string[] {
-    return fileIo.accessSync(directory) ? fileIo.listFileSync(directory)
-      .filter((name: string) => name.toLowerCase().endsWith('.demo'))
-      .map((name: string): string => `${directory}/${name}`) : [];
+    return demoDirectoryFor(context);
   }
 
   private refreshDemos(): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    const directory = this.demoDirectory();
-    this.recordings = this.sortDemos([...this.demosIn(directory), ...this.demosIn(`${context.filesDir}/demos`)]);
-    this.automaticDemos = this.sortDemos(this.demosIn(`${directory}/auto`));
-    this.replayDemos = this.sortDemos(this.demosIn(`${directory}/replays`));
-  }
-
-  private sortDemos(paths: string[]): string[] {
-    const dates = new Map<string, number>();
-    for (const path of paths) {
-      try {
-        const stat = fileIo.statSync(path);
-        if (stat.isFile()) {
-          dates.set(path, stat.mtime);
-        }
-      } catch {
-        // The engine may remove an automatic recording during enumeration.
-      }
-    }
-    return Array.from(dates.keys()).sort((first: string, second: string): number =>
-      (dates.get(second) ?? 0) - (dates.get(first) ?? 0) || first.localeCompare(second));
+    const collections = collectDemos(context);
+    this.recordings = collections.recordings;
+    this.automaticDemos = collections.automatic;
+    this.replayDemos = collections.replays;
   }
 
   private async exportDemo(path: string): Promise<void> {
     if (this.importing) {
       return;
     }
-    this.importing = true;
-    try {
-      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const options = new picker.DocumentSaveOptions();
-      options.newFileNames = [path.substring(path.lastIndexOf('/') + 1)];
-      const selection = await new picker.DocumentViewPicker(context).save(options);
-      if (selection.length === 0) {
-        return;
-      }
-      const output = await fileIo.open(selection[0], fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
-      try {
-        await fileIo.copyFile(path, output.fd);
-      } finally {
-        await fileIo.close(output);
-      }
-      this.notify('已导出回放');
-    } catch {
-      this.notify('无法导出回放');
-    } finally {
-      this.importing = false;
-    }
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    await exportDemoFile(context, path, (message: string) => this.notify(message),
+      (busy: boolean) => {
+        this.importing = busy;
+      });
   }
 
   private async importDemo(): Promise<void> {
     if (this.importing) {
       return;
     }
-    this.importing = true;
-    try {
-      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const options = new picker.DocumentSelectOptions();
-      options.maxSelectNumber = 1;
-      options.fileSuffixFilters = ['DDNet Demo|.demo'];
-      const selection = await new picker.DocumentViewPicker(context).select(options);
-      if (selection.length === 0) {
-        return;
-      }
-      const name = new fileUri.FileUri(selection[0]).name;
-      if (!name.toLowerCase().endsWith('.demo') || name.includes('/') || name.includes('\\')) {
-        this.notify('请选择 DDNet Demo 文件');
-        return;
-      }
-      const input = await fileIo.open(selection[0], fileIo.OpenMode.READ_ONLY);
-      try {
-        const magic = new Uint8Array(7);
-        const length = await fileIo.read(input.fd, magic.buffer, { offset: 0, length: magic.length });
-        const expected = [84, 87, 68, 69, 77, 79, 0];
-        if (length !== expected.length || expected.some((value: number, index: number) => value !== magic[index])) {
-          this.notify('请选择有效的 DDNet Demo 文件');
-          return;
-        }
-        const directory = this.demoDirectory();
-        if (!fileIo.accessSync(directory)) {
-          fileIo.mkdirSync(directory, true);
-        }
-        const stem = name.slice(0, -5);
-        let target = `${directory}/${name}`;
-        let suffix = 2;
-        while (fileIo.accessSync(target)) {
-          target = `${directory}/${stem} (${suffix}).demo`;
-          suffix++;
-        }
-        try {
-          await fileIo.copyFile(input.fd, target);
-        } catch {
-          if (fileIo.accessSync(target)) {
-            fileIo.unlinkSync(target);
-          }
-          throw new Error('Could not import demo');
-        }
-        this.refreshDemos();
-      } finally {
-        await fileIo.close(input);
-      }
-    } catch {
-      this.notify('无法导入回放');
-    } finally {
-      this.importing = false;
-    }
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    await importDemoFile(context, (message: string) => this.notify(message),
+      (busy: boolean) => {
+        this.importing = busy;
+      }, () => this.refreshDemos());
   }
 
   @Builder
   private destination(name: string, parameter: Object) {
     NavDestination() {
-      if (name === 'server') {
-        LobbyServerDetail({
-          server: parameter as LobbyServer,
-          contentPadding: this.contentPadding(),
-          onAdmin: (address: string) => {
-            this.paths.pushPath({ name: 'admin', param: address });
-          },
-          onJoin: (address: string) => { void this.joinServer(address); }
-        })
-      } else if (name === 'admin') {
+      if (name === 'admin') {
         RconAdmin({ initialAddress: parameter as string })
       } else {
         Column() {
           Text('未找到页面').fontSize(15).fontColor($r('sys.color.ohos_id_color_text_secondary'))
         }
-        .width('100%')
-        .height('100%')
-        .justifyContent(FlexAlign.Center)
+        .width('100%') .height('100%') .justifyContent(FlexAlign.Center)
       }
     }
-    .title(name === 'admin' ? 'RCON 管理' : '服务器详情')
-    .backgroundColor($r('sys.color.ohos_id_color_sub_background'))
+    .title(name === 'admin' ? 'RCON 管理' : '服务器详情') .backgroundColor(this.rootBackground())
+  }
+
+  private persistBookmarks(key: string, bookmarks: ServerBookmark[]): void {
+    try {
+      this.store?.putSync(key, JSON.stringify(bookmarks));
+      void this.store?.flush();
+    } catch {
+      this.notify('无法保存服务器收藏');
+    }
+  }
+
+  private toggleFavoriteServer(server: LobbyServer): void {
+    const key = bookmarkKey(server.pingAddress);
+    const index = this.favoriteServers.findIndex((bookmark: ServerBookmark) => bookmarkKey(bookmark.address) === key);
+    if (index >= 0) this.favoriteServers.splice(index, 1);
+    else this.favoriteServers.push({ address: normalizeServerAddress(server.pingAddress) ?? server.pingAddress, name: server.name });
+    this.favoriteServers = this.favoriteServers.slice();
+    this.persistBookmarks('favoriteServers', this.favoriteServers);
+  }
+
+  private recordRecentServer(address: string, name: string): void {
+    const normalized = normalizeServerAddress(address);
+    if (normalized === null) return;
+    const key = bookmarkKey(normalized);
+    this.recentServers = [{ address: normalized, name: name.length > 0 ? name : normalized },
+      ...this.recentServers.filter((bookmark: ServerBookmark) => bookmarkKey(bookmark.address) !== key)].slice(0, 30);
+    this.persistBookmarks('recentServers', this.recentServers);
+  }
+
+  private findLiveServer(address: string): LobbyServer | undefined {
+    return this.servers.find((server: LobbyServer) => bookmarkKey(server.pingAddress) === bookmarkKey(address));
+  }
+
+  private manualConnect(input: string): void {
+    const address = normalizeServerAddress(input);
+    if (address === null) {
+      this.notify('地址格式不正确，需要 IP:Port 或 tw-0.6+udp://IP:Port');
+      return;
+    }
+    const live = this.findLiveServer(address);
+    this.recordRecentServer(address, live?.name ?? '');
+    void this.launchGame(address, '', '');
   }
 
   private joinServer(address: string, followName: string = ''): void {
+    const live = this.findLiveServer(address);
+    this.recordRecentServer(address, live?.name ?? '');
     void this.launchGame(address, followName, '');
   }
 
@@ -1166,11 +1154,17 @@ struct Index {
         abilityName: 'GameAbility',
         parameters: { server, followName, demo, frameRate: this.frameRate, autoSpectate: this.autoSpectate,
           hideHud: this.hideHud, vsync: this.vsync, playerName: this.playerName, playerClan: this.playerClan,
+          accent: accentSelectedIndex(), useMisans: AppStorage.get<boolean>('lobbyUseMisans') ?? true,
+          appearance: this.appearance,
           skinSource: this.skinSource, skinUrl: this.skinUrl, languageFile: this.languageFile(),
           autoDemo: this.autoDemoRecord, autoDemoMax: this.autoDemoMax,
           gameOptions: this.gameOptionsWire() }
       };
       await context.startAbility(want);
+      if (server.length > 0) {
+        const live = this.findLiveServer(server);
+        this.recordRecentServer(server, live?.name ?? '');
+      }
     } catch {
       this.notify('无法启动观战引擎');
     } finally {
@@ -1197,7 +1191,14 @@ struct Index {
       selectedCountry: this.serverCountry,
       selectedMode: this.serverMode,
       contentPadding: this.contentPadding(),
+      contentMaxWidth: this.isExpanded() ? 10000 : TOKEN_CONTENT_MAX_WIDTH,
       pageTopPadding: this.pageTopPadding(),
+      populationSort: this.populationSort,
+      reverseSort: this.reverseSort,
+      favorites: this.favoriteServers,
+      recent: this.recentServers,
+      shortcut: this.serverShortcut,
+      allServers: this.servers,
       onRefresh: () => {
         void this.refreshServers();
       },
@@ -1215,7 +1216,17 @@ struct Index {
       },
       onSortChanged: (value: boolean) => {
         this.sortByPing = value;
+        this.populationSort = false;
+        this.reverseSort = false;
         void this.storeSetting('sortByPing', value);
+        this.refreshView();
+      },
+      onSortSelected: (mode: string, reverse: boolean) => {
+        this.populationSort = mode === 'population_latency';
+        this.sortByPing = mode === 'ping';
+        this.reverseSort = mode !== 'players' && reverse;
+        void this.storeSetting('sortByPing', this.sortByPing);
+        this.serverShortcut = '';
         this.refreshView();
       },
       onPinnedChip: (key: string) => {
@@ -1232,11 +1243,17 @@ struct Index {
       onTogglePin: (key: string) => {
         this.togglePinnedFilter(key);
       },
-      onAdmin: (address: string) => {
-        this.paths.pushPath({ name: 'admin', param: address });
-      },
       onOpen: (server: LobbyServer) => {
-        this.paths.pushPath({ name: 'server', param: server });
+        this.joinServer(server.address);
+      },
+      onToggleFavorite: (server: LobbyServer) => {
+        this.toggleFavoriteServer(server);
+      },
+      onShortcutChanged: (shortcut: string) => {
+        this.serverShortcut = shortcut;
+      },
+      onManualConnect: (address: string) => {
+        this.manualConnect(address);
       }
     })
   }
@@ -1313,12 +1330,18 @@ struct Index {
       friendProfiles: this.friendProfiles,
       servers: this.servers,
       profileWarning: this.profileWarning,
+      searchSnapshot: this.friendSearchSnapshot,
       contentPadding: this.contentPadding(),
+      contentMaxWidth: this.isExpanded() ? 10000 : TOKEN_CONTENT_MAX_WIDTH,
       onQueryChanged: () => {
+        this.refreshView();
+        this.friendPlayerController.schedule(this.friendQuery);
+      },
+      onPresenceChanged: () => {
         this.refreshView();
       },
       onAddFriend: () => {
-        void this.addFriend();
+        void this.friendPlayerController.addByName(this.name, true);
       },
       onImportFriends: () => {
         void this.importFriends();
@@ -1334,22 +1357,25 @@ struct Index {
       },
       onRemoveFriend: (name: string) => {
         void this.saveFriends(this.friends.filter((item: string) => item !== name));
+      },
+      onAddPlayer: (name: string) => {
+        void this.friendPlayerController.addDirect(name);
+      },
+      onFollowPlayer: (address: string, followName: string) => {
+        this.joinServer(address, followName);
+      },
+      onRetryPlayerSearch: () => {
+        this.friendPlayerController.retry(this.friendQuery);
+      },
+      onCopyPlayerName: (name: string) => {
+        void this.friendPlayerController.copyPlayerName(name);
       }
     })
   }
 
   @Builder
-  private communityPage() {
-    LobbyCommunityPage({
-      communities: this.communities,
-      busy: this.busy,
-      contentPadding: this.contentPadding(),
-      onSelectCommunity: (index: number) => {
-        this.query = '';
-        this.communityIndex = index;
-        this.tabsController.changeIndex(0);
-      }
-    })
+  private adminPage() {
+    RconAdmin({ initialAddress: '' })
   }
 
   @Builder
@@ -1360,6 +1386,7 @@ struct Index {
       replayDemos: this.replayDemos,
       importing: this.importing,
       contentPadding: this.contentPadding(),
+      contentMaxWidth: this.isExpanded() ? 10000 : TOKEN_CONTENT_MAX_WIDTH,
       onImport: () => {
         void this.importDemo();
       },
@@ -1388,8 +1415,6 @@ struct Index {
       autoSpectate: $autoSpectate,
       hideHud: $hideHud,
       vsync: $vsync,
-      occupied: $occupied,
-      sortByPing: $sortByPing,
       autoDemoRecord: $autoDemoRecord,
       autoDemoMax: $autoDemoMax,
       gameShowFps: $gameShowFps,
@@ -1410,6 +1435,10 @@ struct Index {
       frameRates: this.frameRates,
       currentRefreshRate: this.currentRefreshRate,
       contentPadding: this.contentPadding(),
+      contentMaxWidth: this.isExpanded() ? 10000 : TOKEN_CONTENT_MAX_WIDTH,
+      isWide: this.viewportWidth >= 600, paneWidth: Math.min(470, Math.max(320, Math.round(this.viewportWidth * 0.36))),
+      onBackPressHandled: () => {
+      },
       onSettingChanged: (key: string, value: boolean | number | string) => {
         this.storeSettingValue(key, value);
       },
@@ -1421,15 +1450,6 @@ struct Index {
         this.preferredFrameRate = this.frameRates[index];
         this.frameRate = this.preferredFrameRate;
         void this.storeSetting('frameRate', this.preferredFrameRate);
-      },
-      onOccupiedChanged: (value: boolean) => {
-        void this.setOccupied(value);
-      },
-      onClearPings: () => {
-        session.clearPings();
-        this.lastPingRevision = 0;
-        this.refreshView();
-        this.updatePings();
       }
     })
   }
@@ -1444,20 +1464,11 @@ struct Index {
         }) {
           this.tabContents()
         }
-        .barMode(BarMode.Fixed)
-        .vertical(true)
-        .barWidth(116)
-        .scrollable(false)
-        .animationDuration(180)
-        .width('100%')
-        .height('100%')
-        .backgroundColor($r('sys.color.ohos_id_color_sub_background'))
-        .onAnimationStart((index: number, targetIndex: number) => {
+        .barMode(BarMode.Fixed) .vertical(true) .barWidth(116) .scrollable(false) .animationDuration(180) .width('100%') .height('100%') .backgroundColor(this.rootBackground()) .onAnimationStart((index: number, targetIndex: number) => {
           if (index !== targetIndex) {
             this.selectedTab = targetIndex;
           }
-        })
-        .onChange((index: number) => { this.selectTab(index); })
+        }) .onChange((index: number) => { this.selectTab(index); })
       } else {
         Stack({ alignContent: Alignment.Bottom }) {
           Tabs({
@@ -1467,31 +1478,16 @@ struct Index {
           }) {
             this.tabContents()
           }
-          .barMode(BarMode.Fixed)
-          .barHeight(0)
-          .scrollable(false)
-          .animationDuration(180)
-          .width('100%')
-          .height('100%')
-          .padding({ bottom: 80 })
-          .backgroundColor($r('sys.color.ohos_id_color_sub_background'))
-          .onAnimationStart((index: number, targetIndex: number) => {
+          .barMode(BarMode.Fixed) .barHeight(0) .scrollable(false) .animationDuration(180) .width('100%') .height('100%') .padding({ bottom: 80 }) .backgroundColor(this.rootBackground()) .onAnimationStart((index: number, targetIndex: number) => {
             if (index !== targetIndex) {
               this.selectedTab = targetIndex;
             }
-          })
-          .onChange((index: number) => { this.selectTab(index); })
+          }) .onChange((index: number) => { this.selectTab(index); })
           this.floatingTabBar()
         }
-        .width('100%')
-        .height('100%')
+        .width('100%') .height('100%')
       }
     }
-    .mode(NavigationMode.Stack)
-    .title(this.currentTitle())
-    .titleMode(NavigationTitleMode.Mini)
-    .hideBackButton(true)
-    .navDestination(this.destination)
-    .backgroundColor($r('sys.color.ohos_id_color_sub_background'))
+    .mode(NavigationMode.Stack) .title(this.currentTitle()) .titleMode(NavigationTitleMode.Mini) .hideBackButton(true) .navDestination(this.destination) .backgroundColor(this.rootBackground())
   }
 }

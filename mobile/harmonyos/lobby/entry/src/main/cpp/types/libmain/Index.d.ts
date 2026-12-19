@@ -113,6 +113,45 @@ export const resourceClearActive: (slot: number) => number;
 export const resourceDelete: (slot: number, id: string) => number;
 export const resourceImport: (slot: number, path: string, name: string) => number;
 export const resourcePreviewPath: (hash: string, url: string) => string;
+export const resourceLocalPath: (slot: number, id: string, kind: number) => string;
 export const soundPackImport: (path: string) => number;
 export const soundPackClear: () => number;
 export const soundPackActive: () => number;
+export const resourceClearPointer: (slot: number) => number;
+export const validateTexture: (data: Uint8Array, columns: number, rows: number, requireRgba: boolean) => boolean;
+export const validateDemo: (path: string) => boolean;
+export const quickSettingsSnapshot: () => number;
+export const setQuickSetting: (flag: number, enabled: boolean) => void;
+
+export interface SettingsSnapshotFull {
+  frameRate: number;
+  autoSpectate: boolean;
+  hideHud: boolean;
+  vsync: boolean;
+  skinSource: number;
+  showFps: number;
+  nameplates: number;
+  nameplatesClan: number;
+  showGuide: number;
+  showOthers: number;
+  showOthersAlpha: number;
+  showChat: number;
+  showKillfeed: number;
+  highDetail: number;
+  showMotd: number;
+  autoDemoRecord: number;
+  autoDemoMax: number;
+  sndVolume: number;
+  sndVolumeAmbient: number;
+  sndVolumeEffect: number;
+  sndVolumeUi: number;
+  revision: number;
+  playerName: string;
+  playerClan: string;
+  skinUrl: string;
+  languageFile: string;
+  backend: string;
+}
+
+export const settingsSnapshot: () => SettingsSnapshotFull;
+export const settingsApply: (settings: SettingsSnapshotFull) => number;

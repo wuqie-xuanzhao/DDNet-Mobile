@@ -1,4 +1,5 @@
 import session from 'libmain.so';
+import { accentHexFor } from '../LobbyTheme';
 
 interface RconPlayerRow {
   id: number;
@@ -34,6 +35,8 @@ const SNAPSHOT_FAILURE_LIMIT = 10;
 
 @Component
 export struct RconAdmin {
+  @StorageProp('lobbyAccent') accentIndex: number = 0;
+  @StorageProp('lobbyUseMisans') useMisans: boolean = true;
   initialAddress: string = '';
 
   @State private address: string = '';
@@ -184,9 +187,9 @@ export struct RconAdmin {
     return address;
   }
 
-  private stateColor(): Resource {
+  private stateColor(): Resource | string {
     if (this.stateCode === STATE_AUTHENTICATED) {
-      return $r('sys.color.ohos_id_color_emphasize');
+      return accentHexFor(this.accentIndex);
     }
     if (this.stateCode === STATE_AUTH_FAILED || this.stateCode === STATE_FAILED ||
       this.stateCode === STATE_TIMEOUT || this.stateCode === STATE_DISCONNECTED) {
@@ -483,6 +486,7 @@ export struct RconAdmin {
     Column({ space: 10 }) {
       Row({ space: 10 }) {
         Text(this.stateLabel())
+          .fontFamily((this.useMisans ? 'MiSansSemibold' : ''))
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.stateColor())
@@ -491,16 +495,19 @@ export struct RconAdmin {
           Button('断开')
             .height(34)
             .buttonStyle(ButtonStyleMode.NORMAL)
+            .fontColor($r('sys.color.ohos_id_color_text_primary'))
             .onClick(() => { this.disconnect(); })
         }
       }
       .width('100%')
       Text(this.stateDescription())
+        .fontFamily((this.useMisans ? 'MiSans' : ''))
         .fontSize(12)
         .fontColor($r('sys.color.ohos_id_color_text_secondary'))
         .width('100%')
       if (this.address.length > 0) {
         Text(this.authenticated ? `${this.address} · ${this.players.length} 名玩家` : this.address)
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
           .fontSize(12)
           .fontColor($r('sys.color.ohos_id_color_text_secondary'))
           .width('100%')
@@ -509,18 +516,21 @@ export struct RconAdmin {
       }
       if (this.lastError.length > 0 && this.lastError !== this.stateDescription()) {
         Text(this.lastError)
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
           .fontSize(12)
           .fontColor($r('sys.color.ohos_id_color_alert'))
           .width('100%')
       }
       if (this.actionError.length > 0) {
         Text(this.actionError)
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
           .fontSize(12)
           .fontColor($r('sys.color.ohos_id_color_alert'))
           .width('100%')
       }
       if (this.actionMessage.length > 0) {
         Text(this.actionMessage)
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
           .fontSize(12)
           .fontColor($r('sys.color.ohos_id_color_text_secondary'))
           .width('100%')
@@ -530,7 +540,7 @@ export struct RconAdmin {
       if (this.actionBusy) {
         LoadingProgress()
           .width(22)
-          .height(22)
+          .height(22) .color(accentHexFor(this.accentIndex))
       }
     }
     .width('100%')
@@ -543,31 +553,34 @@ export struct RconAdmin {
   private connectForm() {
     Column({ space: 12 }) {
       Text('服务器地址')
+        .fontFamily((this.useMisans ? 'MiSans' : ''))
         .fontSize(13)
         .fontColor($r('sys.color.ohos_id_color_text_secondary'))
         .width('100%')
       TextInput({ text: this.address, placeholder: 'IP:端口，例如 192.168.1.10:8303' })
-        .height(44)
+        .caretColor(accentHexFor(this.accentIndex)) .height(44)
         .selectAll(true)
         .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
         .onChange((value: string) => { this.address = value; })
         .onSubmit(() => { this.connect(); })
       Text('管理员密码')
+        .fontFamily((this.useMisans ? 'MiSans' : ''))
         .fontSize(13)
         .fontColor($r('sys.color.ohos_id_color_text_secondary'))
         .width('100%')
       TextInput({ text: this.password, placeholder: '只保存在本次页面内存中' })
-        .type(InputType.Password)
+        .caretColor(accentHexFor(this.accentIndex)) .type(InputType.Password)
         .height(44)
         .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
         .onChange((value: string) => { this.password = value; })
         .onSubmit(() => { this.connect(); })
       Text('官方 DDNet 服务器只需要密码，不需要用户名；连接后会占用一个观战位。')
+        .fontFamily((this.useMisans ? 'MiSans' : ''))
         .fontSize(12)
         .fontColor($r('sys.color.ohos_id_color_text_secondary'))
         .width('100%')
       Button(this.busy ? '连接中…' : '连接并登录')
-        .width('100%')
+        .width('100%') .backgroundColor(accentHexFor(this.accentIndex))
         .height(44)
         .enabled(!this.busy && this.password.length > 0)
         .onClick(() => { this.connect(); })
@@ -584,12 +597,14 @@ export struct RconAdmin {
       Row({ space: 12 }) {
         Column({ space: 2 }) {
           Text(player.name)
+            .fontFamily((this.useMisans ? 'MiSansSemibold' : ''))
             .fontSize(16)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.ohos_id_color_text_primary'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(`${player.address} · ${player.client}`)
+            .fontFamily((this.useMisans ? 'MiSans' : ''))
             .fontSize(12)
             .fontColor($r('sys.color.ohos_id_color_text_secondary'))
             .maxLines(1)
@@ -598,6 +613,7 @@ export struct RconAdmin {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
         Text(`#${player.id}`)
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
           .fontSize(13)
           .fontColor($r('sys.color.ohos_id_color_text_secondary'))
       }
@@ -619,22 +635,25 @@ export struct RconAdmin {
       Column({ space: 12 }) {
         if (this.selected !== null) {
         Text('处置玩家')
+          .fontFamily((this.useMisans ? 'MiSansSemibold' : ''))
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('sys.color.ohos_id_color_text_primary'))
           .width('100%')
         Text(`#${this.selected.id} · ${this.selected.name} · ${this.selected.address}`)
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
           .fontSize(12)
           .fontColor($r('sys.color.ohos_id_color_text_secondary'))
           .width('100%')
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text('原因（踢出 / 封禁 / 禁言）')
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
           .fontSize(12)
           .fontColor($r('sys.color.ohos_id_color_text_secondary'))
           .width('100%')
         TextInput({ text: this.playerReason, placeholder: '违反服务器规则' })
-          .height(42)
+          .caretColor(accentHexFor(this.accentIndex)) .height(42)
           .maxLength(120)
           .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
           .enabled(!this.actionBusy)
@@ -642,11 +661,12 @@ export struct RconAdmin {
         Row({ space: 8 }) {
           Column({ space: 4 }) {
             Text('封禁分钟')
+              .fontFamily((this.useMisans ? 'MiSans' : ''))
               .fontSize(12)
               .fontColor($r('sys.color.ohos_id_color_text_secondary'))
               .width('100%')
             TextInput({ text: this.banMinutes, placeholder: '60' })
-              .type(InputType.Number)
+              .caretColor(accentHexFor(this.accentIndex)) .type(InputType.Number)
               .height(42)
               .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
               .enabled(!this.actionBusy)
@@ -656,6 +676,7 @@ export struct RconAdmin {
                 }
               })
             Text('0 = 永久')
+              .fontFamily((this.useMisans ? 'MiSans' : ''))
               .fontSize(11)
               .fontColor($r('sys.color.ohos_id_color_text_secondary'))
               .width('100%')
@@ -663,11 +684,12 @@ export struct RconAdmin {
           .layoutWeight(1)
           Column({ space: 4 }) {
             Text('禁言秒数')
+              .fontFamily((this.useMisans ? 'MiSans' : ''))
               .fontSize(12)
               .fontColor($r('sys.color.ohos_id_color_text_secondary'))
               .width('100%')
             TextInput({ text: this.muteSeconds, placeholder: '300' })
-              .type(InputType.Number)
+              .caretColor(accentHexFor(this.accentIndex)) .type(InputType.Number)
               .height(42)
               .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
               .enabled(!this.actionBusy)
@@ -677,6 +699,7 @@ export struct RconAdmin {
                 }
               })
             Text('1–86400 秒')
+              .fontFamily((this.useMisans ? 'MiSans' : ''))
               .fontSize(11)
               .fontColor($r('sys.color.ohos_id_color_text_secondary'))
               .width('100%')
@@ -686,23 +709,24 @@ export struct RconAdmin {
         .width('100%')
         if (this.actionError.length > 0) {
           Text(this.actionError)
+            .fontFamily((this.useMisans ? 'MiSans' : ''))
             .fontSize(12)
             .fontColor($r('sys.color.ohos_id_color_alert'))
             .width('100%')
         }
         Button('踢出玩家')
-          .width('100%')
+          .width('100%') .backgroundColor(accentHexFor(this.accentIndex))
           .height(42)
           .enabled(!this.actionBusy)
           .onClick(() => { this.kickSelected(); })
         Row({ space: 8 }) {
           Button('封禁')
-            .layoutWeight(1)
+            .layoutWeight(1) .backgroundColor(accentHexFor(this.accentIndex))
             .height(42)
             .enabled(!this.actionBusy)
             .onClick(() => { this.banSelected(); })
           Button('禁言')
-            .layoutWeight(1)
+            .layoutWeight(1) .backgroundColor(accentHexFor(this.accentIndex))
             .height(42)
             .enabled(!this.actionBusy)
             .onClick(() => { this.muteSelected(); })
@@ -710,12 +734,12 @@ export struct RconAdmin {
         .width('100%')
         Row({ space: 8 }) {
           Button('移入观战', { buttonStyle: ButtonStyleMode.NORMAL })
-            .layoutWeight(1)
+            .layoutWeight(1) .fontColor($r('sys.color.ohos_id_color_text_primary'))
             .height(42)
             .enabled(!this.actionBusy)
             .onClick(() => { this.moveSelectedToSpectate(); })
           Button('解除禁言', { buttonStyle: ButtonStyleMode.NORMAL })
-            .layoutWeight(1)
+            .layoutWeight(1) .fontColor($r('sys.color.ohos_id_color_text_primary'))
             .height(42)
             .enabled(!this.actionBusy)
             .onClick(() => { this.unmuteSelected(); })
@@ -724,9 +748,10 @@ export struct RconAdmin {
         if (this.actionBusy) {
           LoadingProgress()
             .width(24)
-            .height(24)
+            .height(24) .color(accentHexFor(this.accentIndex))
         }
         Text('命令会以当前管理员身份发送；服务器返回结果会追加到日志区。')
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
           .fontSize(12)
           .fontColor($r('sys.color.ohos_id_color_text_secondary'))
           .width('100%')
@@ -747,13 +772,13 @@ export struct RconAdmin {
       } else {
         Row({ space: 8 }) {
           TextInput({ text: this.command, placeholder: '输入 RCON 命令，如 status' })
-            .layoutWeight(1)
+            .caretColor(accentHexFor(this.accentIndex)) .layoutWeight(1)
             .height(42)
             .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
             .onChange((value: string) => { this.command = value; })
             .onSubmit(() => { this.sendCommand(); })
           Button('发送')
-            .height(42)
+            .height(42) .backgroundColor(accentHexFor(this.accentIndex))
             .enabled(this.command.trim().length > 0)
             .onClick(() => { this.sendCommand(); })
         }
@@ -762,6 +787,7 @@ export struct RconAdmin {
           if (this.players.length === 0) {
             ListItem() {
               Text(this.playersComplete ? '服务器当前没有在线玩家。' : '正在读取在线玩家…')
+                .fontFamily((this.useMisans ? 'MiSans' : ''))
                 .fontSize(12)
                 .fontColor($r('sys.color.ohos_id_color_text_secondary'))
                 .width('100%')
@@ -778,6 +804,7 @@ export struct RconAdmin {
         .scrollBar(BarState.Off)
         Column({ space: 6 }) {
           Text('服务器输出')
+            .fontFamily((this.useMisans ? 'MiSans' : ''))
             .fontSize(12)
             .fontColor($r('sys.color.ohos_id_color_text_secondary'))
             .width('100%')
@@ -785,11 +812,13 @@ export struct RconAdmin {
             Column({ space: 2 }) {
               if (this.logs.length === 0) {
                 Text('暂无输出')
+                  .fontFamily((this.useMisans ? 'MiSans' : ''))
                   .fontSize(12)
                   .fontColor($r('sys.color.ohos_id_color_text_secondary'))
               }
               ForEach(this.logs, (line: string, index: number) => {
                 Text(line)
+                  .fontFamily((this.useMisans ? 'MiSans' : ''))
                   .fontSize(11)
                   .fontColor(this.isErrorLogLine(line) ?
                     $r('sys.color.ohos_id_color_alert') : $r('sys.color.ohos_id_color_text_primary'))

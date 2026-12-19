@@ -1,3 +1,5 @@
+import { display } from '@kit.ArkUI';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FriendProfile, LobbyServer } from './LobbyData';
 
 export interface LegacyFriendHistory {
@@ -45,6 +47,29 @@ export function migrateLegacyHistory(raw: string): FriendProfile[] {
   }
 }
 
+export type DisplayChangeListener = (displayId: number) => void;
+
+export function registerDisplayRefresh(onChange: () => void): DisplayChangeListener | undefined {
+  const listener: DisplayChangeListener = (): void => onChange();
+  try {
+    display.on('change', listener);
+    return listener;
+  } catch (error) {
+    hilog.warn(0, 'DDNet', 'Could not observe display refresh rate: %{public}s', String(error));
+    return undefined;
+  }
+}
+
+export function unregisterDisplayRefresh(listener: DisplayChangeListener | undefined): void {
+  try {
+    if (listener !== undefined) {
+      display.off('change', listener);
+    }
+  } catch (error) {
+    hilog.warn(0, 'DDNet', 'Could not stop observing display refresh rate: %{public}s', String(error));
+  }
+}
+
 export function roundRefreshRate(rate: number): number {
   return Number.isFinite(rate) ? Math.round(rate) : 0;
 }
@@ -71,12 +96,29 @@ export function resolveFrameRate(current: number, rates: number[], manual: boole
 // Ping 仅做展示格式化：>=0 显示毫秒，-1（已测无响应）显示破折号，-2（未测量）不显示。
 // 筛选、排序与「无数据沉底」规则已统一在 C++ 大厅视图中，壳层不再计算。
 export function formatPingMs(pingMs: number): string {
-  return pingMs >= 0 ? `${pingMs} ms` : pingMs === -1 ? '—' : '';
+  return pingMs >= 0 ? `${pingMs} ms` : pingMs === -1 ? '无响应' : '';
 }
 
-export function summarizeFilters(occupied: boolean, communityName: string | undefined, sortByPing: boolean): string {
-  return [occupied ? '仅看有人' : '全部服务器', communityName ?? '全部社区',
-    sortByPing ? '按 Ping 排序' : '按人数排序'].join(' · ');
+// 与 Android PingStatusPill 同分界（0..79 / 80..159 / >=160 / -1），
+// 但用两套主题都可读的饱和底色（ArkTS 无 Android 式 surface 明暗判定）。
+export function pingPillColors(pingMs: number): [string, string] {
+  if (pingMs >= 0 && pingMs <= 79) {
+    return ['#178A50', '#FFFFFF'];
+  }
+  if (pingMs >= 80 && pingMs <= 159) {
+    return ['#6B7B8C', '#FFFFFF'];
+  }
+  if (pingMs >= 160) {
+    return ['#E08A2E', '#FFFFFF'];
+  }
+  if (pingMs === -1) {
+    return ['#C0392B', '#FFFFFF'];
+  }
+  return ['#9AA3AD', '#FFFFFF'];
+}
+
+export function summarizeFilters(occupied: boolean, communityName: string | undefined, sortLabel: string): string {
+  return [occupied ? '仅看有人' : '全部服务器', communityName ?? '全部社区', sortLabel].join(' · ');
 }
 
 const COUNTRY_LABELS = new Map<string, string>([
@@ -128,6 +170,181 @@ export function formatServerLocation(location: string): string {
     return '大洋洲';
   }
   return countryLabelForCode(rawCode);
+}
+
+export interface ServerBookmark {
+  address: string;
+  name: string;
+}
+
+export function bookmarkKey(address: string): string {
+  return address.includes('://') ? address.substring(address.indexOf('://') + 3) : address;
+}
+
+export function parseBookmarks(raw: string): ServerBookmark[] {
+  try {
+    const parsed = JSON.parse(raw) as ServerBookmark[];
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    const out: ServerBookmark[] = [];
+    const seen = new Set<string>();
+    for (const item of parsed) {
+      if (typeof item?.address !== 'string') {
+        continue;
+      }
+      const address = normalizeServerAddress(item.address);
+      if (address === null || seen.has(bookmarkKey(address))) {
+        continue;
+      }
+      seen.add(bookmarkKey(address));
+      const trimmedName = typeof item.name === 'string' ? item.name.trim() : '';
+      out.push({ address, name: trimmedName.length > 0 ? trimmedName : address });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+// 与 Android ServerBookmarks.normalizeServerAddress 同口径。
+export function normalizeServerAddress(input: string): string | null {
+  const raw = input.trim();
+  const schemeEnd = raw.indexOf('://');
+  const scheme = schemeEnd >= 0 ? raw.substring(0, schemeEnd) : 'tw-0.6+udp';
+  if (scheme !== 'tw-0.6+udp' && scheme !== 'tw-0.7+udp') {
+    return null;
+  }
+  const authority = schemeEnd >= 0 ? raw.substring(schemeEnd + 3) : raw;
+  if (authority.length === 0 || /[/?#@\s]/.test(authority)) {
+    return null;
+  }
+  const colon = authority.lastIndexOf(':');
+  if (colon <= 0 || colon === authority.length - 1) {
+    return null;
+  }
+  const host = authority.substring(0, colon).toLowerCase();
+  if (host.startsWith('[')) {
+    if (!host.endsWith(']') || host.length <= 2 || !/^[0-9a-f:.]+$/.test(host.substring(1, host.length - 1))) {
+      return null;
+    }
+  } else if (host.length === 0 || /[:\[\]]/.test(host) || !/^[a-z0-9._-]+$/.test(host)) {
+    return null;
+  }
+  const portText = authority.substring(colon + 1);
+  if (!/^\d+$/.test(portText)) {
+    return null;
+  }
+  const port = Number(portText);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return null;
+  }
+  return `${scheme}://${host}:${port}`;
+}
+
+export function shortcutServers(bookmarks: ServerBookmark[], servers: LobbyServer[]): LobbyServer[] {
+  const byKey = new Map<string, LobbyServer>();
+  for (const server of servers) {
+    byKey.set(bookmarkKey(server.pingAddress), server);
+  }
+  const out: LobbyServer[] = [];
+  for (const bookmark of bookmarks) {
+    const live = byKey.get(bookmarkKey(bookmark.address));
+    out.push(live ?? new LobbyServer(bookmark.address, bookmark.name, '', '', 0, 0, [], '', bookmark.address));
+  }
+  return out;
+}
+
+// ABI 设置快照的 ArkTS 镜像（字段与 libmain 的 SettingsSnapshotFull 对齐）。
+export interface LobbySettingsSnapshot {
+  frameRate: number;
+  autoSpectate: boolean;
+  hideHud: boolean;
+  vsync: boolean;
+  skinSource: number;
+  showFps: number;
+  nameplates: number;
+  nameplatesClan: number;
+  showGuide: number;
+  showOthers: number;
+  showOthersAlpha: number;
+  showChat: number;
+  showKillfeed: number;
+  highDetail: number;
+  showMotd: number;
+  autoDemoRecord: number;
+  autoDemoMax: number;
+  sndVolume: number;
+  sndVolumeAmbient: number;
+  sndVolumeEffect: number;
+  sndVolumeUi: number;
+  revision: number;
+  playerName: string;
+  playerClan: string;
+  skinUrl: string;
+  languageFile: string;
+  backend: string;
+}
+
+export interface LobbySettingsInput {
+  frameRate: number;
+  autoSpectate: boolean;
+  hideHud: boolean;
+  vsync: boolean;
+  skinSource: number;
+  playerName: string;
+  playerClan: string;
+  skinUrl: string;
+  languageFile: string;
+  backend: string;
+  showFps: boolean;
+  nameplates: boolean;
+  nameplatesClan: boolean;
+  showGuide: boolean;
+  showOthers: number;
+  showChat: boolean;
+  showKillfeed: boolean;
+  highDetail: boolean;
+  showMotd: boolean;
+  autoDemoRecord: boolean;
+  autoDemoMax: number;
+  sndVolume: number;
+  sndVolumeAmbient: number;
+  sndVolumeEffect: number;
+  sndVolumeUi: number;
+}
+
+export function buildSettingsSnapshot(input: LobbySettingsInput): LobbySettingsSnapshot {
+  const on = (value: boolean): number => value ? 1 : 0;
+  return {
+    frameRate: input.frameRate,
+    autoSpectate: input.autoSpectate,
+    hideHud: input.hideHud,
+    vsync: input.vsync,
+    skinSource: input.skinSource,
+    showFps: on(input.showFps),
+    nameplates: on(input.nameplates),
+    nameplatesClan: on(input.nameplatesClan),
+    showGuide: on(input.showGuide),
+    showOthers: input.showOthers,
+    showOthersAlpha: 40,
+    showChat: on(input.showChat),
+    showKillfeed: on(input.showKillfeed),
+    highDetail: on(input.highDetail),
+    showMotd: on(input.showMotd),
+    autoDemoRecord: on(input.autoDemoRecord),
+    autoDemoMax: input.autoDemoMax,
+    sndVolume: input.sndVolume,
+    sndVolumeAmbient: input.sndVolumeAmbient,
+    sndVolumeEffect: input.sndVolumeEffect,
+    sndVolumeUi: input.sndVolumeUi,
+    revision: 0,
+    playerName: input.playerName,
+    playerClan: input.playerClan,
+    skinUrl: input.skinUrl,
+    languageFile: input.languageFile,
+    backend: input.backend
+  };
 }
 
 export function buildFriendRowKey(friend: string, profile: FriendProfile | undefined, servers: LobbyServer[],

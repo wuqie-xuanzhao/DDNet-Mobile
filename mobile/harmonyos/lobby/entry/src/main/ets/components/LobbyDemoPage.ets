@@ -1,10 +1,15 @@
+import { accentHexFor, TOKEN_SCROLL_GAP, TOKEN_TOUCH_TARGET } from '../LobbyTheme';
+import { LobbySectionHeader } from './LobbySettingsRows';
 @Component
 export struct LobbyDemoPage {
+  @StorageProp('lobbyAccent') accentIndex: number = 0;
+  @StorageProp('lobbyUseMisans') useMisans: boolean = true;
   @Prop recordings: string[] = [];
   @Prop automaticDemos: string[] = [];
   @Prop replayDemos: string[] = [];
   @Prop importing: boolean = false;
   @Prop contentPadding: number = 0;
+  @Prop contentMaxWidth: number = 0;
   onImport: () => void = () => {
   };
   onExport: (demo: string) => void = () => {
@@ -15,7 +20,7 @@ export struct LobbyDemoPage {
   @Builder
   private empty(message: string) {
     Column({ space: 10 }) {
-      SymbolGlyph($r('sys.symbol.magnifyingglass'))
+      SymbolGlyph($r('sys.symbol.play_circle'))
         .fontSize(30)
         .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
       Text(message).fontSize(15).fontColor($r('sys.color.ohos_id_color_text_secondary'))
@@ -27,14 +32,7 @@ export struct LobbyDemoPage {
 
   @Builder
   private sectionHeader(title: string) {
-    Row() {
-      Text(title)
-        .fontSize(14)
-        .fontWeight(FontWeight.Medium)
-        .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-    }
-    .width('100%')
-    .padding({ left: 4, right: 4, top: 8, bottom: 4 })
+    LobbySectionHeader({ title: title })
   }
 
   @Builder
@@ -44,7 +42,7 @@ export struct LobbyDemoPage {
         Column() {
           SymbolGlyph($r('sys.symbol.play_circle'))
             .fontSize(24)
-            .fontColor([$r('sys.color.ohos_id_color_emphasize')])
+            .fontColor([accentHexFor(this.accentIndex)])
         }
         .width(42)
         .height(42)
@@ -52,19 +50,20 @@ export struct LobbyDemoPage {
         .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
         .borderRadius(12)
         Text(demo.substring(demo.lastIndexOf('/') + 1))
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
           .fontSize(15)
           .fontColor($r('sys.color.ohos_id_color_text_primary'))
           .layoutWeight(1)
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Button('导出', { buttonStyle: ButtonStyleMode.NORMAL })
-          .height(34)
+          .height(TOKEN_TOUCH_TARGET) .fontColor($r('sys.color.ohos_id_color_text_primary'))
           .enabled(!this.importing)
           .onClick(() => {
             this.onExport(demo);
           })
         Button('播放')
-          .height(34)
+          .height(TOKEN_TOUCH_TARGET) .backgroundColor(accentHexFor(this.accentIndex))
           .enabled(!this.importing)
           .onClick(() => {
             this.onPlay(demo);
@@ -80,9 +79,11 @@ export struct LobbyDemoPage {
   }
 
   build() {
+    Row() {
     Column({ space: 12 }) {
       Row() {
         Text(`${this.recordings.length + this.automaticDemos.length + this.replayDemos.length} 个回放`)
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
           .fontSize(13)
           .fontColor($r('sys.color.ohos_id_color_text_secondary'))
         Blank()
@@ -128,11 +129,17 @@ export struct LobbyDemoPage {
         }
         .width('100%')
         .layoutWeight(1)
-        .scrollBar(BarState.Off)
+        .padding({ right: TOKEN_SCROLL_GAP })
+        .margin({ right: TOKEN_SCROLL_GAP })
+        .scrollBar(BarState.Auto)
       }
     }
     .width('100%')
     .height('100%')
     .padding(this.contentPadding)
+      .constraintSize({ maxWidth: this.contentMaxWidth })
+    }
+    .width('100%')
+    .justifyContent(FlexAlign.Center)
   }
 }

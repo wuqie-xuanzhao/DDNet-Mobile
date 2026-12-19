@@ -1,10 +1,12 @@
 import { CountryFilterOption, LobbyCommunity } from '../LobbyData';
+import { accentHexFor } from '../LobbyTheme';
 
 @Component
 export struct LobbyFilterSheet {
+  @StorageProp('lobbyAccent') accentIndex: number = 0;
   @Link occupied: boolean;
   @Link communityIndex: number;
-  @Link sortByPing: boolean;
+  @Link sortByPing: boolean; // 保留入参兼容，排序已移至独立弹层
   @Prop communities: LobbyCommunity[] = [];
   @Prop countries: CountryFilterOption[] = [];
   @Prop modes: string[] = [];
@@ -15,7 +17,7 @@ export struct LobbyFilterSheet {
   };
   onCommunitySelected: (index: number) => void = () => {
   };
-  onSortChanged: (value: boolean) => void = () => {
+  onSortChanged: (value: boolean) => void = () => { // 已弃用：排序走独立弹层
   };
   onDone: () => void = () => {
   };
@@ -65,13 +67,13 @@ export struct LobbyFilterSheet {
         })
       SymbolGlyph($r('sys.symbol.star_fill'))
         .fontSize(14)
-        .fontColor([pinned ? $r('sys.color.ohos_id_color_emphasize') : $r('sys.color.ohos_id_color_text_secondary')])
+        .fontColor([pinned ? accentHexFor(this.accentIndex) : $r('sys.color.ohos_id_color_text_secondary')])
         .onClick(() => {
           onPin();
         })
     }
     .padding({ left: 12, right: 8, top: 7, bottom: 7 })
-    .backgroundColor(selected ? $r('sys.color.ohos_id_color_emphasize') : $r('sys.color.ohos_id_color_component_normal'))
+    .backgroundColor(selected ? accentHexFor(this.accentIndex) : $r('sys.color.ohos_id_color_component_normal'))
     .borderRadius(16)
     .margin({ right: 8, bottom: 8 })
   }
@@ -167,7 +169,7 @@ export struct LobbyFilterSheet {
             })
             SymbolGlyph($r('sys.symbol.star_fill'))
               .fontSize(18)
-              .fontColor([this.pinnedKeys.includes(`community:${community.id}`) ? $r('sys.color.ohos_id_color_emphasize') : $r('sys.color.ohos_id_color_text_secondary')])
+              .fontColor([this.pinnedKeys.includes(`community:${community.id}`) ? accentHexFor(this.accentIndex) : $r('sys.color.ohos_id_color_text_secondary')])
               .onClick(() => {
                 this.onTogglePin(`community:${community.id}`);
               })
@@ -185,52 +187,6 @@ export struct LobbyFilterSheet {
           .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
           .borderRadius(12)
         }, (community: LobbyCommunity) => community.id)
-        Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ top: 4, bottom: 4 })
-        Text('排序')
-          .fontSize(14)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-          .width('100%')
-        Row() {
-          Text('人数优先').fontSize(16).fontColor($r('sys.color.ohos_id_color_text_primary'))
-          Blank()
-          Radio({ value: 'players', group: 'lobby-sort' })
-            .checked(!this.sortByPing)
-            .onChange((checked: boolean) => {
-              if (checked) {
-                this.sortByPing = false;
-                this.onSortChanged(false);
-              }
-            })
-        }
-        .width('100%')
-        .padding({ left: 16, right: 12, top: 10, bottom: 10 })
-        .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-        .borderRadius(12)
-        .onClick(() => {
-          this.sortByPing = false;
-          this.onSortChanged(false);
-        })
-        Row() {
-          Text('Ping 优先').fontSize(16).fontColor($r('sys.color.ohos_id_color_text_primary'))
-          Blank()
-          Radio({ value: 'ping', group: 'lobby-sort' })
-            .checked(this.sortByPing)
-            .onChange((checked: boolean) => {
-              if (checked) {
-                this.sortByPing = true;
-                this.onSortChanged(true);
-              }
-            })
-        }
-        .width('100%')
-        .padding({ left: 16, right: 12, top: 10, bottom: 10 })
-        .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
-        .borderRadius(12)
-        .onClick(() => {
-          this.sortByPing = true;
-          this.onSortChanged(true);
-        })
         Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ top: 4, bottom: 4 })
         Text('国家/地区')
           .fontSize(14)
@@ -265,7 +221,7 @@ export struct LobbyFilterSheet {
         .width('100%')
         Button('完成')
           .width('100%')
-          .height(46)
+          .height(46) .backgroundColor(accentHexFor(this.accentIndex))
           .margin({ top: 8 })
           .onClick(() => {
             this.onDone();
