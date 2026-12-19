@@ -375,11 +375,14 @@ napi_value HarmonyValidateTexture(napi_env Env, napi_callback_info Info)
 	int32_t Rows = 0;
 	bool RequireRgba = false;
 	int32_t Valid = 0;
-	const QmSpectatorStatus Status = napi_get_value_int32(Env, aArguments[1], &Columns) == napi_ok &&
-		napi_get_value_int32(Env, aArguments[2], &Rows) == napi_ok &&
-		napi_get_value_bool(Env, aArguments[3], &RequireRgba) == napi_ok ?
-		qm_spectator_validate_texture(pData, static_cast<uint32_t>(Length), Columns, Rows, RequireRgba ? 1 : 0, &Valid) :
-		QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	const bool HasColumns = napi_get_value_int32(Env, aArguments[1], &Columns) == napi_ok;
+	const bool HasRows = napi_get_value_int32(Env, aArguments[2], &Rows) == napi_ok;
+	const bool HasRequireRgba = napi_get_value_bool(Env, aArguments[3], &RequireRgba) == napi_ok;
+	QmSpectatorStatus Status = QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	if(HasColumns && HasRows && HasRequireRgba)
+	{
+		Status = qm_spectator_validate_texture(pData, static_cast<uint32_t>(Length), Columns, Rows, RequireRgba ? 1 : 0, &Valid);
+	}
 	napi_value Result;
 	napi_get_boolean(Env, Status == QM_SPECTATOR_STATUS_OK && Valid != 0, &Result);
 	return Result;

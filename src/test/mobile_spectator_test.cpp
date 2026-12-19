@@ -1462,7 +1462,8 @@ TEST(MobileSpectator, SoundPackImportExtractsAndValidates)
 	ExtractedBytes.assign(std::istreambuf_iterator<char>(ExtractedFile), std::istreambuf_iterator<char>());
 	EXPECT_EQ(ExtractedBytes, WvBytes);
 	EXPECT_FALSE(std::filesystem::exists(SoundDir / PackId / "unknown.wv"));
-	PointerFile.close(); ExtractedFile.close();
+	PointerFile.close();
+	ExtractedFile.close();
 
 	ASSERT_EQ(qm_spectator_sound_pack_clear(pHandle), QM_SPECTATOR_STATUS_OK);
 	ASSERT_EQ(qm_spectator_sound_pack_active(pHandle, &Active), QM_SPECTATOR_STATUS_OK);
