@@ -107,6 +107,20 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Install portable CMake 3.31.6
+        shell: pwsh
+        run: |
+          $toolRoot = if ($env:RUNNER_TOOL_CACHE) { $env:RUNNER_TOOL_CACHE } else { Join-Path $env:RUNNER_WORKSPACE 'tools' }
+          $prefix = Join-Path $toolRoot 'cmake-3.31.6-py'
+          $cmake = Join-Path $prefix 'cmake/data/bin/cmake.exe'
+          if (-not (Test-Path -LiteralPath $cmake)) {
+            python -m pip install --disable-pip-version-check --quiet --target $prefix cmake==3.31.6
+          }
+          if (-not (Test-Path -LiteralPath $cmake)) {
+            throw "Portable CMake 3.31.6 is missing after setup: $cmake"
+          }
+          "DDNET_CMAKE_PATH=$cmake" | Out-File -FilePath $env:GITHUB_ENV -Append
+
       - name: Prepare signing material
         if: env.HAS_HARMONY_SIGNING == 'true'
         shell: pwsh
@@ -157,7 +171,7 @@ jobs:
           if ($env:HAS_HARMONY_SIGNING -ne 'true') {
             $arguments.SkipSigning = $true
           }
-          .\scripts\harmony\build_hap_ps.ps1 @arguments
+          .\scripts\harmony\build_hap_ps.ps1 @arguments -CMakePath $env:DDNET_CMAKE_PATH
 
       - uses: actions/upload-artifact@v4
         with:
