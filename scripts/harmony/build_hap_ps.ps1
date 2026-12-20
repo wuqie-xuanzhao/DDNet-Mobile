@@ -30,6 +30,19 @@ if(-not (Test-Path -LiteralPath $hvigor)) {
 	throw "hvigorw not found: $hvigor. Set HVIGORW."
 }
 
+$harmonyPrebuilt = Join-Path $root 'mobile/harmonyos/prebuilt/arm64-v8a.tar.gz'
+$harmonyLibDir = Join-Path $root 'ddnet-libs/harmonyos/arm64-v8a'
+if(-not $SkipEngine -and -not (Test-Path (Join-Path $harmonyLibDir 'lib/libcurl.a'))) {
+	if(-not (Test-Path -LiteralPath $harmonyPrebuilt)) {
+		throw "HarmonyOS prebuilt libraries missing: $harmonyPrebuilt"
+	}
+	New-Item -ItemType Directory -Force -Path $harmonyLibDir | Out-Null
+	& tar.exe -xzf $harmonyPrebuilt -C $harmonyLibDir
+	if($LASTEXITCODE -ne 0) {
+		throw "Failed to extract HarmonyOS prebuilt libraries: $harmonyPrebuilt"
+	}
+}
+
 $versionName = '0.4.0'
 if(-not [string]::IsNullOrWhiteSpace($env:DDNET_VERSION_NAME)) {
 	$versionName = $env:DDNET_VERSION_NAME.Trim()

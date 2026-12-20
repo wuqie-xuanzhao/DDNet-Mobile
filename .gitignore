@@ -159,6 +159,7 @@ tags
 # tidy-alphabetical-end
 /mobile/harmonyos/lobby/.hvigor/
 /mobile/harmonyos/lobby/**/oh_modules/
+!mobile/harmonyos/prebuilt/arm64-v8a.tar.gz
 
 # Local scratch and review artifacts
 /tmp/
