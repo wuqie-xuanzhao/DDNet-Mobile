@@ -32,6 +32,13 @@ interface GameStatusValue {
   backend: string;
 }
 
+interface SpectatorMenuSnapshotValue {
+  address: string;
+  info: string;
+  hideHud: boolean;
+  vsync: boolean;
+}
+
 const STATE_OFFLINE = 0;
 const STATE_CONNECTING = 1;
 const STATE_LOADING = 2;
@@ -230,7 +237,7 @@ struct Game {
     if (!this.endHandled && !this.menuOpen && !this.rconOpen) {
       try {
         if (session.consumeSpectatorMenuRequest()) {
-          const menu = session.spectatorMenuSnapshot();
+          const menu = session.spectatorMenuSnapshot() as SpectatorMenuSnapshotValue;
           this.spectatorAddress = menu.address;
           this.spectatorInfo = menu.info;
           this.menuVsync = menu.vsync;
@@ -396,7 +403,7 @@ struct Game {
 
   private openMenu(): void {
     try {
-      const menu = session.spectatorMenuSnapshot();
+      const menu = session.spectatorMenuSnapshot() as SpectatorMenuSnapshotValue;
       this.spectatorAddress = menu.address;
       this.spectatorInfo = menu.info;
       this.menuVsync = menu.vsync;

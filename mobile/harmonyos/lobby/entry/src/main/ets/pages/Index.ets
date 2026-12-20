@@ -26,6 +26,12 @@ import { accentSelectedIndex, setAccentIndex, setOledDark, setUseMisans, TOKEN_C
 const PROFILE_TTL_MS = 24 * 60 * 60 * 1000;
 const PROFILE_RETRY_MS = 30 * 60 * 1000;
 
+interface LobbyRevisionValue {
+  serverRevision: number;
+  pingRevision: number;
+  loading: boolean;
+}
+
 @Entry
 @Component
 struct Index {
@@ -722,7 +728,7 @@ struct Index {
     try {
       const raw: string = session.lobbyView() as string;
       const header = /^\{"revision":(\d+),"loading":(true|false)/.exec(raw);
-      const rev = session.lobbyRevision();
+      const rev = session.lobbyRevision() as LobbyRevisionValue;
       const viewKey = header !== null ? `${header[1]}|${rev.pingRevision}|${queryJson}|${this.friends.join('\n')}|${this.pinnedFriends.join('\n')}` : '';
       if (viewKey.length > 0 && viewKey === this.lastViewKey) {
         return;
@@ -768,7 +774,7 @@ struct Index {
     this.pingPolling = true;
     try {
       while (this.active && (this.tab === 0 || this.tab === 1)) {
-        const rev = session.lobbyRevision();
+        const rev = session.lobbyRevision() as LobbyRevisionValue;
         if (rev.pingRevision !== this.lastPingRevision) {
           this.lastPingRevision = rev.pingRevision;
           this.refreshView();
