@@ -32,7 +32,7 @@ if(-not (Test-Path -LiteralPath $hvigor)) {
 
 $harmonyPrebuilt = Join-Path $root 'mobile/harmonyos/prebuilt/arm64-v8a.tar.gz'
 $harmonyLibDir = Join-Path $root 'ddnet-libs/harmonyos/arm64-v8a'
-if(-not $SkipEngine -and -not (Test-Path (Join-Path $harmonyLibDir 'lib/libcurl.a'))) {
+if(-not $SkipEngine -and (-not (Test-Path (Join-Path $harmonyLibDir 'lib/libcurl.a')) -or -not (Test-Path (Join-Path $harmonyLibDir 'debug/lib/libeverest.a')))) {
 	if(-not (Test-Path -LiteralPath $harmonyPrebuilt)) {
 		throw "HarmonyOS prebuilt libraries missing: $harmonyPrebuilt"
 	}
