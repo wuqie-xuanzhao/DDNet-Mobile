@@ -33,3 +33,16 @@ function Resolve-HarmonySigning {
 		IndependentKeyPassword = $independentKeyPassword
 	}
 }
+
+# 发布产物文件名直接承载签名状态，release 下载表据此区分已签名 / 未签名 HAP。
+function Get-HarmonyHapFileName {
+	[CmdletBinding()]
+	param(
+		[bool]$Signed = $false
+	)
+
+	if($Signed) {
+		return 'DDNet-mobile-harmony.hap'
+	}
+	return 'DDNet-mobile-harmony-unsigned.hap'
+}

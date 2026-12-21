@@ -73,6 +73,7 @@ if($DryRun) {
 	Write-Host "Engine build: $(-not $SkipEngine)"
 	$passwordMode = if($signingState.IndependentKeyPassword) { 'independent key password' } else { 'store password as key password' }
 	Write-Host "Signing: $(if($signRequested) { "local signing config injected from HARMONY_* variables ($passwordMode)" } else { 'unsigned HAP' })"
+	Write-Host "HAP output: $(Get-HarmonyHapFileName -Signed $signRequested)"
 	if($signingState.MissingVars.Count -gt 0) {
 		Write-Host "Missing signing variables: $($signingState.MissingVars -join ', ')"
 	}
@@ -189,6 +190,9 @@ try {
 	$appJson = [regex]::Replace($appJson, '"versionName":\s*"[^"]*"', "`"versionName`": `"$versionName`"")
 	[IO.File]::WriteAllText($appJsonPath, $appJson)
 
+	# 清掉上一次构建残留的 HAP，避免按文件名误判本次是否签名。
+	$outputDir = Join-Path $lobby 'entry/build/default/outputs/default'
+	Remove-Item -LiteralPath (Join-Path $outputDir 'entry-default-signed.hap'), (Join-Path $outputDir 'entry-default-unsigned.hap') -Force -ErrorAction SilentlyContinue
 	Push-Location $lobby
 	try {
 		Invoke-Checked $hvigor @('--mode', 'module', '-p', 'product=default', '-p', 'module=entry@default', '-p', "buildMode=$BuildMode", 'assembleHap')
@@ -200,18 +204,17 @@ try {
 	[IO.File]::WriteAllText($appJsonPath, $appBackup)
 }
 
-$outputDir = Join-Path $lobby 'entry/build/default/outputs/default'
-$hap = Join-Path $outputDir 'entry-default-signed.hap'
+$expectedHap = if($signRequested) { 'entry-default-signed.hap' } else { 'entry-default-unsigned.hap' }
+$hap = Join-Path $outputDir $expectedHap
 if(-not (Test-Path -LiteralPath $hap)) {
-	$hap = Join-Path $outputDir 'entry-default-unsigned.hap'
-}
-if(-not (Test-Path -LiteralPath $hap)) {
-	throw "No HAP produced under $outputDir"
+	throw "Expected $expectedHap under $outputDir (signing requested: $signRequested)"
 }
 
 $outDir = Join-Path $root 'build-harmony'
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-$final = Join-Path $outDir 'DDNet-mobile-harmony.hap'
+$final = Join-Path $outDir (Get-HarmonyHapFileName -Signed $signRequested)
+# 删除相反签名状态的旧产物，保证 build-harmony 里只有本次构建结果。
+Remove-Item -LiteralPath (Join-Path $outDir (Get-HarmonyHapFileName -Signed (-not $signRequested))) -Force -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath $hap -Destination $final -Force
 $size = [math]::Round((Get-Item $final).Length / 1MB, 1)
-Write-Host "HAP: $final ($size MB)"
+Write-Host "HAP: $final ($size MB, $(if($signRequested) { 'signed' } else { 'unsigned' }))"

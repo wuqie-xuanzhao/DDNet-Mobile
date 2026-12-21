@@ -110,7 +110,7 @@ $env:JAVA_HOME='D:\DevEco Studio\jbr'
 .\scripts\harmony\build_hap_ps.ps1 -BuildMode debug
 ```
 
-Release signing reads `HARMONY_STORE_FILE`, `HARMONY_STORE_PASSWORD`, `HARMONY_KEY_ALIAS`, `HARMONY_CERT_FILE` and `HARMONY_PROFILE_FILE`; without them the HAP is unsigned and must be re-signed with a Huawei developer certificate and profile for sideloading.
+Release signing reads `HARMONY_STORE_FILE`, `HARMONY_STORE_PASSWORD`, `HARMONY_KEY_ALIAS`, `HARMONY_CERT_FILE` and `HARMONY_PROFILE_FILE`: signed builds produce `build-harmony/DDNet-mobile-harmony.hap`, unsigned builds produce `build-harmony/DDNet-mobile-harmony-unsigned.hap` and must be re-signed with a Huawei developer certificate and profile for sideloading.
 
 ### iOS (macOS)
 

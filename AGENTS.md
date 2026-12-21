@@ -73,7 +73,7 @@ $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
 .\scripts\harmony\build_hap_ps.ps1 -BuildMode release
 ```
 
-- HAP：`build-harmony\DDNet-mobile-<version>-harmony.hap`（脚本从 `entry/build/default/outputs/default` 收集并改名）。
+- HAP：`build-harmony\DDNet-mobile-harmony.hap`（已签名，需配置 `HARMONY_*`）或 `build-harmony\DDNet-mobile-harmony-unsigned.hap`（未签名兜底）；文件名由签名状态决定，请求签名但 hvigor 未产出 signed HAP 时脚本直接报错。脚本从 `entry/build/default/outputs/default` 收集产物。
 - 脚本默认先构建 OHOS 引擎（`build-harmony/arm64`，`PREFER_BUNDLED_LIBS=OFF` 使用 `ddnet-libs/harmonyos/arm64-v8a` 的预编译库），再交给 hvigor 打包；签名从 `HARMONY_*` 环境变量注入，构建结束会还原 `build-profile.json5` 与 `AppScope/app.json5`。
 - 引擎产物由 CMake 目标 `harmony-stage-client` 复制到 `entry/libs/<arch>`；`data/` 同步到 `entry/src/main/resources/rawfile/engine/data` 并裁剪 `editor`、`maps`、`maps7`、`autoexec_server.cfg`。
 - 签名配置只放本地：仓库内的 `mobile/harmonyos/lobby/build-profile.json5` 不包含证书或口令；本地与 CI 签名统一通过 `HARMONY_*` 环境变量注入。
@@ -95,8 +95,9 @@ $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
 - `Android device gate` job 仅在 `ANDROID_CI=true` 且注册了带 `android` 标签的自托管 Windows runner 时运行；需设置 `ANDROID_DEVICE_SERIAL`，首行点击坐标可用 `ANDROID_GATE_ENTER_X/Y` 覆盖。它执行 `scripts/mobile/Invoke-AndroidSpectatorGate.ps1` 并上传证据。
 - `Check` 的 `Test` job 会编译 `testrunner`，其中 `src/test/mobile_spectator_test.cpp` 覆盖 C ABI 常量、地址归一化、RCON `status` 解析、服务器列表 / 社区 / 玩家明细解析、快照 JSON 和好友快照匹配；Android 壳层只测传输解码。
 - Android release/tag 构建必须提供 release 签名：`DDNET_KEYSTORE_BASE64` / `DDNET_KEYSTORE_PASSWORD` / `DDNET_KEY_ALIAS`（可选 `DDNET_KEY_PASSWORD`），缺失直接失败，不会回退 debug 签名。
-- 鸿蒙签名 `HARMONY_STORE_BASE64` / `HARMONY_STORE_PASSWORD` / `HARMONY_KEY_ALIAS` / `HARMONY_CERT_BASE64` / `HARMONY_PROFILE_BASE64`（可选 `HARMONY_KEY_PASSWORD`）与 iOS 签名 `IOS_CERT_BASE64` / `IOS_CERT_PASSWORD` / `IOS_PROVISIONING_PROFILE_BASE64` / `IOS_DEVELOPMENT_TEAM` 均为可选发行签名。缺失时按第三方侧载模式构建未签名产物：HarmonyOS 输出 `DDNet-mobile-harmony.hap`（unsigned），iOS 输出 `DDNet-mobile-ios-unsigned.ipa`；提供 iOS secrets 时输出 `DDNet-mobile-ios.ipa`。
-- release 资产固定包含通用 APK 与两个 ABI 的 APK（`DDNet-mobile.apk` / `DDNet-mobile-arm64-v8a.apk` / `DDNet-mobile-armeabi-v7a.apk`），并在存在时附带 `DDNet-mobile-harmony.hap` / `DDNet-mobile-ios.ipa`（已签名）/ `DDNet-mobile-ios-unsigned.ipa`（需自行签名）与 `SHA256SUMS.txt`；0.4+ 正式 tag 要求三端产物齐全（HarmonyOS job 必须成功，iOS 至少产出未签名或已签名 IPA）；正文下载表由 `release.yml` 生成。
+- 鸿蒙签名 `HARMONY_STORE_BASE64` / `HARMONY_STORE_PASSWORD` / `HARMONY_KEY_ALIAS` / `HARMONY_CERT_BASE64` / `HARMONY_PROFILE_BASE64`（可选 `HARMONY_KEY_PASSWORD`）与 iOS 签名 `IOS_CERT_BASE64` / `IOS_CERT_PASSWORD` / `IOS_PROVISIONING_PROFILE_BASE64` / `IOS_DEVELOPMENT_TEAM` 均为可选发行签名。缺失时按第三方侧载模式构建未签名产物：HarmonyOS 输出 `DDNet-mobile-harmony-unsigned.hap`，iOS 输出 `DDNet-mobile-ios-unsigned.ipa`；提供 HarmonyOS secrets 时输出 `DDNet-mobile-harmony.hap`（已签名），提供 iOS secrets 时输出 `DDNet-mobile-ios.ipa`。
+- release 资产固定包含通用 APK 与两个 ABI 的 APK（`DDNet-mobile.apk` / `DDNet-mobile-arm64-v8a.apk` / `DDNet-mobile-armeabi-v7a.apk`），并在存在时附带 `DDNet-mobile-harmony.hap`（已签名）/ `DDNet-mobile-harmony-unsigned.hap`（需自行签名）/ `DDNet-mobile-ios.ipa`（已签名）/ `DDNet-mobile-ios-unsigned.ipa`（需自行签名）与 `SHA256SUMS.txt`；0.4+ 正式 tag 要求三端产物齐全（HarmonyOS job 必须成功，iOS 至少产出未签名或已签名 IPA）；正文下载表由 `release.yml` 生成，行标题按文件名标注是否已签名与安装限制。
+- HarmonyOS 已签名 HAP 的本地可安装范围由 Profile 决定：设备列表为空的发布 Profile 只能走 AppGallery；本地侧载需「指定设备发布 Profile」（release 证书 + 设备 UDID 列表，版本 90 天后失效）或「调试 Profile」（调试证书 180 天 / 未实名 14 天）。签名材料用 `scripts/harmony/export_signing_secrets.ps1` 写入 GitHub Secrets，`p12` 与密码不入库、不发给用户。
 - workflow 改动后跑 `go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/mobile-ci.yml`；自定义 runner 标签写在 `.github/actionlint.yaml`。
 
 ## 验证环境

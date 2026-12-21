@@ -41,6 +41,10 @@ Assert-Equal 'HARMONY_CERT_FILE' $state.MissingVars[0] 'missing variable name is
 $state = Resolve-HarmonySigning -Values $complete -SkipSigning
 Assert-Equal $false $state.SignRequested '-SkipSigning disables signing'
 
+Assert-Equal 'DDNet-mobile-harmony.hap' (Get-HarmonyHapFileName -Signed $true) 'signed HAP keeps the plain release name'
+Assert-Equal 'DDNet-mobile-harmony-unsigned.hap' (Get-HarmonyHapFileName -Signed $false) 'unsigned HAP is named with the -unsigned suffix'
+Assert-Equal 'DDNet-mobile-harmony-unsigned.hap' (Get-HarmonyHapFileName) 'default HAP name is unsigned'
+
 if($failures -ne 0) {
 	throw "$failures HarmonyOS signing test(s) failed"
 }
