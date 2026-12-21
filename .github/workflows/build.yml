@@ -166,7 +166,7 @@ jobs:
           set -euo pipefail
           xcodebuild -version
           rustup target add aarch64-apple-ios-sim
-          bash scripts/ios/cmake_ios.sh sim-arm64 DDNet org.ddnet.client Debug build-ios-sim
+          bash scripts/ios/cmake_ios.sh sim-arm64 DDNet org.ddnet.mobile Debug build-ios-sim
 
       - name: Launch mobile app
         timeout-minutes: 15
@@ -175,14 +175,14 @@ jobs:
           udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if "iPhone" in d["name"]))')
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl install "$udid" build-ios-sim/Debug-iphonesimulator/DDNet.app
-          xcrun simctl launch --stdout="$PWD/ios-console.log" --stderr="$PWD/ios-stderr.log" "$udid" org.ddnet.client
+          xcrun simctl launch --stdout="$PWD/ios-console.log" --stderr="$PWD/ios-stderr.log" "$udid" org.ddnet.mobile
           for _ in {1..60}; do
             if grep -q "Native lobby is visible" ios-console.log 2>/dev/null; then break; fi
             sleep 2
           done
           grep -q "Native lobby is visible" ios-console.log
           xcrun simctl io "$udid" screenshot ios-lobby.png
-          xcrun simctl terminate "$udid" org.ddnet.client
+          xcrun simctl terminate "$udid" org.ddnet.mobile
 
       - uses: actions/upload-artifact@v4
         if: always()

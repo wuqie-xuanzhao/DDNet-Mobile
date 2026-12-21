@@ -11,7 +11,7 @@ SIM_NAME="${2:-}"
 FRIEND_NAME="${3:-}"
 TEST_TAB="${4:-}"
 APP="build-ios-sim/Debug-iphonesimulator/DDNet.app"
-BUNDLE_ID="org.ddnet.client"
+BUNDLE_ID="org.ddnet.mobile"
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
 	echo "Building iOS simulator app in ${BUILD_DIR}" >&2

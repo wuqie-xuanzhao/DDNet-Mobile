@@ -196,7 +196,7 @@ foreach($name in $selected) {
 			"-DCMAKE_ANDROID_ARCH_ABI=$($target.Abi)",
 			"-DCARGO_NDK_TARGET=$($target.Cargo)",
 			'-DCARGO_NDK_API=24',
-			'-DANDROID_PACKAGE_NAME=org.ddnet.client',
+			'-DANDROID_PACKAGE_NAME=org.ddnet.mobile',
 			'-DANDROID_PACKAGE_NAME_JNI=org_ddnet_client',
 			'-DIPO=OFF',
 			'-DPREFER_BUNDLED_LIBS=ON',

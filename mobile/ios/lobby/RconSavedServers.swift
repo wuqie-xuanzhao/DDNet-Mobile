@@ -9,7 +9,7 @@ struct RconSavedServer: Codable, Identifiable, Hashable {
 
 enum RconSavedServerStore {
     private static let defaultsKey = "rconSavedServers"
-    private static let service = "org.ddnet.client.rcon"
+    private static let service = "org.ddnet.mobile.rcon"
 
     static func load() -> [RconSavedServer] {
         guard let data = UserDefaults.standard.data(forKey: defaultsKey),

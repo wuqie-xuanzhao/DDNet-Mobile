@@ -212,7 +212,7 @@ endif()
 
 set(SERVER_EXECUTABLE DDNet-Server CACHE STRING "Name of the built server executable")
 set(CLIENT_EXECUTABLE DDNet CACHE STRING "Name of the build client executable")
-set(IOS_BUNDLE_IDENTIFIER "org.ddnet.client" CACHE STRING "iOS bundle identifier")
+set(IOS_BUNDLE_IDENTIFIER "org.ddnet.mobile" CACHE STRING "iOS bundle identifier")
 set(DDNET_MOBILE_VERSION "0.4.0" CACHE STRING "Mobile release version shown in the iOS bundle")
 
 ########################################################################

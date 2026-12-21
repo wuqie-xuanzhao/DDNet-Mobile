@@ -6,7 +6,7 @@
 		android:shortcutShortLabel="@string/shortcut_play_vulkan_short">
 		<intent
 			android:action="android.intent.action.VIEW"
-			android:targetPackage="org.ddnet.client"
+			android:targetPackage="org.ddnet.mobile"
 			android:targetClass="org.ddnet.client.ClientActivity">
 			<extra
 				android:name="gfx-backend"
@@ -20,7 +20,7 @@
 		android:shortcutShortLabel="@string/shortcut_play_gles_short">
 		<intent
 			android:action="android.intent.action.VIEW"
-			android:targetPackage="org.ddnet.client"
+			android:targetPackage="org.ddnet.mobile"
 			android:targetClass="org.ddnet.client.ClientActivity">
 			<extra
 				android:name="gfx-backend"

@@ -38,7 +38,7 @@
 
 ## 2026 年 12 月 9 日 Release 滚动复测
 
-PKX110 使用启用 R8 的 Release 变体，两组 APK 以本地调试证书签名。以 `adb shell dumpsys gfxinfo org.ddnet.client framestats` 记录服务器列表滚动窗口。
+PKX110 使用启用 R8 的 Release 变体，两组 APK 以本地调试证书签名。以 `adb shell dumpsys gfxinfo org.ddnet.mobile framestats` 记录服务器列表滚动窗口。
 
 | 样本 | 基线 P95 / P99 | 优化 P95 / P99 |
 | --- | --- | --- |

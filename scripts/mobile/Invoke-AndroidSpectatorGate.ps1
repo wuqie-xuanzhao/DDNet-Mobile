@@ -36,10 +36,10 @@ if($Manual -and -not $PSBoundParameters.ContainsKey('ExitMode')) {
 	$ExitMode = 'Manual'
 }
 
-$script:PackageName = 'org.ddnet.client'
-$script:LobbyComponent = 'org.ddnet.client/.LobbyActivity'
-$script:ClientComponent = 'org.ddnet.client/.ClientActivity'
-$script:ClientProcessName = 'org.ddnet.client:client_process'
+$script:PackageName = 'org.ddnet.mobile'
+$script:LobbyComponent = 'org.ddnet.mobile/.LobbyActivity'
+$script:ClientComponent = 'org.ddnet.mobile/.ClientActivity'
+$script:ClientProcessName = 'org.ddnet.mobile:client_process'
 $script:RepoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 $script:Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $script:Serial = $Serial
@@ -994,7 +994,7 @@ function Invoke-Preflight {
 		if(Test-PackageInstalled) {
 			Add-Check $checks 'install' 'PASS' 'SkipInstall: existing package found'
 		} else {
-			Add-Check $checks 'install' 'SKIPPED' 'SkipInstall set, but org.ddnet.client is not installed'
+			Add-Check $checks 'install' 'SKIPPED' 'SkipInstall set, but org.ddnet.mobile is not installed'
 			return [pscustomobject]@{ Ok = $false; Status = 'SKIPPED' }
 		}
 	} else {

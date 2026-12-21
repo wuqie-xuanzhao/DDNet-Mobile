@@ -44,13 +44,13 @@
 	- `sim` uses the host architecture to build the iOS simulator app.
 -	Example to build a simulator app on Apple Silicon:
 	```shell
-	scripts/ios/cmake_ios.sh sim DDNet org.ddnet.client Debug build-ios-sim
+	scripts/ios/cmake_ios.sh sim DDNet org.ddnet.mobile Debug build-ios-sim
 	```
 -	Device builds are unsigned unless `IOS_DEVELOPMENT_TEAM` is set to your team ID,
 	which is enough to check that the app compiles, but such an app cannot be
 	installed on a device. Set the variable to use automatic signing:
 	```shell
-	IOS_DEVELOPMENT_TEAM=XXXXXXXXXX scripts/ios/cmake_ios.sh device DDNet org.ddnet.client Debug build-ios-device
+	IOS_DEVELOPMENT_TEAM=XXXXXXXXXX scripts/ios/cmake_ios.sh device DDNet org.ddnet.mobile Debug build-ios-device
 	```
 	The device must be registered with your team before this works. Xcode only
 	does that for devices that it has prepared for development, so run the app

@@ -29,12 +29,18 @@ if($LASTEXITCODE -ne 0) {
 	throw "aapt2 dump badging failed for $Apk"
 }
 
+$expectedPackage = 'org.ddnet.mobile'
 $packageLine = ($badging | Select-String -Pattern "^package: " | Select-Object -First 1).Line
 if(-not $packageLine) {
 	throw "Could not read package metadata from $Apk"
 }
+$actualPackage = if($packageLine -match "^package: name='([^']*)'") { $Matches[1] } else { '' }
 $actualVersion = if($packageLine -match "versionName='([^']*)'") { $Matches[1] } else { '' }
 $actualCode = if($packageLine -match "versionCode='([^']*)'") { $Matches[1] } else { '' }
+
+if($actualPackage -ne $expectedPackage) {
+	throw "Package mismatch in $Apk`: expected '$expectedPackage', got '$actualPackage'"
+}
 
 $nativeLine = ($badging | Select-String -Pattern '^\s*native-code:' | Select-Object -First 1).Line
 $actualAbis = @()
@@ -65,6 +71,7 @@ $certLine = ($signerOutput | Select-String -Pattern 'certificate SHA-256 digest:
 $certDigest = if($certLine -match 'digest: (.+)$') { $Matches[1].Trim() } else { '<unknown>' }
 
 Write-Host "APK verified: $Apk"
+Write-Host "  package:     $actualPackage"
 Write-Host "  versionName: $actualVersion ($actualCode)"
 Write-Host "  abis:        $($actualAbis -join ', ')"
 Write-Host "  signer:      $certDigest"
