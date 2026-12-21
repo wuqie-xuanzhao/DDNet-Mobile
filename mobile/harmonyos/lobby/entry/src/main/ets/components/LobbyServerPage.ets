@@ -31,7 +31,7 @@ export struct LobbyServerPage {
   @Prop recent: ServerBookmark[] = [];
   @Prop shortcut: string = '';
   @Prop allServers: LobbyServer[] = [];
-  @Prop populationSort: boolean = false;
+  @Prop populationSort: boolean = true;
   @Prop reverseSort: boolean = false;
   onRefresh: () => void = () => {
   };

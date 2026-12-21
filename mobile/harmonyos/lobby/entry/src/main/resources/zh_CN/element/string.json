@@ -1,0 +1,52 @@
+{
+  "string": [
+    {
+      "name": "rcon_command_hint_default",
+      "value": "点选下方命令，或输入前缀筛选"
+    },
+    {
+      "name": "rcon_command_placeholder",
+      "value": "输入 RCON 命令，例如 status"
+    },
+    {
+      "name": "rcon_hint_status",
+      "value": "status [玩家名] · 查看服务器与在线玩家"
+    },
+    {
+      "name": "rcon_hint_say",
+      "value": "say <消息> · 发送服务器聊天消息"
+    },
+    {
+      "name": "rcon_hint_kick",
+      "value": "kick <玩家ID或名字> [原因] · 踢出玩家"
+    },
+    {
+      "name": "rcon_hint_ban",
+      "value": "ban <IP或ID> [分钟] [原因] · 封禁玩家，0 为永久"
+    },
+    {
+      "name": "rcon_hint_muteid",
+      "value": "muteid <玩家ID> <秒数> [原因] · 按 ID 禁言"
+    },
+    {
+      "name": "rcon_hint_unmuteid",
+      "value": "unmuteid <玩家ID> · 解除玩家禁言"
+    },
+    {
+      "name": "rcon_hint_set_team",
+      "value": "set_team <玩家ID> <队伍> [延迟分钟] · 设置玩家队伍"
+    },
+    {
+      "name": "rcon_hint_reload",
+      "value": "reload · 重新加载当前地图"
+    },
+    {
+      "name": "rcon_hint_map",
+      "value": "map [地图名] · 切换地图"
+    },
+    {
+      "name": "rcon_hint_restart",
+      "value": "restart [秒数] · 重启服务器，0 表示取消"
+    }
+  ]
+}

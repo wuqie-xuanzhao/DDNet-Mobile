@@ -724,16 +724,16 @@ struct ServerBrowser: View {
         [search, community, serverCountry, serverMode, String(occupiedOnly), effectiveSortMode, String(sortReverse), String(pingCacheRevision)].joined(separator: "|")
     }
 
-    // 独立排序（与筛选分离）；未设新键时沿用旧 sortByPing 开关。
+    // 独立排序（与筛选分离）；未设新键时沿用旧 sortByPing 开关，否则默认人数与延迟。
     private var effectiveSortMode: String {
         if !sortModeRaw.isEmpty { return sortModeRaw }
-        return sortByPing ? "ping" : "players"
+        return sortByPing ? "ping" : "population_latency"
     }
 
     private var sortMenuLabel: String {
         switch effectiveSortMode {
         case "ping": return sortReverse ? "延迟↓" : "延迟↑"
-        case "population_latency": return sortReverse ? "综合↓" : "综合"
+        case "population_latency": return sortReverse ? "人数与延迟↓" : "人数与延迟"
         default: return "排序"
         }
     }
@@ -985,11 +985,11 @@ struct ServerBrowser: View {
                 }.pickerStyle(.menu)
                 Spacer()
                 Menu {
-                    Button("默认（人数优先）") { applySort(mode: "players", reverse: false) }
+                    Button("人数与延迟（默认）") { applySort(mode: "population_latency", reverse: false) }
+                    Button("人数与延迟（反向）") { applySort(mode: "population_latency", reverse: true) }
+                    Button("仅按人数") { applySort(mode: "players", reverse: false) }
                     Button("延迟从低到高") { applySort(mode: "ping", reverse: false) }
                     Button("延迟从高到低") { applySort(mode: "ping", reverse: true) }
-                    Button("综合 · 低延迟且人数多优先") { applySort(mode: "population_latency", reverse: false) }
-                    Button("综合 · 反向排列") { applySort(mode: "population_latency", reverse: true) }
                 } label: { Label(sortMenuLabel, systemImage: "arrow.up.arrow.down") }
                 Button { filterOpen = true } label: { Label("筛选", systemImage: "slider.horizontal.3") }
             }

@@ -36,11 +36,11 @@ export struct LobbySortSheet {
 
   build() {
     Column({ space: 10 }) {
-      this.optionRow('默认（人数优先）', this.mode === 'players' && !this.reverse, 'players', false)
+      this.optionRow('人数与延迟（默认）', this.mode === 'population_latency' && !this.reverse, 'population_latency', false)
+      this.optionRow('人数与延迟（反向）', this.mode === 'population_latency' && this.reverse, 'population_latency', true)
+      this.optionRow('仅按人数', this.mode === 'players' && !this.reverse, 'players', false)
       this.optionRow('延迟从低到高', this.mode === 'ping' && !this.reverse, 'ping', false)
       this.optionRow('延迟从高到低', this.mode === 'ping' && this.reverse, 'ping', true)
-      this.optionRow('综合 · 低延迟且人数多优先', this.mode === 'population_latency' && !this.reverse, 'population_latency', false)
-      this.optionRow('综合 · 反向排列', this.mode === 'population_latency' && this.reverse, 'population_latency', true)
     }
     .width('100%')
     .padding(20)

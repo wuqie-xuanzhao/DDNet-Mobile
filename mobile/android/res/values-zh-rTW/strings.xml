@@ -11,4 +11,17 @@
 	<string name="server_notification_channel_description">本地 DDNet 伺服器控制用通知。</string>
 	<string name="server_error_external_files_inaccessible">啟動 DDNet 伺服器錯誤：無法訪問外部文件目錄。</string>
 	<string name="server_error_exit_code">DDNet 伺服器異常退出，錯誤代碼為 \'%1$d\'。</string>
+	<string name="rcon_command_hint_default">點選下方命令，或輸入前綴篩選</string>
+	<string name="rcon_command_placeholder">輸入 RCON 命令，例如 status</string>
+	<string name="rcon_command_clear">清空命令</string>
+	<string name="rcon_hint_status">status [玩家名] · 查看伺服器與在線玩家</string>
+	<string name="rcon_hint_say">say &lt;訊息&gt; · 發送伺服器聊天訊息</string>
+	<string name="rcon_hint_kick">kick &lt;玩家ID或名字&gt; [原因] · 踢出玩家</string>
+	<string name="rcon_hint_ban">ban &lt;IP或ID&gt; [分鐘] [原因] · 封禁玩家，0 為永久</string>
+	<string name="rcon_hint_muteid">muteid &lt;玩家ID&gt; &lt;秒數&gt; [原因] · 按 ID 禁言</string>
+	<string name="rcon_hint_unmuteid">unmuteid &lt;玩家ID&gt; · 解除玩家禁言</string>
+	<string name="rcon_hint_set_team">set_team &lt;玩家ID&gt; &lt;隊伍&gt; [延遲分鐘] · 設定玩家隊伍</string>
+	<string name="rcon_hint_reload">reload · 重新載入目前地圖</string>
+	<string name="rcon_hint_map">map [地圖名] · 切換地圖</string>
+	<string name="rcon_hint_restart">restart [秒數] · 重啟伺服器，0 表示取消</string>
 </resources>

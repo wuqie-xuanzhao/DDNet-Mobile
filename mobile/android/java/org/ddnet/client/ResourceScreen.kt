@@ -587,7 +587,7 @@ internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false, ac
 					}
 				}
 				BackToTopButton(
-					visible = gridState.firstVisibleItemIndex > 0,
+					visible = { gridState.firstVisibleItemIndex > 0 },
 					onClick = { scope.launch { gridState.animateScrollToItem(0) } },
 					modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
 				)

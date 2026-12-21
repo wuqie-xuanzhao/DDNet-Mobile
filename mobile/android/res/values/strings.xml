@@ -11,4 +11,17 @@
 	<string name="server_notification_channel_description">Notification to control the local DDNet-Server while it\'s running.</string>
 	<string name="server_error_external_files_inaccessible">Error starting DDNet-Server: could not access external files directory.</string>
 	<string name="server_error_exit_code">DDNet-Server stopped with error code \'%1$d\'.</string>
+	<string name="rcon_command_hint_default">Tap a command below or type a prefix to filter</string>
+	<string name="rcon_command_placeholder">RCON command, e.g. status</string>
+	<string name="rcon_command_clear">Clear command</string>
+	<string name="rcon_hint_status">status [player] · list server and online players</string>
+	<string name="rcon_hint_say">say &lt;message&gt; · send a server chat message</string>
+	<string name="rcon_hint_kick">kick &lt;id or name&gt; [reason] · kick a player</string>
+	<string name="rcon_hint_ban">ban &lt;ip or id&gt; [minutes] [reason] · ban a player, 0 = permanent</string>
+	<string name="rcon_hint_muteid">muteid &lt;player id&gt; &lt;seconds&gt; [reason] · mute a player by id</string>
+	<string name="rcon_hint_unmuteid">unmuteid &lt;player id&gt; · unmute a player</string>
+	<string name="rcon_hint_set_team">set_team &lt;player id&gt; &lt;team&gt; [delay minutes] · set a player team</string>
+	<string name="rcon_hint_reload">reload · reload the current map</string>
+	<string name="rcon_hint_map">map [map name] · change the map</string>
+	<string name="rcon_hint_restart">restart [seconds] · restart the server, 0 cancels</string>
 </resources>

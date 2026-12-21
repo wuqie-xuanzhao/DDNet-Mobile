@@ -3,6 +3,7 @@
 package org.ddnet.client
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -16,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -54,8 +57,23 @@ internal enum class AdminPhase(val label: String) {
 internal val AdminPhase.inProgress: Boolean
 	get() = this == AdminPhase.Connecting || this == AdminPhase.Joining || this == AdminPhase.Authenticating
 
+internal data class RconCommandHint(
+	val command: String,
+	val insert: String,
+	@StringRes val hint: Int,
+)
+
 internal val ADMIN_COMMAND_HINTS = listOf(
-	"status", "say ", "kick ", "ban ", "muteid ", "unmuteid ", "set_team ", "reload", "map ",
+	RconCommandHint("status", "status", R.string.rcon_hint_status),
+	RconCommandHint("say", "say ", R.string.rcon_hint_say),
+	RconCommandHint("kick", "kick ", R.string.rcon_hint_kick),
+	RconCommandHint("ban", "ban ", R.string.rcon_hint_ban),
+	RconCommandHint("muteid", "muteid ", R.string.rcon_hint_muteid),
+	RconCommandHint("unmuteid", "unmuteid ", R.string.rcon_hint_unmuteid),
+	RconCommandHint("set_team", "set_team ", R.string.rcon_hint_set_team),
+	RconCommandHint("reload", "reload", R.string.rcon_hint_reload),
+	RconCommandHint("map", "map ", R.string.rcon_hint_map),
+	RconCommandHint("restart", "restart ", R.string.rcon_hint_restart),
 )
 
 internal fun phaseDescription(phase: AdminPhase): String = when(phase) {
@@ -95,7 +113,6 @@ internal fun AdminConnectScreen(
 	Column(
 		Modifier
 			.fillMaxSize()
-			.imePadding()
 			.verticalScroll(rememberScrollState())
 			.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
 		verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -459,10 +476,22 @@ internal fun AdminConsoleScreen(
 	onToggleStatusLog: () -> Unit,
 	onPlayerClick: (SpectatorNative.RconPlayer) -> Unit,
 	allowStatusLogToggle: Boolean = true,
+	applyImePadding: Boolean = true,
 ) {
 	val connected = phase == AdminPhase.Connected
 	val logListState = rememberLazyListState()
+	val hintListState = rememberLazyListState()
 	var selectedTab by rememberSaveable { mutableStateOf(ConsoleTab.Split) }
+	val commandPrefix = command.trimStart().substringBefore(' ').lowercase()
+	val matchingHints = if(commandPrefix.isEmpty()) ADMIN_COMMAND_HINTS
+		else ADMIN_COMMAND_HINTS.filter { it.command.startsWith(commandPrefix) }
+	val visibleHints = matchingHints.ifEmpty { ADMIN_COMMAND_HINTS }
+	val activeHint = if(commandPrefix.isEmpty()) null
+		else matchingHints.firstOrNull { it.command == commandPrefix } ?: matchingHints.firstOrNull()
+	val hintText = stringResource(activeHint?.hint ?: R.string.rcon_command_hint_default)
+	LaunchedEffect(commandPrefix) {
+		hintListState.scrollToItem(0)
+	}
 	LaunchedEffect(logLines.lastOrNull()?.id) {
 		if(logLines.isNotEmpty()) logListState.animateScrollToItem(logLines.lastIndex)
 	}
@@ -470,7 +499,7 @@ internal fun AdminConsoleScreen(
 	Column(
 		Modifier
 			.fillMaxSize()
-			.imePadding()
+			.then(if(applyImePadding) Modifier.imePadding() else Modifier)
 			.padding(horizontal = 16.dp, vertical = 8.dp),
 		verticalArrangement = Arrangement.spacedBy(8.dp),
 	) {
@@ -519,7 +548,6 @@ internal fun AdminConsoleScreen(
 
 		BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
 			val wideLandscape = maxWidth >= 600.dp
-			val tightHeight = maxHeight < 360.dp
 
 			@Composable
 			fun PlayersPane(modifier: Modifier) {
@@ -603,25 +631,24 @@ internal fun AdminConsoleScreen(
 					LogPane(Modifier.weight(1f).fillMaxHeight())
 				}
 			} else {
-				val activeTab = if(tightHeight && selectedTab == ConsoleTab.Split) ConsoleTab.Players else selectedTab
+				// 键盘开关只改变可用高度，不切换页签/内容，避免输入法动画时列表先下探再回弹。
 				Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-					val tabs = if(tightHeight) listOf(ConsoleTab.Players, ConsoleTab.Log) else ConsoleTab.entries
 					SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-						tabs.forEachIndexed { index, tab ->
+						ConsoleTab.entries.forEachIndexed { index, tab ->
 							val label = when(tab) {
 								ConsoleTab.Split -> "分屏"
 								ConsoleTab.Players -> "玩家 (${players.size})"
 								ConsoleTab.Log -> "日志 (${logLines.size})"
 							}
 							SegmentedButton(
-								selected = activeTab == tab,
+								selected = selectedTab == tab,
 								onClick = { selectedTab = tab },
-								shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
+								shape = SegmentedButtonDefaults.itemShape(index, ConsoleTab.entries.size),
 								label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
 							)
 						}
 					}
-					when(activeTab) {
+					when(selectedTab) {
 						ConsoleTab.Split -> {
 							PlayersPane(Modifier.fillMaxWidth().weight(1.1f))
 							LogPane(Modifier.fillMaxWidth().weight(0.9f))
@@ -633,11 +660,22 @@ internal fun AdminConsoleScreen(
 			}
 		}
 
-		LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-			items(ADMIN_COMMAND_HINTS) { hint ->
+		Text(
+			hintText,
+			modifier = Modifier.fillMaxWidth().heightIn(min = 18.dp),
+			style = MaterialTheme.typography.labelSmall,
+			color = MaterialTheme.colorScheme.onSurfaceVariant,
+			maxLines = 1,
+			overflow = TextOverflow.Ellipsis,
+		)
+		LazyRow(state = hintListState, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			items(visibleHints, key = { it.command }) { hint ->
 				AssistChip(
-					onClick = { onFillCommand(hint) },
-					label = { Text(hint.trimEnd()) },
+					onClick = {
+						onFillCommand(hint.insert)
+						commandFocus.requestFocus()
+					},
+					label = { Text(hint.command) },
 					enabled = connected,
 				)
 			}
@@ -652,10 +690,17 @@ internal fun AdminConsoleScreen(
 				value = command,
 				onValueChange = onCommandChange,
 				modifier = Modifier.weight(1f).focusRequester(commandFocus),
-				placeholder = { Text("输入 RCON 命令") },
+				placeholder = { Text(stringResource(R.string.rcon_command_placeholder)) },
 				singleLine = true,
 				enabled = connected,
 				textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+				trailingIcon = if(command.isNotEmpty() && connected) {
+					{
+						IconButton(onClick = { onCommandChange("") }) {
+							Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.rcon_command_clear))
+						}
+					}
+				} else null,
 				keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
 				keyboardActions = KeyboardActions(onSend = { onSend() }),
 			)

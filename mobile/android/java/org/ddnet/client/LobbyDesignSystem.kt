@@ -8,17 +8,20 @@ import android.view.Window
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -88,6 +91,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,6 +100,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -119,6 +126,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val LobbyDarkColorScheme = darkColorScheme(
@@ -669,6 +677,63 @@ internal fun SwipeBackContainer(
 }
 
 @Composable
+internal fun Modifier.pointRippleClickable(
+	enabled: Boolean = true,
+	clickDelayMs: Long = 0L,
+	role: Role = Role.Button,
+	onClick: () -> Unit,
+): Modifier {
+	val colors = MaterialTheme.colorScheme
+	val scope = rememberCoroutineScope()
+	val interactionSource = remember { MutableInteractionSource() }
+	var navigated by remember { mutableStateOf(false) }
+	var rippleCenter by remember { mutableStateOf(Offset.Unspecified) }
+	var rippleActive by remember { mutableStateOf(false) }
+	val rippleProgress = remember { Animatable(0f) }
+	return this
+		.clipToBounds()
+		.drawWithContent {
+			drawContent()
+			if(rippleActive && rippleCenter != Offset.Unspecified) {
+				val reveal = rippleProgress.value
+				drawCircle(
+					color = colors.onSurface.copy(alpha = 0.28f * (1f - reveal)),
+					radius = 46.dp.toPx() * reveal,
+					center = rippleCenter,
+				)
+			}
+		}
+		.pointerInput(enabled) {
+			if(!enabled) return@pointerInput
+			awaitEachGesture {
+				val down = awaitFirstDown(requireUnconsumed = false)
+				rippleCenter = down.position
+				rippleActive = true
+				scope.launch {
+					rippleProgress.snapTo(0f)
+					rippleProgress.animateTo(1f, tween(300, easing = LinearOutSlowInEasing))
+					rippleActive = false
+				}
+			}
+		}
+		.clickable(
+			enabled = enabled,
+			interactionSource = interactionSource,
+			indication = null,
+			role = role,
+			onClick = {
+				if(navigated) return@clickable
+				navigated = true
+				scope.launch {
+					if(clickDelayMs > 0L) delay(clickDelayMs)
+					navigated = false
+					onClick()
+				}
+			},
+		)
+}
+
+@Composable
 internal fun SettingSwitch(
 	title: String,
 	subtitle: String,
@@ -956,8 +1021,7 @@ internal fun PingStatusPill(pingMs: Int, modifier: Modifier = Modifier) {
 		text = label,
 		color = content,
 		modifier = modifier
-			.clip(CircleShape)
-			.background(container)
+			.background(container, CircleShape)
 			.padding(horizontal = 8.dp, vertical = 2.dp),
 		style = MaterialTheme.typography.labelMedium,
 		maxLines = 1,
@@ -965,11 +1029,13 @@ internal fun PingStatusPill(pingMs: Int, modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun BackToTopButton(visible: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun BackToTopButton(visible: () -> Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+	// 可见性在按钮内部读取，列表滚动跨过阈值时只重组按钮，不重组整页。
+	val show by remember { derivedStateOf { visible() } }
 	AnimatedVisibility(
-		visible = visible,
-		enter = scaleIn() + fadeIn(),
-		exit = scaleOut() + fadeOut(),
+		visible = show,
+		enter = scaleIn(tween(120)) + fadeIn(tween(120)),
+		exit = scaleOut(tween(100)) + fadeOut(tween(100)),
 		modifier = modifier,
 	) {
 		FloatingActionButton(
@@ -977,7 +1043,7 @@ internal fun BackToTopButton(visible: Boolean, onClick: () -> Unit, modifier: Mo
 			shape = CircleShape,
 			containerColor = MaterialTheme.colorScheme.secondaryContainer,
 			contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-			modifier = modifier.size(52.dp),
+			modifier = Modifier.size(52.dp),
 		) {
 			Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "回到顶部")
 		}

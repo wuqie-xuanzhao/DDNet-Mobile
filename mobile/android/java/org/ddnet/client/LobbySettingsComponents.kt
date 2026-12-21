@@ -6,7 +6,9 @@ import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,9 +16,13 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -70,19 +76,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -159,21 +171,33 @@ internal fun SettingsScreen(
 		transitionSpec = {
 			val forward = depthOf(targetState) >= depthOf(initialState)
 			val spec = if(forward) {
-				(slideInHorizontally(tween(450, easing = FadeForwardsCurve)) { it / 4 } +
-					fadeIn(tween(338))) togetherWith
-					(slideOutHorizontally(tween(450, easing = FadeForwardsCurve)) { -it / 4 } +
-						fadeOut(tween(113)))
+				(slideInHorizontally(tween(220, easing = FadeForwardsCurve)) { it / 4 } +
+					fadeIn(tween(160))) togetherWith
+					(slideOutHorizontally(tween(220, easing = FadeForwardsCurve)) { -it / 4 } +
+						fadeOut(tween(140)))
 			} else {
-				(slideInHorizontally(tween(450, easing = FadeForwardsCurve)) { -it / 4 } +
-					fadeIn(tween(338))) togetherWith
-					(slideOutHorizontally(tween(450, easing = FadeForwardsCurve)) { it / 4 } +
-						fadeOut(tween(113)))
+				(slideInHorizontally(tween(220, easing = FadeForwardsCurve)) { -it / 4 } +
+					fadeIn(tween(160))) togetherWith
+					(slideOutHorizontally(tween(220, easing = FadeForwardsCurve)) { it / 4 } +
+						fadeOut(tween(140)))
 			}
-			spec.apply { targetContentZIndex = if(forward) 1f else 0f } using SizeTransform(clip = false)
+			// 目标页始终在更高 Z 轴，返回时新页立即接收触摸，旧页退出不会挡住点击。
+			spec.apply { targetContentZIndex = 1f } using SizeTransform(clip = false)
 		},
 		label = "settingsDestination",
 	) { key ->
-		Box(Modifier.fillMaxSize()) {
+		Box(
+			Modifier
+				.fillMaxSize()
+				// 全屏占位参与命中测试但不消费事件：旧页在下方时不会截获空白区域或动画中的点击。
+				.pointerInput(Unit) {
+					awaitPointerEventScope {
+						while(true) {
+							awaitPointerEvent()
+						}
+					}
+				},
+		) {
 		when(key) {
 			DEST_ABOUT -> AboutScreen(
 				onBack = { destinationKey = DEST_ROOT },
@@ -203,17 +227,6 @@ internal fun SettingsScreen(
 				onNotice = onNotice,
 				onRootSwipeBack = { handleRootSwipeBack() },
 				rootListState = rootListState,
-			)
-		}
-		if(transition.isRunning) {
-			Box(
-				Modifier.fillMaxSize().pointerInput(Unit) {
-					awaitPointerEventScope {
-						while(true) {
-							awaitPointerEvent().changes.forEach { it.consume() }
-						}
-					}
-				},
 			)
 		}
 		}
@@ -536,6 +549,13 @@ private fun SettingsListBody(
 							checked = settings.gameOptions.gameValue(GamePreference.Fps) != 0,
 						) { change(GamePreference.Fps, if(it) 1 else 0) }
 						SettingDivider()
+						SettingSwitch(
+							title = "调试模式",
+							subtitle = "在大厅底部显示实时 FPS、P95 帧耗时与超预算帧",
+							checked = settings.debugMode,
+							onCheckedChange = { onSettingsChange(settings.copy(debugMode = it)) },
+						)
+						SettingDivider()
 						val backends = listOf("GLES", "Vulkan")
 						SettingChoices(
 							title = "图形后端",
@@ -841,52 +861,124 @@ private fun SettingsGroup(entries: List<SettingsEntryMeta>, onSelect: (String) -
 						color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
 					)
 				}
-				ListItem(
-					colors = transparentListItemColors(),
-					headlineContent = { Text(entry.title) },
-					supportingContent = {
-						Text(
-							text = entry.summary,
-							maxLines = 1,
-							overflow = TextOverflow.Ellipsis,
-						)
-					},
-					modifier = Modifier.clickable { onSelect(entry.title) },
-					leadingContent = {
-						Surface(
-							shape = CircleShape,
-							color = MaterialTheme.colorScheme.secondaryContainer,
-							contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-							modifier = Modifier.size(36.dp),
-						) {
-							Icon(entry.icon, contentDescription = null, modifier = Modifier.padding(8.dp))
-						}
-					},
-					trailingContent = {
-						Row(
-							verticalAlignment = Alignment.CenterVertically,
-							horizontalArrangement = Arrangement.spacedBy(6.dp),
-						) {
-							if(entry.badge != null) {
-								Surface(
-									shape = CircleShape,
-									color = MaterialTheme.colorScheme.primaryContainer,
-									contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-								) {
-									Text(
-										text = entry.badge,
-										modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-										style = MaterialTheme.typography.labelSmall,
-										maxLines = 1,
-									)
-								}
-							}
-							Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-						}
-					},
-				)
+				SettingsGroupRow(entry, onClick = { onSelect(entry.title) })
 			}
 		}
+	}
+}
+
+@Composable
+private fun SettingsGroupRow(entry: SettingsEntryMeta, onClick: () -> Unit) {
+	val colors = MaterialTheme.colorScheme
+	val interactionSource = remember { MutableInteractionSource() }
+	val pressed by interactionSource.collectIsPressedAsState()
+	val scope = rememberCoroutineScope()
+	var navigated by remember { mutableStateOf(false) }
+	// 快速点击时页面立刻开始切换；让按下的底色至少保留一小段，避免反馈一闪即逝。
+	var flash by remember { mutableStateOf(false) }
+	LaunchedEffect(flash) {
+		if(flash) {
+			delay(160L)
+			flash = false
+		}
+	}
+	// 自定义点按波纹：以手指实际 DOWN 坐标为中心扩散，避免 Material ripple 固定落在行中心。
+	var rippleCenter by remember { mutableStateOf(Offset.Unspecified) }
+	var rippleActive by remember { mutableStateOf(false) }
+	val rippleProgress = remember { Animatable(0f) }
+	Surface(
+		color = Color.Transparent,
+		contentColor = colors.onSurface,
+		modifier = Modifier.fillMaxWidth(),
+	) {
+		Box(
+			Modifier
+				.fillMaxWidth()
+				.clipToBounds()
+				.background(if(pressed || flash) colors.primary.copy(alpha = 0.14f) else Color.Transparent)
+				.drawWithContent {
+					drawContent()
+					if(rippleActive && rippleCenter != Offset.Unspecified) {
+						val reveal = rippleProgress.value
+						drawCircle(
+							color = colors.onSurface.copy(alpha = 0.28f * (1f - reveal)),
+							radius = 46.dp.toPx() * reveal,
+							center = rippleCenter,
+						)
+					}
+				}
+				.pointerInput(Unit) {
+					awaitEachGesture {
+						val down = awaitFirstDown(requireUnconsumed = false)
+						rippleCenter = down.position
+						rippleActive = true
+						scope.launch {
+							rippleProgress.snapTo(0f)
+							rippleProgress.animateTo(1f, tween(300, easing = LinearOutSlowInEasing))
+							rippleActive = false
+						}
+					}
+				}
+				.clickable(
+					interactionSource = interactionSource,
+					indication = null,
+					role = Role.Button,
+					onClick = {
+						if(navigated) return@clickable
+						navigated = true
+						flash = true
+						// 给点按反馈一个可见帧，再启动页面切换；不阻塞新页面的点击。
+						scope.launch {
+							delay(90L)
+							onClick()
+						}
+					},
+				),
+		) {
+			ListItem(
+				colors = transparentListItemColors(),
+			headlineContent = { Text(entry.title) },
+			supportingContent = {
+				Text(
+					text = entry.summary,
+					maxLines = 1,
+					overflow = TextOverflow.Ellipsis,
+				)
+			},
+			leadingContent = {
+				Surface(
+					shape = CircleShape,
+					color = colors.secondaryContainer,
+					contentColor = colors.onSecondaryContainer,
+					modifier = Modifier.size(36.dp),
+				) {
+					Icon(entry.icon, contentDescription = null, modifier = Modifier.padding(8.dp))
+				}
+			},
+			trailingContent = {
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(6.dp),
+				) {
+					if(entry.badge != null) {
+						Surface(
+							shape = CircleShape,
+							color = colors.primaryContainer,
+							contentColor = colors.onPrimaryContainer,
+						) {
+							Text(
+								text = entry.badge,
+								modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+								style = MaterialTheme.typography.labelSmall,
+								maxLines = 1,
+							)
+						}
+					}
+					Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+				}
+			},
+		)
+	}
 	}
 }
 

@@ -40,7 +40,7 @@ struct Index {
   @State private communities: LobbyCommunity[] = [];
   @State private communityIndex: number = 0;
   @State private sortByPing: boolean = false;
-  @State private populationSort: boolean = false;
+  @State private populationSort: boolean = true;
   @State private reverseSort: boolean = false;
   @State private friendProfiles: FriendProfile[] = [];
   @State private appearance: number = 0;
@@ -193,6 +193,7 @@ struct Index {
       const savedBackend = this.store.getSync('backend', 'GLES') as string;
       this.backend = savedBackend === 'Vulkan' ? 'Vulkan' : 'GLES';
       this.sortByPing = this.store.getSync('sortByPing', false) as boolean;
+      this.populationSort = !this.sortByPing;
       this.autoSpectate = this.store.getSync('autoSpectate', true) as boolean;
       this.hideHud = this.store.getSync('hideHud', false) as boolean;
       this.vsync = this.store.getSync('vsync', false) as boolean;

@@ -121,7 +121,11 @@ internal fun AdminWorkspace(
 ) {
 	val context = LocalContext.current
 	val savedStore = remember(context) { SavedAdminServers(context) }
-	var savedServers by remember { mutableStateOf(savedStore.load()) }
+	// 首次进入管理页不在主线程同步读 JSON，避免切页首帧掉帧。
+	var savedServers by remember { mutableStateOf<List<SavedAdminServer>>(emptyList()) }
+	LaunchedEffect(savedStore) {
+		savedServers = withContext(Dispatchers.IO) { savedStore.load() }
+	}
 	var saveOpen by rememberSaveable { mutableStateOf(false) }
 	var alias by rememberSaveable { mutableStateOf("") }
 	var savePassword by remember { mutableStateOf(false) }
@@ -565,6 +569,7 @@ internal fun AdminWorkspace(
 							actionError = ""
 						}
 					},
+					applyImePadding = false,
 				)
 			} else {
 				AdminConnectScreen(

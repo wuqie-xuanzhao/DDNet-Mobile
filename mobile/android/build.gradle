@@ -23,6 +23,7 @@ def releaseAlias = releaseKeyAlias ?: 'TW_KEY_ALIAS'
 def releasePassword = releaseKeyPassword ?: 'TW_KEY_PW'
 
 def releaseRequested = gradle.startParameter.taskNames.any { it.toLowerCase(Locale.ROOT).contains('release') }
+def debuggableRelease = System.getenv('DDNET_DEBUGGABLE_RELEASE') == 'true'
 if(releaseRequested && !releaseStoreFile.isFile()) {
 	throw new GradleException("Release keystore not found: ${releaseStoreFile}. Set DDNET_KEYSTORE before running assembleRelease.")
 }
@@ -65,6 +66,9 @@ android {
 	buildTypes {
 		release {
 			signingConfig = signingConfigs.release
+			// Local-only: -Release -DebugRelease keeps release signing/optimization
+			// but enables ApplicationInfo.FLAG_DEBUGGABLE for lobby frame metrics.
+			debuggable = debuggableRelease
 			minifyEnabled = true
 			shrinkResources = true
 			proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

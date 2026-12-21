@@ -1,0 +1,52 @@
+{
+  "string": [
+    {
+      "name": "rcon_command_hint_default",
+      "value": "Tap a command below or type a prefix to filter"
+    },
+    {
+      "name": "rcon_command_placeholder",
+      "value": "RCON command, e.g. status"
+    },
+    {
+      "name": "rcon_hint_status",
+      "value": "status [player] · list server and online players"
+    },
+    {
+      "name": "rcon_hint_say",
+      "value": "say <message> · send a server chat message"
+    },
+    {
+      "name": "rcon_hint_kick",
+      "value": "kick <id or name> [reason] · kick a player"
+    },
+    {
+      "name": "rcon_hint_ban",
+      "value": "ban <ip or id> [minutes] [reason] · ban a player, 0 = permanent"
+    },
+    {
+      "name": "rcon_hint_muteid",
+      "value": "muteid <player id> <seconds> [reason] · mute a player by id"
+    },
+    {
+      "name": "rcon_hint_unmuteid",
+      "value": "unmuteid <player id> · unmute a player"
+    },
+    {
+      "name": "rcon_hint_set_team",
+      "value": "set_team <player id> <team> [delay minutes] · set a player team"
+    },
+    {
+      "name": "rcon_hint_reload",
+      "value": "reload · reload the current map"
+    },
+    {
+      "name": "rcon_hint_map",
+      "value": "map [map name] · change the map"
+    },
+    {
+      "name": "rcon_hint_restart",
+      "value": "restart [seconds] · restart the server, 0 cancels"
+    }
+  ]
+}

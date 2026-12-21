@@ -23,6 +23,12 @@ interface RconSnapshotValue {
   players: RconPlayerRow[];
 }
 
+interface RconCommandHint {
+  command: string;
+  insert: string;
+  hint: Resource;
+}
+
 const STATE_IDLE = 0;
 const STATE_CONNECTING = 1;
 const STATE_JOINING = 2;
@@ -78,6 +84,19 @@ export struct RconAdmin {
   @State private muteSeconds: string = '300';
   @State private selected: RconPlayerRow | null = null;
   @State private sheetOpen: boolean = false;
+  @State private visibleHints: RconCommandHint[] = [];
+  private readonly commandHints: RconCommandHint[] = [
+    { command: 'status', insert: 'status', hint: $r('app.string.rcon_hint_status') },
+    { command: 'say', insert: 'say ', hint: $r('app.string.rcon_hint_say') },
+    { command: 'kick', insert: 'kick ', hint: $r('app.string.rcon_hint_kick') },
+    { command: 'ban', insert: 'ban ', hint: $r('app.string.rcon_hint_ban') },
+    { command: 'muteid', insert: 'muteid ', hint: $r('app.string.rcon_hint_muteid') },
+    { command: 'unmuteid', insert: 'unmuteid ', hint: $r('app.string.rcon_hint_unmuteid') },
+    { command: 'set_team', insert: 'set_team ', hint: $r('app.string.rcon_hint_set_team') },
+    { command: 'reload', insert: 'reload', hint: $r('app.string.rcon_hint_reload') },
+    { command: 'map', insert: 'map ', hint: $r('app.string.rcon_hint_map') },
+    { command: 'restart', insert: 'restart ', hint: $r('app.string.rcon_hint_restart') },
+  ];
   private pollFailures: number = 0;
   private timer: number = -1;
   private logScroller: Scroller = new Scroller();
@@ -85,6 +104,7 @@ export struct RconAdmin {
   private liveShareStarted: boolean = false;
 
   aboutToAppear(): void {
+    this.visibleHints = this.commandHints;
     try {
       const context = getContext(this) as common.UIAbilityContext;
       const store = preferences.getPreferencesSync(context, { name: 'lobby' });
@@ -454,6 +474,37 @@ export struct RconAdmin {
     this.sheetOpen = false;
   }
 
+  private commandPrefix(value: string): string {
+    const trimmed = value.trimStart();
+    const space = trimmed.indexOf(' ');
+    return (space >= 0 ? trimmed.substring(0, space) : trimmed).toLowerCase();
+  }
+
+  private updateCommandHints(value: string): void {
+    const prefix = this.commandPrefix(value);
+    if (prefix.length === 0) {
+      this.visibleHints = this.commandHints;
+      return;
+    }
+    const filtered = this.commandHints.filter((hint: RconCommandHint) =>
+      hint.command.startsWith(prefix));
+    this.visibleHints = filtered.length > 0 ? filtered : this.commandHints;
+  }
+
+  private activeCommandHint(): ResourceStr {
+    const prefix = this.commandPrefix(this.command);
+    if (prefix.length === 0) {
+      return $r('app.string.rcon_command_hint_default');
+    }
+    const exact = this.commandHints.find((hint: RconCommandHint) => hint.command === prefix);
+    if (exact !== undefined) {
+      return exact.hint;
+    }
+    const partial = this.commandHints.find((hint: RconCommandHint) =>
+      hint.command.startsWith(prefix));
+    return partial !== undefined ? partial.hint : $r('app.string.rcon_command_hint_default');
+  }
+
   private sendCommand(): void {
     const text = this.command.trim();
     if (text.length === 0) {
@@ -469,6 +520,7 @@ export struct RconAdmin {
         `发送失败：${this.rconResultLabel(status)}`;
       if (status === RCON_OK) {
         this.command = '';
+        this.visibleHints = this.commandHints;
       }
     } catch {
       this.actionMessage = '发送失败';
@@ -966,12 +1018,41 @@ export struct RconAdmin {
       if (!this.authenticated) {
         this.connectForm()
       } else {
+        Text(this.activeCommandHint())
+          .fontFamily((this.useMisans ? 'MiSans' : ''))
+          .fontSize(11)
+          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+          .width('100%')
+          .height(18)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Scroll() {
+          Row({ space: 6 }) {
+            ForEach(this.visibleHints, (hint: RconCommandHint) => {
+              Button(hint.command, { type: ButtonType.Capsule, buttonStyle: ButtonStyleMode.NORMAL })
+                .height(30)
+                .fontSize(12)
+                .fontColor($r('sys.color.ohos_id_color_text_primary'))
+                .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
+                .onClick(() => {
+                  this.command = hint.insert;
+                  this.updateCommandHints(hint.insert);
+                })
+            }, (hint: RconCommandHint) => hint.command)
+          }
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .width('100%')
         Row({ space: 8 }) {
-          TextInput({ text: this.command, placeholder: '输入 RCON 命令，如 status' })
+          TextInput({ text: this.command, placeholder: $r('app.string.rcon_command_placeholder') })
             .caretColor(accentHexFor(this.accentIndex)) .layoutWeight(1)
             .height(42)
             .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
-            .onChange((value: string) => { this.command = value; })
+            .onChange((value: string) => {
+              this.command = value;
+              this.updateCommandHints(value);
+            })
             .onSubmit(() => { this.sendCommand(); })
           Button('发送')
             .height(42) .backgroundColor(accentHexFor(this.accentIndex))

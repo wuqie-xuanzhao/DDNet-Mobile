@@ -151,8 +151,6 @@ internal fun ServersScreen(
 	onlyNonEmpty: Boolean,
 	onToggleOnlyNonEmpty: () -> Unit,
 	pings: Map<String, Int?>,
-	pingSortStale: Boolean = false,
-	onResort: () -> Unit = {},
 	onRefresh: () -> Unit,
 	onSpectate: (ServerInfo) -> Unit,
 	sortByPing: Boolean,
@@ -190,7 +188,7 @@ internal fun ServersScreen(
 	var searching by rememberSaveable { mutableStateOf(false) }
 	var sortMenuOpen by remember { mutableStateOf(false) }
 	var scrollToTopOnUpdate by remember { mutableStateOf(false) }
-	val showBackToTop by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex >= 5 } }
+	val showBackToTop = remember(listState) { derivedStateOf { listState.firstVisibleItemIndex >= 5 } }
 	LaunchedEffect(listState, frameMetrics, active) {
 		if(frameMetrics != null && active) {
 			snapshotFlow { listState.isScrollInProgress }.collect(frameMetrics::setServerScrolling)
@@ -380,15 +378,6 @@ internal fun ServersScreen(
 				val hasSort = shortcuts == null && (populationSort || sortByPing)
 				val ascending = if(populationSort) reverseSort else !reverseSort
 				Row(verticalAlignment = Alignment.CenterVertically) {
-					if(hasSort && pingSortStale) {
-						TextButton(
-							onClick = {
-								scrollToTopOnUpdate = true
-								onResort()
-							},
-							contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-						) { Text("重排", maxLines = 1) }
-					}
 					TextButton(onClick = { sortMenuOpen = true }) {
 						Text(
 							text = when {
@@ -411,11 +400,11 @@ internal fun ServersScreen(
 					}
 				}
 				val sortOptions = listOf(
-					Triple(null, false, "默认（人数优先）"),
+					Triple(null, false, "仅按人数"),
 					Triple(false, false, "延迟从低到高"),
 					Triple(false, true, "延迟从高到低"),
-					Triple(true, false, "综合 · 低延迟且人数多优先"),
-					Triple(true, true, "综合 · 反向排列"),
+					Triple(true, false, "人数与延迟（默认）"),
+					Triple(true, true, "人数与延迟（反向）"),
 				)
 				DropdownMenu(active && sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
 					for((population, reverse, label) in sortOptions) {
@@ -559,7 +548,7 @@ internal fun ServersScreen(
 				}
 			}
 			BackToTopButton(
-				visible = showBackToTop,
+				visible = { showBackToTop.value },
 				onClick = { scope.launch { listState.animateScrollToItem(0) } },
 				modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
 			)
@@ -844,11 +833,14 @@ private fun ServerCard(
 	onSpectate: (ServerInfo) -> Unit,
 	onToggleFavorite: (ServerInfo) -> Unit,
 ) {
+	val colors = MaterialTheme.colorScheme
+	val typography = MaterialTheme.typography
+	val shapes = MaterialTheme.shapes
 	Row(
 		modifier = Modifier
 			.fillMaxWidth()
-			.clip(MaterialTheme.shapes.medium)
-			.background(MaterialTheme.colorScheme.surfaceContainerLow)
+			.clip(shapes.medium)
+			.background(colors.surfaceContainerLow)
 			.clickable { onSpectate(server) }
 			.padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
 		verticalAlignment = Alignment.CenterVertically,
@@ -860,13 +852,13 @@ private fun ServerCard(
 					Icon(
 						imageVector = Icons.Filled.Lock,
 						contentDescription = "需要密码",
-						tint = MaterialTheme.colorScheme.onSurfaceVariant,
+						tint = colors.onSurfaceVariant,
 						modifier = Modifier.size(15.dp),
 					)
 				}
 				Text(
 					text = server.displayName,
-					style = MaterialTheme.typography.titleMedium,
+					style = typography.titleMedium,
 					maxLines = 2,
 					overflow = TextOverflow.Ellipsis,
 				)
@@ -879,20 +871,19 @@ private fun ServerCard(
 				Text(
 					text = server.mapName.ifBlank { server.connectAddress.substringAfter("://") },
 					modifier = Modifier.weight(1f, fill = false),
-					style = MaterialTheme.typography.bodyMedium,
-					color = MaterialTheme.colorScheme.onSurfaceVariant,
+					style = typography.bodyMedium,
+					color = colors.onSurfaceVariant,
 					maxLines = 1,
 					overflow = TextOverflow.Ellipsis,
 				)
 				if(server.mapDifficultyLabel.isNotEmpty()) {
 					Text(
 						text = server.mapDifficultyLabel,
-						color = MaterialTheme.colorScheme.onSurfaceVariant,
+						color = colors.onSurfaceVariant,
 						modifier = Modifier
-							.clip(DifficultyBadgeShape)
-							.background(MaterialTheme.colorScheme.surfaceContainerHigh)
+							.background(colors.surfaceContainerHigh, DifficultyBadgeShape)
 							.padding(horizontal = 6.dp, vertical = 2.dp),
-						style = MaterialTheme.typography.labelSmall,
+						style = typography.labelSmall,
 						maxLines = 1,
 					)
 				}
@@ -907,24 +898,22 @@ private fun ServerCard(
 					if(server.regionLabel.isNotEmpty()) {
 						Text(
 							text = server.regionLabel,
-							color = MaterialTheme.colorScheme.onSecondaryContainer,
+							color = colors.onSecondaryContainer,
 							modifier = Modifier
-								.clip(DifficultyBadgeShape)
-								.background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f))
+								.background(colors.secondaryContainer.copy(alpha = 0.72f), DifficultyBadgeShape)
 								.padding(horizontal = 6.dp, vertical = 2.dp),
-							style = MaterialTheme.typography.labelSmall,
+							style = typography.labelSmall,
 							maxLines = 1,
 						)
 					}
 					if(modeText.isNotEmpty()) {
 						Text(
 							text = modeText,
-							color = MaterialTheme.colorScheme.onSurfaceVariant,
+							color = colors.onSurfaceVariant,
 							modifier = Modifier
-								.clip(DifficultyBadgeShape)
-								.background(MaterialTheme.colorScheme.surfaceContainerHigh)
+								.background(colors.surfaceContainerHigh, DifficultyBadgeShape)
 								.padding(horizontal = 6.dp, vertical = 2.dp),
-							style = MaterialTheme.typography.labelSmall,
+							style = typography.labelSmall,
 							maxLines = 1,
 							overflow = TextOverflow.Ellipsis,
 						)
@@ -946,14 +935,14 @@ private fun ServerCard(
 				Icon(
 					imageVector = Icons.Filled.Star,
 					contentDescription = if(favorite) "取消收藏" else "收藏",
-					tint = if(favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+					tint = if(favorite) colors.primary else colors.outline,
 				)
 			}
 			ServerPingBadge(server.address, server.pingMs, pings)
 			Text(
 				text = if(server.maxPlayers > 0) "${server.players}/${server.maxPlayers}" else "—",
-				style = MaterialTheme.typography.labelMedium,
-				color = if(server.players > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+				style = typography.labelMedium,
+				color = if(server.players > 0) colors.primary else colors.onSurfaceVariant,
 			)
 		}
 	}

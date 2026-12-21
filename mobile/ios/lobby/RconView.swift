@@ -293,6 +293,64 @@ final class LiveRconShare {
     var model: RconModel?
 }
 
+private struct RconCommandHint: Identifiable {
+    let command: String
+    let insert: String
+    let hintKey: String
+    var id: String { command }
+
+    static let all: [RconCommandHint] = [
+        RconCommandHint(command: "status", insert: "status", hintKey: "rcon_hint_status"),
+        RconCommandHint(command: "say", insert: "say ", hintKey: "rcon_hint_say"),
+        RconCommandHint(command: "kick", insert: "kick ", hintKey: "rcon_hint_kick"),
+        RconCommandHint(command: "ban", insert: "ban ", hintKey: "rcon_hint_ban"),
+        RconCommandHint(command: "muteid", insert: "muteid ", hintKey: "rcon_hint_muteid"),
+        RconCommandHint(command: "unmuteid", insert: "unmuteid ", hintKey: "rcon_hint_unmuteid"),
+        RconCommandHint(command: "set_team", insert: "set_team ", hintKey: "rcon_hint_set_team"),
+        RconCommandHint(command: "reload", insert: "reload", hintKey: "rcon_hint_reload"),
+        RconCommandHint(command: "map", insert: "map ", hintKey: "rcon_hint_map"),
+        RconCommandHint(command: "restart", insert: "restart ", hintKey: "rcon_hint_restart"),
+    ]
+}
+
+private enum RconL10n {
+    private static let simplifiedChinese = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") ?? false
+
+    private static let english: [String: String] = [
+        "rcon_command_hint_default": "Tap a command below or type a prefix to filter",
+        "rcon_command_placeholder": "RCON command, e.g. status",
+        "rcon_hint_status": "status [player] · list server and online players",
+        "rcon_hint_say": "say <message> · send a server chat message",
+        "rcon_hint_kick": "kick <id or name> [reason] · kick a player",
+        "rcon_hint_ban": "ban <ip or id> [minutes] [reason] · ban a player, 0 = permanent",
+        "rcon_hint_muteid": "muteid <player id> <seconds> [reason] · mute a player by id",
+        "rcon_hint_unmuteid": "unmuteid <player id> · unmute a player",
+        "rcon_hint_set_team": "set_team <player id> <team> [delay minutes] · set a player team",
+        "rcon_hint_reload": "reload · reload the current map",
+        "rcon_hint_map": "map [map name] · change the map",
+        "rcon_hint_restart": "restart [seconds] · restart the server, 0 cancels",
+    ]
+
+    private static let chinese: [String: String] = [
+        "rcon_command_hint_default": "点选下方命令，或输入前缀筛选",
+        "rcon_command_placeholder": "输入 RCON 命令，例如 status",
+        "rcon_hint_status": "status [玩家名] · 查看服务器与在线玩家",
+        "rcon_hint_say": "say <消息> · 发送服务器聊天消息",
+        "rcon_hint_kick": "kick <玩家ID或名字> [原因] · 踢出玩家",
+        "rcon_hint_ban": "ban <IP或ID> [分钟] [原因] · 封禁玩家，0 为永久",
+        "rcon_hint_muteid": "muteid <玩家ID> <秒数> [原因] · 按 ID 禁言",
+        "rcon_hint_unmuteid": "unmuteid <玩家ID> · 解除玩家禁言",
+        "rcon_hint_set_team": "set_team <玩家ID> <队伍> [延迟分钟] · 设置玩家队伍",
+        "rcon_hint_reload": "reload · 重新加载当前地图",
+        "rcon_hint_map": "map [地图名] · 切换地图",
+        "rcon_hint_restart": "restart [秒数] · 重启服务器，0 表示取消",
+    ]
+
+    static func text(_ key: String) -> String {
+        (simplifiedChinese ? chinese[key] : english[key]) ?? english[key] ?? key
+    }
+}
+
 struct RconView: View {
     @StateObject private var model: RconModel
     @State private var selected: RconModel.Player?
@@ -418,6 +476,23 @@ struct RconView: View {
         }
     }
 
+    private var commandPrefix: String {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.split(separator: " ", maxSplits: 1).first.map { $0.lowercased() } ?? ""
+    }
+
+    private var visibleHints: [RconCommandHint] {
+        guard !commandPrefix.isEmpty else { return RconCommandHint.all }
+        let matches = RconCommandHint.all.filter { $0.command.hasPrefix(commandPrefix) }
+        return matches.isEmpty ? RconCommandHint.all : matches
+    }
+
+    private var activeHint: RconCommandHint? {
+        guard !commandPrefix.isEmpty else { return nil }
+        return RconCommandHint.all.first { $0.command == commandPrefix }
+            ?? RconCommandHint.all.first { $0.command.hasPrefix(commandPrefix) }
+    }
+
     private var console: some View {
         VStack(spacing: 0) {
             List {
@@ -471,8 +546,30 @@ struct RconView: View {
                 }
             }
             Divider()
+            Text(RconL10n.text(activeHint?.hintKey ?? "rcon_command_hint_default"))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(visibleHints) { hint in
+                        Button(hint.command) {
+                            command = hint.insert
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .font(.caption)
+                    }
+                }
+                .padding(.horizontal, 10)
+            }
+            .padding(.vertical, 6)
             HStack(spacing: 8) {
-                TextField("命令，例如 status", text: $command)
+                TextField(RconL10n.text("rcon_command_placeholder"), text: $command)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .onSubmit { send() }

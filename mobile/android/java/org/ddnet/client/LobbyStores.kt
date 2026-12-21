@@ -1,6 +1,7 @@
 package org.ddnet.client
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -37,11 +38,13 @@ data class LobbySettings(
 	val language: String = "system",
 	val backend: String = "Vulkan",
 	val accentColor: Int? = null,
+	val debugMode: Boolean = false,
 	val gameOptions: Map<GamePreference, Int> = emptyMap(),
 )
 
 class LobbySettingsStore(context: Context) {
 	private val prefs = context.applicationContext.getSharedPreferences("ddnet_lobby", Context.MODE_PRIVATE)
+	private val debuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
 	fun load(): LobbySettings {
 		val persisted = LobbySettings(
@@ -65,6 +68,7 @@ class LobbySettingsStore(context: Context) {
 				"languages/japanese.txt", "languages/korean.txt").getOrElse(prefs.getInt("language", 0)) { "system" },
 			backend = prefs.getString("gfx_backend", "Vulkan") ?: "Vulkan",
 			accentColor = if(prefs.contains("accent_color")) prefs.getInt("accent_color", 0) else null,
+			debugMode = prefs.getBoolean("debug_mode", debuggable),
 			gameOptions = GamePreference.entries.associateWith { option ->
 				prefs.getInt("game_${option.name}", option.default).coerceIn(option.range)
 			},
@@ -114,6 +118,7 @@ class LobbySettingsStore(context: Context) {
 			.putString("language_file", settings.language)
 			.remove("language")
 			.putString("gfx_backend", settings.backend)
+			.putBoolean("debug_mode", settings.debugMode)
 		if(settings.accentColor == null) editor.remove("accent_color")
 		else editor.putInt("accent_color", settings.accentColor)
 		for(option in GamePreference.entries) editor.putInt("game_${option.name}", settings.gameOptions.gameValue(option))

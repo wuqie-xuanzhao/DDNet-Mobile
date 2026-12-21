@@ -6,6 +6,7 @@ param(
 	[string]$BuildType = 'RelWithDebInfo',
 	[string]$CMakePath = '',
 	[switch]$Release,
+	[switch]$DebugRelease,
 	[switch]$Lint,
 	[switch]$DryRun
 )
@@ -22,9 +23,16 @@ if($Lint -and -not $Release) {
 }
 $apkKey = if($Abi -eq 'all') { 'universal' } else { $Abi }
 $apkSuffix = if($Abi -eq 'arm') { '' } else { "-$apkKey" }
-$kindSuffix = if($Release) { '' } else { '-debug' }
+$kindSuffix = if($Release) {
+	if($DebugRelease) { '-debuggable' } else { '' }
+} else {
+	'-debug'
+}
 $final = "build-android/DDNet-mobile$apkSuffix$kindSuffix.apk"
 
+if($DebugRelease -and -not $Release) {
+	throw "-DebugRelease must be used with -Release."
+}
 if($Release -and $BuildType -eq 'Debug') {
 	throw "-Release cannot be combined with -BuildType Debug."
 }
@@ -73,6 +81,9 @@ if($DryRun) {
 	Write-Host "Output: $final"
 	if($Release) {
 		Write-Host 'Signing: release keystore provided via DDNET_KEYSTORE'
+		if($DebugRelease) {
+			Write-Host 'Debug mode: enabled (local debuggable release build; never use in CI)'
+		}
 	} else {
 		Write-Host 'Signing: debug keystore'
 	}
@@ -328,6 +339,7 @@ foreach($name in $selected) {
 Push-Location $apkDir
 try {
 	$env:DDNET_ABI_FILTERS = $abiFilters
+	$env:DDNET_DEBUGGABLE_RELEASE = if($DebugRelease) { 'true' } else { 'false' }
 	if($Lint -and -not $Release) {
 		$env:DDNET_LINT_STRICT = 'true'
 	}

@@ -18,10 +18,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -55,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -74,6 +77,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -128,9 +132,7 @@ class LobbyActivity : ComponentActivity() {
 		profileStore = FriendProfileStore(this)
 		handleDemoIntent(intent)
 		WindowCompat.setDecorFitsSystemWindows(window, false)
-		if(applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
-			frameMetrics = LobbyFrameMetrics(window)
-		}
+		frameMetrics = LobbyFrameMetrics(window)
 		setContent {
 			LobbyApp(settingsStore, friendsStore, profileStore, adminRequest, openDemos, demoImportError,
 				::launchSpectate, ::launchDemo, ::launchLiveAdmin, frameMetrics)
@@ -283,7 +285,6 @@ private fun LobbyApp(
 	var coldWaveSettled by remember { mutableStateOf(false) }
 	val pings = remember { mutableStateMapOf<String, Int?>() }
 	val serverListState = rememberLazyListState()
-	var nearbyServers by remember { mutableStateOf<List<String>>(emptyList()) }
 	suspend fun awaitServerListIdle() {
 		if(serverListState.isScrollInProgress) {
 			snapshotFlow { serverListState.isScrollInProgress }.first { !it }
@@ -393,11 +394,12 @@ private fun LobbyApp(
 		}
 	}
 	val focusManager = LocalFocusManager.current
+	LaunchedEffect(settings.debugMode) { frameMetrics?.setEnabled(settings.debugMode) }
 	LaunchedEffect(currentTab) { frameMetrics?.startTab(currentTab.label) }
 	val snapshot = (state as? LobbyState.Ready)?.snapshot
 	val liveSnapshot = (state as? LobbyState.Ready)?.takeUnless { it.cached }?.snapshot
 	val communitiesById = remember(snapshot) { snapshot?.communities.orEmpty().associateBy { it.id } }
-	var populationSort by rememberSaveable { mutableStateOf(false) }
+	var populationSort by rememberSaveable { mutableStateOf(!settings.sortByPing) }
 var reverseSort by rememberSaveable { mutableStateOf(false) }
 var lobbyView by remember { mutableStateOf<LobbyView?>(null) }
 var lastLobbyViewKey by remember { mutableStateOf<String?>(null) }
@@ -501,32 +503,24 @@ LaunchedEffect(snapshot) {
 			clients = emptyList(), connectAddress = bookmark.address,
 		))
 	}
-	val pingAddresses = remember(currentTab, presenceMap, lobbyView, nearbyServers, favorites, recent, settings.sortByPing, populationSort) {
-		when(currentTab) {
-			LobbyTab.Servers -> (nearbyServers + favorites.map { it.key } + recent.map { it.key } +
-				lobbyView?.servers.orEmpty().take(80).map { it.address }).distinct()
-			LobbyTab.Friends -> presenceMap.values.flatten().map { it.server.address }.distinct()
-			else -> emptyList()
-		}
-	}
-	val pingPriorityEndpoints = remember(pingAddresses, serversByAddress, favorites, recent) {
-		val bookmarkEndpoints = (recent + favorites).associate { it.key to it.address }
-		pingAddresses.map { key -> serversByAddress[key]?.connectAddress ?: bookmarkEndpoints[key] ?: key }
-	}
-	LaunchedEffect(serverListState) {
+	LaunchedEffect(currentTab, presenceMap, lobbyView, favorites, recent, settings.sortByPing, populationSort, serverListState, serversByAddress) {
 		snapshotFlow {
-			if(serverListState.isScrollInProgress) null
-			else serverListState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }
-		}.collect { addresses ->
-			if(addresses != null) {
-				nearbyServers = addresses
+			val nearby = if(currentTab == LobbyTab.Servers && !serverListState.isScrollInProgress) {
+				serverListState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }
+			} else emptyList()
+			when(currentTab) {
+				LobbyTab.Servers -> (nearby + favorites.map { it.key } + recent.map { it.key } +
+					lobbyView?.servers.orEmpty().take(80).map { it.address }).distinct()
+				LobbyTab.Friends -> presenceMap.values.flatten().map { it.server.address }.distinct()
+				else -> emptyList()
 			}
-		}
-	}
-	LaunchedEffect(pingPriorityEndpoints) {
-		if(pingPriorityEndpoints.isEmpty()) return@LaunchedEffect
-		withContext(Dispatchers.IO) {
-			SpectatorNative.setPingTargets(pingPriorityEndpoints)
+		}.distinctUntilChanged().collect { keys ->
+			if(keys.isEmpty()) return@collect
+			val bookmarkEndpoints = (recent + favorites).associate { it.key to it.address }
+			val endpoints = keys.map { key -> serversByAddress[key]?.connectAddress ?: bookmarkEndpoints[key] ?: key }
+			withContext(Dispatchers.IO) {
+				SpectatorNative.setPingTargets(endpoints)
+			}
 		}
 	}
 	val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -535,10 +529,18 @@ LaunchedEffect(snapshot) {
 		lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
 			while(true) {
 				val rev = withContext(Dispatchers.IO) { SpectatorNative.lobbyRevision() }
-				if(rev != null && rev.pingRevision != syncedPingRevision && !serverListState.isScrollInProgress) {
+				if(rev != null && rev.pingRevision != syncedPingRevision) {
+					if(serverListState.isScrollInProgress) {
+						delay(200)
+						continue
+					}
 					val raw = withContext(Dispatchers.IO) { SpectatorNative.serverBrowserPings() }
 					if(raw != null) {
 						val (decodedRev, map) = withContext(Dispatchers.Default) { LobbyRepository.decodePingsJson(raw) }
+						if(serverListState.isScrollInProgress) {
+							delay(200)
+							continue
+						}
 						syncedPingRevision = decodedRev
 						Snapshot.withMutableSnapshot {
 							pings.clear()
@@ -635,15 +637,19 @@ LaunchedEffect(snapshot) {
 				)
 			}
 		}
+		val density = LocalDensity.current
+		val imeBottom = with(density) { WindowInsets.ime.getBottom(this).toDp() }
 		Scaffold(
 		containerColor = MaterialTheme.colorScheme.surface,
 		snackbarHost = { SnackbarHost(snackbars) },
 		bottomBar = {
 			Column {
-				frameMetrics?.let { metrics ->
-					Text(metrics.report, Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-						style = MaterialTheme.typography.labelSmall,
-						color = MaterialTheme.colorScheme.onSurfaceVariant)
+				if(settings.debugMode) {
+					frameMetrics?.let { metrics ->
+						Text(metrics.report, Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+							style = MaterialTheme.typography.labelSmall,
+							color = MaterialTheme.colorScheme.onSurfaceVariant)
+					}
 				}
 				NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
 					LobbyTab.entries.forEach { tab ->
@@ -669,6 +675,9 @@ LaunchedEffect(snapshot) {
 			}
 		},
 	) { innerPadding ->
+		// 键盘动画期间底部栏保持在底层被 IME 覆盖，不在首帧隐藏；
+		// 内容底部只补足 IME 超过底部栏高度的部分，避免内容先下探再回弹。
+		val keyboardExtra = (imeBottom - innerPadding.calculateBottomPadding()).coerceAtLeast(0.dp)
 		// 保活已访问过的 Tab（避免切回服务器/设置页时整页重建掉帧）；切页动画仅做 GPU graphicsLayer 渐变与微位移，
 		// 非当前/非退出中的 Tab 不参与测量与绘制。
 		WarmTabHost(
@@ -676,6 +685,7 @@ LaunchedEffect(snapshot) {
 			modifier = Modifier
 				.fillMaxSize()
 				.padding(innerPadding)
+				.padding(bottom = keyboardExtra)
 				.consumeWindowInsets(innerPadding),
 		) { tab ->
 			pageState.SaveableStateProvider(tab.name) {
@@ -707,13 +717,6 @@ LaunchedEffect(snapshot) {
 						settingsStore.save(settings)
 					},
 					pings = pings,
-					pingSortStale = lobbyView?.pingSortStale == true,
-					onResort = {
-						scope.launch {
-							withContext(Dispatchers.IO) { SpectatorNative.resortServers() }
-							resortSeq++
-						}
-					},
 					onRefresh = {
 						coldWaveSettled = false
 						reloadToken++
@@ -915,10 +918,9 @@ private fun WarmTabHost(
 			}
 		},
 	) { measurables, constraints ->
-		val activeExiting = if(progress.value < 1f) exitingTab else null
 		val placeables = measurables.mapNotNull { measurable ->
 			val tab = measurable.layoutId as? LobbyTab ?: return@mapNotNull null
-			if(tab == settledTab || tab == activeExiting) {
+			if(tab == settledTab || tab == exitingTab) {
 				tab to measurable.measure(constraints)
 			} else null
 		}

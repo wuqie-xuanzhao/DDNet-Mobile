@@ -70,7 +70,12 @@ private const val RELEASE_PAGE = "https://github.com/wuqie-xuanzhao/DDNet-Mobile
 private const val APK_NAME = "DDNet-mobile.apk"
 private const val CHANNEL_STABLE = "stable"
 private const val CHANNEL_PREVIEW = "preview"
+private const val UPDATE_PREFS = "app_updates"
+private const val KEY_AUTO_PROXY = "auto_proxy"
+private const val KEY_MANUAL_PROXY = "manual_proxy"
 private val RELEASE_VERSION = Regex("v?([0-9]+(?:\\.[0-9]+){1,3})(?:-([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?")
+
+private enum class AboutPage { CHANGELOG, PROXY }
 
 internal enum class UpdateMirrorChannel(
 	val storageKey: String,
@@ -205,11 +210,13 @@ internal fun AboutScreen(
 	val appIcon = remember(context) {
 		runCatching { context.packageManager.getApplicationIcon(context.packageName).toBitmap(192, 192).asImageBitmap() }.getOrNull()
 	}
-	val preferences = remember(context) { context.getSharedPreferences("app_updates", Context.MODE_PRIVATE) }
+	val preferences = remember(context) { context.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE) }
 	val initialMirror = remember(preferences) { loadMirrorConfig(preferences) }
 	var mirrorChannel by remember { mutableStateOf(initialMirror.first) }
 	var customMirror by remember { mutableStateOf(initialMirror.second) }
-	var autoProxy by remember { mutableStateOf(preferences.getBoolean("auto_proxy", true)) }
+	var autoProxy by remember { mutableStateOf(preferences.getBoolean(KEY_AUTO_PROXY, true)) }
+	var manualProxy by remember { mutableStateOf(preferences.getString(KEY_MANUAL_PROXY, "").orEmpty()) }
+	var manualProxyDraft by remember { mutableStateOf(manualProxy) }
 	var proxySummary by remember { mutableStateOf("正在检测系统代理…") }
 	var channel by remember { mutableStateOf(preferences.getString("channel", CHANNEL_STABLE).orEmpty().ifBlank { CHANNEL_STABLE }) }
 	var mirrorDialogChannel by rememberSaveable { mutableStateOf<UpdateMirrorChannel?>(null) }
@@ -219,19 +226,19 @@ internal fun AboutScreen(
 	var checking by remember { mutableStateOf(false) }
 	val busy = checking || UpdateDownload.busy
 	var status by remember { mutableStateOf("") }
-	var changelogOpen by remember { mutableStateOf(false) }
+	var aboutPage by remember { mutableStateOf<AboutPage?>(null) }
 	var licenseOpen by remember { mutableStateOf(false) }
 	var thirdPartyOpen by remember { mutableStateOf(false) }
 	var changelog by remember { mutableStateOf<List<ReleaseNote>?>(null) }
 	var changelogError by remember { mutableStateOf("") }
-	LaunchedEffect(autoProxy) {
+	LaunchedEffect(autoProxy, manualProxy) {
 		proxySummary = withContext(Dispatchers.IO) {
-			if(!autoProxy) "已关闭（强制直连）" else detectSystemProxySummary(context.applicationContext)
+			proxyDescription(context.applicationContext, autoProxy)
 		}
 	}
 	var changelogReloadToken by remember { mutableIntStateOf(0) }
-	LaunchedEffect(changelogOpen, changelogReloadToken) {
-		if(changelogOpen && (changelog == null || changelogReloadToken > 0)) {
+	LaunchedEffect(aboutPage == AboutPage.CHANGELOG, changelogReloadToken) {
+		if(aboutPage == AboutPage.CHANGELOG && (changelog == null || changelogReloadToken > 0)) {
 			changelogError = ""
 			try {
 				changelog = withContext(Dispatchers.IO) { loadReleaseNotes(context.applicationContext, autoProxy) }
@@ -265,10 +272,10 @@ internal fun AboutScreen(
 			findAndroidRelease(channel, activeMirrorPrefix, context.applicationContext, autoProxy)
 		}
 		if(found != null && compareReleaseVersions(found.version, app.versionName.orEmpty()) > 0) release = found
-		else status = if(found == null) "尚未发布可更新版本" else "当前已是最新版本"
+		else status = if(found == null) "尚未发布可更新版本" else ""
 	}
-	BackHandler(enabled = active && !changelogOpen, onBack = onBack)
-	BackHandler(enabled = active && changelogOpen) { changelogOpen = false }
+	BackHandler(enabled = active && aboutPage == null, onBack = onBack)
+	BackHandler(enabled = active && aboutPage != null) { aboutPage = null }
 	LaunchedEffect(Unit) {
 		if(!UpdateDownload.busy) refresh()
 	}
@@ -340,22 +347,34 @@ internal fun AboutScreen(
 	@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 	val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
 	AnimatedContent(
-		targetState = changelogOpen,
+		targetState = aboutPage,
 		transitionSpec = {
-			if(targetState) {
+			val spec = if(targetState != null) {
 				(slideInHorizontally(spatialSpec) { it / 4 } + fadeIn(effectsSpec)) togetherWith
 					(slideOutHorizontally(spatialSpec) { -it / 4 } + fadeOut(effectsSpec))
 			} else {
 				(slideInHorizontally(spatialSpec) { -it / 4 } + fadeIn(effectsSpec)) togetherWith
 					(slideOutHorizontally(spatialSpec) { it / 4 } + fadeOut(effectsSpec))
 			}
+			// 目标页始终在更高 Z 轴，返回时旧页退出不会截获触摸。
+			spec.apply { targetContentZIndex = 1f }
 		},
 		label = "aboutChangelogNav",
 		modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
-	) { showChangelog ->
-		Box(Modifier.fillMaxSize()) {
-		if(showChangelog) {
-			SwipeBackContainer(enabled = active, onBack = { changelogOpen = false }) {
+	) { showPage ->
+		Box(
+			Modifier
+				.fillMaxSize()
+				.pointerInput(Unit) {
+					awaitPointerEventScope {
+						while(true) {
+							awaitPointerEvent()
+						}
+					}
+				},
+		) {
+		if(showPage == AboutPage.CHANGELOG) {
+			SwipeBackContainer(enabled = active, onBack = { aboutPage = null }) {
 				ChangelogScreen(
 					notes = changelog,
 					error = changelogError,
@@ -363,8 +382,80 @@ internal fun AboutScreen(
 						changelog = null
 						changelogReloadToken++
 					},
-					onBack = { changelogOpen = false },
+					onBack = { aboutPage = null },
 				)
+			}
+		} else if(showPage == AboutPage.PROXY) {
+			val manualValid = manualProxyDraft.isBlank() || parseManualProxy(manualProxyDraft) != null
+			val savedManual = manualProxyDraft.trim()
+			SwipeBackContainer(enabled = active, onBack = { aboutPage = null }) {
+				Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+					BackTitleHeader("系统代理", onBack = { aboutPage = null })
+					Column(
+						Modifier
+							.fillMaxSize()
+							.verticalScroll(rememberScrollState())
+							.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+						verticalArrangement = Arrangement.spacedBy(12.dp),
+					) {
+						SectionCard("代理设置") {
+							SettingSwitch(
+								title = "自动识别系统代理",
+								subtitle = proxySummary,
+								checked = autoProxy,
+							) { enabled ->
+								autoProxy = enabled
+								preferences.edit().putBoolean(KEY_AUTO_PROXY, enabled).apply()
+							}
+							HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+							OutlinedTextField(
+								value = manualProxyDraft,
+								onValueChange = { manualProxyDraft = it.take(160) },
+								label = { Text("手动代理") },
+								placeholder = { Text("host:port，例如 127.0.0.1:7890") },
+								supportingText = {
+									Text(
+										if(!manualValid) "格式应为 host:port，端口 1–65535"
+										else "自动识别失败或关闭自动识别时使用",
+									)
+								},
+								isError = !manualValid,
+								singleLine = true,
+								modifier = Modifier.fillMaxWidth(),
+							)
+							Row(
+								Modifier.fillMaxWidth(),
+								verticalAlignment = Alignment.CenterVertically,
+								horizontalArrangement = Arrangement.spacedBy(8.dp),
+							) {
+								if(manualProxyDraft.isNotBlank()) {
+									TextButton(onClick = {
+										manualProxyDraft = ""
+										if(manualProxy.isNotEmpty()) {
+											preferences.edit().putString(KEY_MANUAL_PROXY, "").apply()
+											manualProxy = ""
+										}
+									}) { Text("清除") }
+								}
+								Spacer(Modifier.weight(1f))
+								Button(
+									enabled = manualValid && savedManual != manualProxy,
+									onClick = {
+										preferences.edit().putString(KEY_MANUAL_PROXY, savedManual).apply()
+										manualProxy = savedManual
+										manualProxyDraft = savedManual
+									},
+								) { Text("保存") }
+							}
+						}
+						Text(
+							text = "系统代理仅用于检查更新、下载 APK 与加载更新日志；自动识别失败时可填写 HTTP/HTTPS 代理 host:port。关闭自动识别后若填写手动代理则使用手动代理，否则强制直连。",
+							style = MaterialTheme.typography.bodySmall,
+							color = MaterialTheme.colorScheme.onSurfaceVariant,
+							modifier = Modifier.padding(horizontal = 4.dp),
+						)
+					}
+				}
 			}
 		} else {
 			SwipeBackContainer(enabled = active, onBack = onBack) {
@@ -449,16 +540,19 @@ internal fun AboutScreen(
 							mirrorDialogChannel = mirrorChannel
 						}
 						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-						SettingSwitch(
-							title = "自动识别系统代理",
-							subtitle = proxySummary,
-							checked = autoProxy,
-						) { enabled ->
-							autoProxy = enabled
-							preferences.edit().putBoolean("auto_proxy", enabled).apply()
+						AboutRow(
+							title = "系统代理",
+							trailing = when {
+								manualProxy.isNotBlank() && autoProxy -> "自动/手动"
+								manualProxy.isNotBlank() -> "手动"
+								autoProxy -> "自动识别"
+								else -> "已关闭"
+							},
+						) {
+							aboutPage = AboutPage.PROXY
 						}
 						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-						AboutRow("更新日志", changelog?.firstOrNull()?.version ?: "") { changelogOpen = true }
+						AboutRow("更新日志", changelog?.firstOrNull()?.version ?: "") { aboutPage = AboutPage.CHANGELOG }
 						if(isDebuggable && onPreviewUpdateDialog != null) {
 							HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 							AboutRow("预览更新弹窗（Debug）", "模拟新版本提醒") {
@@ -537,7 +631,7 @@ internal fun AboutScreen(
 							}
 						}
 					}
-					if(status.isNotBlank()) {
+					if(status.isNotBlank() && status != "当前已是最新版本") {
 						StatusNoticeBanner(message = status, onDismiss = { status = "" })
 					}
 					SectionCard("项目") {
@@ -550,17 +644,6 @@ internal fun AboutScreen(
 				}
 			}
 		}
-		}
-		if(transition.isRunning) {
-			Box(
-				Modifier.fillMaxSize().pointerInput(Unit) {
-					awaitPointerEventScope {
-						while(true) {
-							awaitPointerEvent().changes.forEach { it.consume() }
-						}
-					}
-				},
-			)
 		}
 		}
 	}
@@ -628,13 +711,45 @@ private fun AboutRow(title: String, trailing: String, enabled: Boolean = true, o
 		colors = transparentListItemColors(),
 		headlineContent = { Text(title) },
 		supportingContent = { if(trailing.isNotEmpty()) Text(trailing, maxLines = 1) },
-		modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
+		modifier = Modifier.pointRippleClickable(enabled = enabled, clickDelayMs = 80L, onClick = onClick),
 		trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
 	)
 }
 
-internal fun resolveSystemProxy(context: Context?, targetUrl: String, autoProxy: Boolean = true): Proxy {
-	if(!autoProxy) return Proxy.NO_PROXY
+internal data class ManualProxyEndpoint(val host: String, val port: Int)
+
+internal fun parseManualProxy(raw: String): ManualProxyEndpoint? {
+	var value = raw.trim()
+	if(value.startsWith("http://", ignoreCase = true)) value = value.substring(7)
+	if(value.startsWith("https://", ignoreCase = true)) value = value.substring(8)
+	if(value.endsWith("/")) value = value.dropLast(1)
+	if(value.isEmpty() || value.any { it.isWhitespace() } || value.contains('/') || value.contains('@')) return null
+	val host: String
+	val portText: String
+	if(value.startsWith("[")) {
+		val end = value.indexOf(']')
+		if(end <= 1 || end + 1 >= value.length || value[end + 1] != ':') return null
+		host = value.substring(1, end)
+		portText = value.substring(end + 2)
+	} else {
+		val colon = value.lastIndexOf(':')
+		if(colon <= 0 || value.indexOf(':') != colon) return null
+		host = value.substring(0, colon)
+		portText = value.substring(colon + 1)
+	}
+	if(host.isBlank()) return null
+	val port = portText.toIntOrNull() ?: return null
+	if(port !in 1..65535) return null
+	return ManualProxyEndpoint(host, port)
+}
+
+private fun manualProxyFromContext(context: Context?): Proxy? {
+	val prefs = context?.applicationContext?.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE) ?: return null
+	val endpoint = parseManualProxy(prefs.getString(KEY_MANUAL_PROXY, "").orEmpty()) ?: return null
+	return runCatching { Proxy(Proxy.Type.HTTP, InetSocketAddress(endpoint.host, endpoint.port)) }.getOrNull()
+}
+
+private fun detectSystemProxy(context: Context?, targetUrl: String): Proxy {
 	val uri = runCatching { URI(targetUrl) }.getOrNull() ?: return Proxy.NO_PROXY
 	val selectorProxy = runCatching {
 		ProxySelector.getDefault()?.select(uri)?.firstOrNull { it.type() != Proxy.Type.DIRECT }
@@ -672,20 +787,35 @@ internal fun resolveSystemProxy(context: Context?, targetUrl: String, autoProxy:
 	return Proxy.NO_PROXY
 }
 
-private fun detectSystemProxySummary(context: Context): String {
-	val proxy = resolveSystemProxy(context, REPO_URL, autoProxy = true)
-	val addr = proxy.address() as? InetSocketAddress
-	if(addr != null && proxy.type() != Proxy.Type.DIRECT) {
-		return "已识别系统代理 ${addr.hostString}:${addr.port}"
+internal fun resolveSystemProxy(context: Context?, targetUrl: String, autoProxy: Boolean = true): Proxy {
+	if(autoProxy) {
+		val system = detectSystemProxy(context, targetUrl)
+		if(system.type() != Proxy.Type.DIRECT) return system
 	}
-	if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-		val pac = runCatching {
-			val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-			cm?.defaultProxy?.pacFileUrl
-		}.getOrNull()
-		if(pac != null && pac != Uri.EMPTY) return "已配置系统 PAC 代理"
+	return manualProxyFromContext(context) ?: Proxy.NO_PROXY
+}
+
+private fun proxyDescription(context: Context, autoProxy: Boolean): String {
+	if(autoProxy) {
+		val proxy = detectSystemProxy(context, REPO_URL)
+		val addr = proxy.address() as? InetSocketAddress
+		if(addr != null && proxy.type() != Proxy.Type.DIRECT) {
+			return "已识别系统代理 ${addr.hostString}:${addr.port}"
+		}
+		if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+			val pac = runCatching {
+				val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+				cm?.defaultProxy?.pacFileUrl
+			}.getOrNull()
+			if(pac != null && pac != Uri.EMPTY) return "已配置系统 PAC 代理"
+		}
+		val manual = manualProxyFromContext(context)?.address() as? InetSocketAddress
+		if(manual != null) return "未检测到系统代理，手动代理 ${manual.hostString}:${manual.port}"
+		return "未检测到系统代理（直连）"
 	}
-	return "未检测到系统代理（直连）"
+	val manual = manualProxyFromContext(context)?.address() as? InetSocketAddress
+	if(manual != null) return "已关闭自动识别，手动代理 ${manual.hostString}:${manual.port}"
+	return "已关闭（强制直连）"
 }
 
 private fun releaseConnection(raw: String, context: Context? = null, autoProxy: Boolean = true): HttpURLConnection {
