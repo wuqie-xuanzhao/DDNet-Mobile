@@ -13,7 +13,7 @@
 #include <game/client/gameclient.h>
 #include <game/localization.h>
 
-#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 
 #include <algorithm>
 #include <cmath>

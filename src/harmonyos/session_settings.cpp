@@ -351,6 +351,99 @@ napi_value HarmonySetQuickSetting(napi_env Env, napi_callback_info Info)
 	return Undefined;
 }
 
+napi_value HarmonyPanelOpacity(napi_env Env, napi_callback_info Info)
+{
+	size_t Count = 0;
+	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
+	{
+		napi_throw_type_error(Env, nullptr, "Expected no arguments");
+		return nullptr;
+	}
+	return HarmonyMakeInt32(Env, QmMobilePanelOpacity());
+}
+
+napi_value HarmonySetPanelOpacity(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[1];
+	size_t Count = 1;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
+	{
+		napi_throw_type_error(Env, nullptr, "setPanelOpacity takes one percent argument");
+		return nullptr;
+	}
+	int32_t Percent = 0;
+	if(napi_get_value_int32(Env, aArguments[0], &Percent) != napi_ok)
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid panel opacity argument");
+		return nullptr;
+	}
+	QmMobileSetPanelOpacity(Percent);
+	napi_value Undefined;
+	napi_get_undefined(Env, &Undefined);
+	return Undefined;
+}
+
+static napi_value HarmonyMakeInt64(napi_env Env, int64_t Value)
+{
+	napi_value Result;
+	napi_create_int64(Env, Value, &Result);
+	return Result;
+}
+
+napi_value HarmonyRequestResourceReload(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[1];
+	size_t Count = 1;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
+	{
+		napi_throw_type_error(Env, nullptr, "requestResourceReload takes one action argument");
+		return nullptr;
+	}
+	int32_t Action = 0;
+	if(napi_get_value_int32(Env, aArguments[0], &Action) != napi_ok)
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid resource reload action");
+		return nullptr;
+	}
+	return HarmonyMakeInt64(Env, QmMobileRequestResourceReload(Action));
+}
+
+napi_value HarmonyResourceReloadResult(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[1];
+	size_t Count = 1;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
+	{
+		napi_throw_type_error(Env, nullptr, "resourceReloadResult takes one request argument");
+		return nullptr;
+	}
+	int64_t Request = 0;
+	if(napi_get_value_int64(Env, aArguments[0], &Request) != napi_ok)
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid resource reload request");
+		return nullptr;
+	}
+	return HarmonyMakeInt32(Env, QmMobileResourceReloadResult(Request));
+}
+
+napi_value HarmonyCancelResourceReload(napi_env Env, napi_callback_info Info)
+{
+	napi_value aArguments[1];
+	size_t Count = 1;
+	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
+	{
+		napi_throw_type_error(Env, nullptr, "cancelResourceReload takes one request argument");
+		return nullptr;
+	}
+	int64_t Request = 0;
+	if(napi_get_value_int64(Env, aArguments[0], &Request) != napi_ok)
+	{
+		napi_throw_type_error(Env, nullptr, "Invalid resource reload request");
+		return nullptr;
+	}
+	return HarmonyMakeInt32(Env, QmMobileCancelResourceReload(Request) ? 1 : 0);
+}
+
 napi_value HarmonyValidateTexture(napi_env Env, napi_callback_info Info)
 {
 	napi_value aArguments[4];

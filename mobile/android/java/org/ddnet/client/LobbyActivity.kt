@@ -211,7 +211,7 @@ class LobbyActivity : ComponentActivity() {
 			?.takeIf { it.toByteArray(Charsets.UTF_8).size < 100 } ?: "https://skins.ddnet.org/skin/"
 		val languageFile = resolveGameLanguage(settings.language, gameLanguages(this), resources.configuration.locales)
 		startSession(ClientSession.intent(this, server, target?.name, target?.clan, demo,
-			true, spectator.hideHud, fitGameUtf8(settings.playerName, 15), fitGameUtf8(settings.playerClan, 11),
+			settings.autoSpectate, spectator.hideHud, fitGameUtf8(settings.playerName, 15), fitGameUtf8(settings.playerClan, 11),
 			settings.skinSource.ordinal, skinUrl, spectator.vsync, languageFile, settings.backend,
 			(settings.gameOptions + (GamePreference.RenderFps to spectator.frameRate.coerceIn(0, 1000))).encodeGameOptions(), settings.panelOpacity)
 			.putExtra(ClientSession.ADMIN_TOKEN, adminToken)

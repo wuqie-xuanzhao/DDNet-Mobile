@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private struct FriendPlayerMatch: Identifiable {
     let id: String
@@ -9,6 +10,7 @@ private struct FriendPlayerMatch: Identifiable {
 struct FriendSearchView: View {
     @Binding var saved: String
     let servers: [Server]
+    let onFollow: (Server, ServerClient) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -75,12 +77,19 @@ struct FriendSearchView: View {
         lookupTask = Task { @MainActor in
             let canonical = await lookupLobbyPlayer(value)
             addingName = ""
-            guard let canonical, !canonical.isEmpty else {
-                notice = "未找到该玩家，请检查玩家名后重试。"
-                return
+            guard !Task.isCancelled else { return }
+            // 与 Android/HarmonyOS 对齐：档案查询失败时仍按输入名添加，不强制依赖网络校验。
+            if let canonical, !canonical.isEmpty {
+                saveFriend(canonical)
+            } else {
+                saveFriend(value)
             }
-            saveFriend(canonical)
         }
+    }
+
+    private func copyPlayerId(_ name: String) {
+        UIPasteboard.general.string = name
+        notice = "已复制玩家 ID：\(name)"
     }
 
     private func scheduleSearch(_ raw: String) {
@@ -177,12 +186,20 @@ struct FriendSearchView: View {
                                               colorFeet: match.client.colorFeet)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(match.client.clan.isEmpty ? match.client.name : "\(match.client.name) [\(match.client.clan)]")
+                                            .onTapGesture { copyPlayerId(match.client.name) }
                                         Text(match.server.displayName)
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                     }
                                     Spacer()
+                                    Button {
+                                        copyPlayerId(match.client.name)
+                                    } label: {
+                                        Image(systemName: "doc.on.doc")
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel("复制玩家 ID")
                                     if isAdded(match.client.name) {
                                         Text("已添加")
                                             .font(.caption)
@@ -192,6 +209,9 @@ struct FriendSearchView: View {
                                             .buttonStyle(.bordered)
                                             .buttonBorderShape(.capsule)
                                     }
+                                    Button("跟随") { onFollow(match.server, match.client) }
+                                        .buttonStyle(.borderedProminent)
+                                        .buttonBorderShape(.capsule)
                                 }
                             }
                         }
@@ -203,6 +223,7 @@ struct FriendSearchView: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(clan.isEmpty ? profileName : "\(profileName) [\(clan)]")
                                         .font(.headline)
+                                        .onTapGesture { copyPlayerId(profileName) }
                                     if !lastSeen.isEmpty {
                                         Text("上次在线 \(lastSeen)")
                                             .font(.caption)
@@ -210,6 +231,13 @@ struct FriendSearchView: View {
                                     }
                                 }
                                 Spacer()
+                                Button {
+                                    copyPlayerId(profileName)
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("复制玩家 ID")
                                 if isAdded(profileName) {
                                     Text("已添加").font(.caption).foregroundStyle(.secondary)
                                 } else {
@@ -227,6 +255,8 @@ struct FriendSearchView: View {
                             if lookupFailed {
                                 Text("无法查询该玩家档案，请检查网络后重试。")
                                     .foregroundStyle(.secondary)
+                                Button("重试") { scheduleSearch(query) }
+                                    .buttonStyle(.bordered)
                             } else {
                                 Text("未找到匹配的在线玩家或玩家档案。")
                                     .foregroundStyle(.secondary)

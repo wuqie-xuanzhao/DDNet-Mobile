@@ -7,6 +7,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import pointer from '@ohos.multimodalInput.pointer';
 import session from 'libmain.so';
 import { RconAdmin } from '../components/RconAdmin';
+import { LobbyWorkshopPage } from '../components/LobbyWorkshopPage';
 
 interface DemoSnapshotValue {
   active: boolean;
@@ -112,6 +113,7 @@ struct Game {
   @State private loadingSeconds: number = 0;
   @State private menuOpen: boolean = false;
   @State private rconOpen: boolean = false;
+  @State private workshopOpen: boolean = false;
   @State private menuVsync: boolean = false;
   @State private quickFps: boolean = false;
   @State private quickMute: boolean = false;
@@ -119,8 +121,10 @@ struct Game {
   @State private quickZen: boolean = false;
   @State private quickHideHud: boolean = false;
   @State private quickCrosshair: boolean = true;
+  @State private menuPanelOpacity: number = 70;
   @State private spectatorAddress: string = '';
   @State private spectatorInfo: string = '';
+  @State private rconPassword: string = '';
   @State private timeoutReached: boolean = false;
 
   private context?: common.UIAbilityContext;
@@ -137,6 +141,11 @@ struct Game {
 
   aboutToAppear(): void {
     this.context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    try {
+      this.rconPassword = AppStorage.get<string>('gameRconPassword') ?? '';
+      AppStorage.setOrCreate('gameRconPassword', '');
+    } catch (error) {
+    }
     try {
       const uiFont = this.getUIContext().getFont();
       uiFont.registerFont({ familyName: 'MiSans', familySrc: $rawfile('fonts/misans_regular.ttf') });
@@ -194,6 +203,10 @@ struct Game {
   }
 
   onBackPress(): boolean {
+    if (this.workshopOpen) {
+      this.workshopOpen = false;
+      return true;
+    }
     if (this.rconOpen) {
       this.rconOpen = false;
       return true;
@@ -407,6 +420,7 @@ struct Game {
       this.spectatorAddress = menu.address;
       this.spectatorInfo = menu.info;
       this.menuVsync = menu.vsync;
+      this.menuPanelOpacity = session.panelOpacity() as number;
     } catch (error) {
     }
     this.refreshQuickSettings();
@@ -606,6 +620,10 @@ struct Game {
             this.menuOpen = false;
             this.rconOpen = true;
           })
+        this.menuRow('资源与工坊', '贴图工坊、本地导入并实时重载', false, () => {
+          this.menuOpen = false;
+          this.workshopOpen = true;
+        })
         QuickSettingRow({
           title: '显示触控 HUD', detail: '触控按钮与灵动岛', value: !this.quickHideHud,
           onChange: (value: boolean) => {
@@ -662,6 +680,34 @@ struct Game {
               this.menuVsync = value;
               session.spectatorMenuAction(4);
             })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+        .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
+        .borderRadius(14)
+        Row({ space: 12 }) {
+          Text('面板不透明度')
+            .fontFamily((this.useMisans ? 'MiSans' : ''))
+            .fontSize(16)
+            .fontColor($r('sys.color.ohos_id_color_text_primary'))
+            .width(110)
+          Slider({ value: this.menuPanelOpacity, min: 30, max: 100, step: 1 })
+            .selectedColor(accentHexFor(this.accentIndex))
+            .layoutWeight(1)
+            .onChange((value: number) => {
+              const rounded = Math.round(value);
+              this.menuPanelOpacity = rounded;
+              try {
+                session.setPanelOpacity(rounded);
+              } catch (error) {
+              }
+            })
+          Text(`${Math.round(this.menuPanelOpacity)}%`)
+            .fontFamily((this.useMisans ? 'MiSans' : ''))
+            .fontSize(14)
+            .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+            .width(40)
+            .textAlign(TextAlign.End)
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 10, bottom: 10 })
@@ -727,10 +773,32 @@ struct Game {
       .width('100%')
       .padding({ left: 20, right: 20, top: 12, bottom: 6 })
       Column() {
-        RconAdmin({ initialAddress: this.spectatorAddress })
+        RconAdmin({
+          initialAddress: this.spectatorAddress,
+          initialPassword: this.rconPassword,
+          autoConnect: this.rconPassword.length > 0
+        })
       }
       .layoutWeight(1)
       .width('100%')
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor($r('sys.color.ohos_id_color_sub_background'))
+  }
+
+  @Builder
+  private workshopPage() {
+    Column() {
+      LobbyWorkshopPage({
+        isWide: false,
+        liveSession: true,
+        contentPadding: 16,
+        contentMaxWidth: 720,
+        onBackToSettings: () => {
+          this.workshopOpen = false;
+        }
+      })
     }
     .width('100%')
     .height('100%')
@@ -753,6 +821,10 @@ struct Game {
 
       if (this.rconOpen) {
         this.rconPage()
+      }
+
+      if (this.workshopOpen) {
+        this.workshopPage()
       }
     }
     .width('100%')

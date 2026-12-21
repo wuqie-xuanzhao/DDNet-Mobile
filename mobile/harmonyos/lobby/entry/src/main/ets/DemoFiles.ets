@@ -68,6 +68,17 @@ export async function exportDemoFile(context: common.UIAbilityContext, path: str
   }
 }
 
+export function deleteDemoFile(path: string): boolean {
+  try {
+    if (fileIo.accessSync(path)) {
+      fileIo.unlinkSync(path);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function importDemoFile(context: common.UIAbilityContext,
   notify: (message: string) => void, setBusy: (busy: boolean) => void, onImported: () => void): Promise<void> {
   setBusy(true);
@@ -77,6 +88,10 @@ export async function importDemoFile(context: common.UIAbilityContext,
     options.fileSuffixFilters = ['DDNet Demo|.demo'];
     const selection = await new picker.DocumentViewPicker(context).select(options);
     if (selection.length === 0) {
+      return;
+    }
+    if (Number(fileIo.statSync(selection[0]).size) > 512 * 1024 * 1024) {
+      notify('回放文件超过 512 MiB');
       return;
     }
     const name = new fileUri.FileUri(selection[0]).name;

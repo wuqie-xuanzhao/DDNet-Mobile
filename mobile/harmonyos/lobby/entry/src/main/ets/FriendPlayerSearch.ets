@@ -63,21 +63,23 @@ export class FriendPlayerController {
     }
     this.addingFriend = true;
     try {
-      const canonical: string = await lookupPlayer(name);
-      if (canonical.length === 0) {
-        handlers.notify('未找到该玩家');
+      // 与 Android 同口径：官方档案能解析时保存规范名，查询失败或离线时
+      // 仍按用户输入名添加，不把网络校验变成添加好友的硬条件。
+      let canonical: string = '';
+      try {
+        canonical = await lookupPlayer(name);
+      } catch {
+        canonical = '';
+      }
+      const target: string = canonical.length > 0 ? canonical : name;
+      if (friendIsAdded(handlers.getFriends(), target)) {
+        handlers.notify('该好友已在列表中');
         return;
       }
-      if (friendIsAdded(handlers.getFriends(), canonical)) {
-        handlers.notify('已经是好友');
-        return;
-      }
-      await handlers.saveFriends([...handlers.getFriends(), canonical]);
+      await handlers.saveFriends([...handlers.getFriends(), target]);
       if (clearManualInput) {
         handlers.clearManualName();
       }
-    } catch {
-      handlers.notify('无法查询该玩家，请稍后重试');
     } finally {
       this.addingFriend = false;
     }

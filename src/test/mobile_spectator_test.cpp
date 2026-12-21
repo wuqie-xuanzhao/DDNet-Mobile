@@ -881,6 +881,7 @@ TEST(MobileSpectator, GameOptionsWireAppliesSharedMapping)
 		16, 120, // render fps
 		17, 30, // drag smooth (no snapshot field)
 		18, 400, // drag speed clamped to 300
+		19, 150, // panel opacity clamped to 100
 		99, 7}; // unknown id ignored
 	qm_spectator_api::ApplyGameOptionsWire(Settings, aWords, sizeof(aWords) / sizeof(aWords[0]));
 	EXPECT_EQ(Settings.show_fps, 1);
@@ -896,9 +897,11 @@ TEST(MobileSpectator, GameOptionsWireAppliesSharedMapping)
 
 	int32_t Smooth = -2;
 	int32_t Speed = -2;
-	qm_spectator_api::ReadDragOptionsWire(aWords, sizeof(aWords) / sizeof(aWords[0]), &Smooth, &Speed);
+	int32_t PanelOpacity = -2;
+	qm_spectator_api::ReadDragOptionsWire(aWords, sizeof(aWords) / sizeof(aWords[0]), &Smooth, &Speed, &PanelOpacity);
 	EXPECT_EQ(Smooth, 30);
 	EXPECT_EQ(Speed, 300);
+	EXPECT_EQ(PanelOpacity, 100);
 
 	// OtherTeams 0 = off entirely (alpha 0), malformed wires are ignored.
 	auto Other = qm_spectator_api::DefaultSettingsSnapshot();

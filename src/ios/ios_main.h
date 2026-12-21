@@ -56,9 +56,10 @@ struct CIosSession
 	// 会话层只带路径；设置统一在快照里（QueueIosSession 从 ABI 设置快照
 	// 复制，再用平台参数覆盖玩家名/战队/皮肤三项）。
 	QmSpectatorSettingsSnapshot m_Settings{};
-	// Wire ids 17/18 (engine config, not snapshot); -1 = keep engine default.
+	// Wire ids 17/18/19 (engine config, not snapshot); -1 = keep engine default.
 	int32_t m_DragSmooth = -1;
 	int32_t m_DragSpeed = -1;
+	int32_t m_PanelOpacity = -1;
 };
 
 bool InitIosLobby(bool ShowLobby);

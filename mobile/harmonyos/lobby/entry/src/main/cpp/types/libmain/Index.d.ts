@@ -1,7 +1,7 @@
 export const prepareSession: (directory: string, server: string, followName: string, demo: string,
   playerName: string, playerClan: string, skinUrl: string, languageFile: string,
   frameRate: number, skinSource: number, autoSpectate: boolean, hideHud: boolean, vsync: boolean,
-  autoDemo: boolean, autoDemoMax: number, gameOptions: number[]) => void;
+  autoDemo: boolean, autoDemoMax: number, gameOptions: number[], backend: string) => void;
 export const setCacheDir: (cacheDir: string) => number;
 export const setPingTargets: (addresses: string[]) => number;
 export const clearPings: () => number;
@@ -124,6 +124,11 @@ export const validateTexture: (data: Uint8Array, columns: number, rows: number, 
 export const validateDemo: (path: string) => boolean;
 export const quickSettingsSnapshot: () => number;
 export const setQuickSetting: (flag: number, enabled: boolean) => void;
+export const panelOpacity: () => number;
+export const setPanelOpacity: (percent: number) => void;
+export const requestResourceReload: (action: number) => number;
+export const resourceReloadResult: (request: number) => number;
+export const cancelResourceReload: (request: number) => number;
 
 export interface SettingsSnapshotFull {
   frameRate: number;

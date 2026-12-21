@@ -44,6 +44,8 @@ export struct LobbySettingsPage {
   @Link gameUiVolume: number;
   @Link gameDragSmooth: number;
   @Link gameDragSpeed: number;
+  @Link gamePanelOpacity: number;
+  @Link backend: string;
   @Prop frameRates: number[] = [];
   @Prop currentRefreshRate: number = 0;
   @Prop contentPadding: number = 0;
@@ -281,7 +283,8 @@ export struct LobbySettingsPage {
   private selectMenuContent(kind: string) {
     Menu() {
       ForEach(kind === 'frameRate' ? this.frameRates.map((rate: number): string => `${rate} Hz`) :
-        (kind === 'autoDemoMax' ? ['无限', '5 个', '10 个', '20 个', '50 个', '100 个'] : ['隐藏', '显示', '半透明']),
+        (kind === 'autoDemoMax' ? ['无限', '5 个', '10 个', '20 个', '50 个', '100 个'] :
+          (kind === 'backend' ? ['GLES', 'Vulkan'] : ['隐藏', '显示', '半透明'])),
         (label: string, optionIndex: number) => {
           MenuItem() {
             Row({ space: 8 }) {
@@ -319,6 +322,9 @@ export struct LobbySettingsPage {
       const index: number = [0, 5, 10, 20, 50, 100].indexOf(this.autoDemoMax);
       return index >= 0 ? index : 3;
     }
+    if (kind === 'backend') {
+      return this.backend === 'Vulkan' ? 1 : 0;
+    }
     return this.gameOtherTeams;
   }
 
@@ -329,6 +335,9 @@ export struct LobbySettingsPage {
     } else if (kind === 'autoDemoMax') {
       this.autoDemoMax = [0, 5, 10, 20, 50, 100][index];
       this.onSettingChanged('autoDemoMax', this.autoDemoMax);
+    } else if (kind === 'backend') {
+      this.backend = index === 1 ? 'Vulkan' : 'GLES';
+      this.onSettingChanged('backend', this.backend);
     } else {
       this.gameOtherTeams = index;
       this.onSettingChanged('gameOtherTeams', index);
@@ -341,6 +350,9 @@ export struct LobbySettingsPage {
     }
     if (kind === 'autoDemoMax') {
       return this.autoDemoMaxLabel();
+    }
+    if (kind === 'backend') {
+      return this.backend;
     }
     if (kind === 'otherTeams') {
       return ['隐藏', '显示', '半透明'][this.gameOtherTeams] ?? '显示';
@@ -798,6 +810,10 @@ export struct LobbySettingsPage {
         }, true)
         Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
         this.valueRow('保留回放数', 'autoDemoMax')
+        this.sliderRow('精细调整', this.autoDemoMax, 0, 1000, (value: number) => {
+          this.autoDemoMax = value;
+          this.onSettingChanged('autoDemoMax', value);
+        }, true)
         }
         .width('100%')
         .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
@@ -808,6 +824,11 @@ export struct LobbySettingsPage {
           this.gameShowFps = value;
           this.onSettingChanged('gameFps', value);
         }, true)
+        this.sliderRow('面板不透明度', this.gamePanelOpacity, 30, 100, (value: number) => {
+          this.gamePanelOpacity = value;
+          this.onSettingChanged('gamePanelOpacity', value);
+        }, true)
+        this.valueRow('图形后端', 'backend')
         Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
         this.switchRow('显示昵称', this.gameNameplates, (value: boolean) => {
           this.gameNameplates = value;
@@ -902,7 +923,9 @@ export struct LobbySettingsPage {
               .height(40) .fontColor(accentHexFor(this.accentIndex))
               .onClick(() => {
                 const status = session.soundPackClear() as number;
-                this.wsSoundActive = status !== 0;
+                if (status === 0) {
+                  this.wsSoundActive = false;
+                }
                 this.soundError = status === 0 ? '' : `恢复默认失败（${status}）`;
               })
           }

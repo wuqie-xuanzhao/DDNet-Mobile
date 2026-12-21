@@ -41,7 +41,6 @@ void QmMobileMenuPublish(const SQmMobileMenuSnapshot &Snapshot);
 // Thread-safe: 一次锁取全四项，壳层不再逐项读。Never touches GameClient() or Client().
 SQmMobileMenuSnapshot QmMobileMenuSnapshot();
 
-#if defined(CONF_PLATFORM_ANDROID)
 // Zero means the reload was rejected before queuing. Results: pending 0, applied 1,
 // rejected -1, session ended or request superseded -2.
 int64_t QmMobileRequestResourceReload(int Action);
@@ -51,7 +50,6 @@ bool QmMobileCancelResourceReload(int64_t Request);
 bool QmMobileBeginResourceCommit(int64_t Request);
 void QmMobileResetResourceReload();
 void QmMobileFinishResourceReload(int64_t Request, bool Applied);
-#endif
 
 // 三端通用横屏快捷设置（FPS/静音/聊天/禅模式/隐藏 HUD/垂直同步）：
 // 引擎侧在游戏线程统一应用，壳层只读写位掩码。
@@ -69,9 +67,10 @@ int QmMobileQuickSettingsSnapshot();
 void QmMobileSetQuickSetting(int Flag, bool Enabled);
 bool QmMobileZenActive();
 
-#if defined(CONF_PLATFORM_ANDROID)
 int QmMobilePanelOpacity();
 void QmMobileSetPanelOpacity(int Percent);
+
+#if defined(CONF_PLATFORM_ANDROID)
 int QmMobileDragSmooth();
 void QmMobileSetDragSmooth(int Percent);
 int QmMobileDragSpeed();

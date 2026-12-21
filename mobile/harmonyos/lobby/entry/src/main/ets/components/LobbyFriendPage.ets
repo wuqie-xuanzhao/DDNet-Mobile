@@ -32,6 +32,8 @@ export struct LobbyFriendPage {
   };
   onImportFriends: () => void = () => {
   };
+  onClearFriends: () => void = () => {
+  };
   onRetryProfiles: () => void = () => {
   };
   onJoin: (address: string, followName: string) => void = () => {
@@ -244,6 +246,11 @@ export struct LobbyFriendPage {
         .enabled(!this.importing)
         .accessibilityText('导入好友')
         .onClick(() => { this.onImportFriends(); })
+        Button('清空', { buttonStyle: ButtonStyleMode.TEXTUAL })
+          .height(44)
+          .fontColor($r('sys.color.ohos_id_color_alert'))
+          .enabled(this.friends.length > 0 && !this.importing)
+          .onClick(() => { this.onClearFriends(); })
       }
       .width('100%')
       Row({ space: 8 }) {

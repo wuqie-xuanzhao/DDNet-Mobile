@@ -32,6 +32,7 @@ static CIosSession gs_PendingSession;
 // Latest drag wire values (ids 17/18); copied into the pending session.
 static int32_t gs_DragSmooth = -1;
 static int32_t gs_DragSpeed = -1;
+static int32_t gs_PanelOpacity = -1;
 static SDL_Window *gs_pGameWindow;
 static UIWindow *gs_pLobbyWindow;
 
@@ -225,7 +226,7 @@ extern "C" int DDNetLobbyGameOptionsApply(const int *pWords, int NumWords)
 		return Status;
 	}
 	qm_spectator_api::ApplyGameOptionsWire(Snapshot, reinterpret_cast<const int32_t *>(pWords), static_cast<size_t>(NumWords));
-	qm_spectator_api::ReadDragOptionsWire(reinterpret_cast<const int32_t *>(pWords), static_cast<size_t>(NumWords), &gs_DragSmooth, &gs_DragSpeed);
+	qm_spectator_api::ReadDragOptionsWire(reinterpret_cast<const int32_t *>(pWords), static_cast<size_t>(NumWords), &gs_DragSmooth, &gs_DragSpeed, &gs_PanelOpacity);
 	return qm_spectator_settings_apply(pHandle, &Snapshot);
 }
 
@@ -612,6 +613,7 @@ static bool QueueIosSession(const char *pServer, const char *pFollowName, const 
 	gs_PendingSession.m_Settings.skin_source = SkinSource;
 	gs_PendingSession.m_DragSmooth = gs_DragSmooth;
 	gs_PendingSession.m_DragSpeed = gs_DragSpeed;
+	gs_PendingSession.m_PanelOpacity = gs_PanelOpacity;
 	return true;
 }
 
@@ -651,6 +653,31 @@ extern "C" int DDNetIosQuickSettingsSnapshot(void)
 extern "C" void DDNetIosSetQuickSetting(int Flag, int Enabled)
 {
 	QmMobileSetQuickSetting(Flag, Enabled != 0);
+}
+
+extern "C" int DDNetIosPanelOpacity(void)
+{
+	return QmMobilePanelOpacity();
+}
+
+extern "C" void DDNetIosSetPanelOpacity(int Percent)
+{
+	QmMobileSetPanelOpacity(Percent);
+}
+
+extern "C" long long DDNetIosRequestResourceReload(int Action)
+{
+	return QmMobileRequestResourceReload(Action);
+}
+
+extern "C" int DDNetIosResourceReloadResult(long long Request)
+{
+	return QmMobileResourceReloadResult(Request);
+}
+
+extern "C" int DDNetIosCancelResourceReload(long long Request)
+{
+	return QmMobileCancelResourceReload(Request) ? 1 : 0;
 }
 
 // Thread-safe game loading snapshot for the native connection watchdog.

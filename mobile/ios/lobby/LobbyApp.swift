@@ -194,6 +194,7 @@ private struct LobbySettings: View {
     @AppStorage("gameUiVol") private var gameUiVolume = 100
     @AppStorage("gameDragSmooth") private var gameDragSmooth = 60
     @AppStorage("gameDragSpeed") private var gameDragSpeed = 100
+    @AppStorage("gamePanelOpacity") private var gamePanelOpacity = 70
 
     private func handleSoundImport(_ url: URL) {
         guard url.startAccessingSecurityScopedResource() else {
@@ -512,6 +513,19 @@ private struct LobbySettings: View {
                         }
                     }
                 }
+                HStack {
+                    Text("精细调整")
+                    Slider(value: Binding(
+                        get: { Double(autoDemoMax) },
+                        set: {
+                            autoDemoMax = Int($0.rounded())
+                            applyLobbySettings(frameRate: frameRate, autoSpectate: autoSpectate, hideHud: hideHud, vsync: vsync)
+                        }
+                    ), in: 0...1000, step: 1)
+                    Text(autoDemoMax == 0 ? "无限" : "\(autoDemoMax) 个")
+                        .frame(width: 60, alignment: .trailing)
+                        .foregroundStyle(.secondary)
+                }
             }
             Section("观战") {
                 Toggle("进服自动切自由视角", isOn: $autoSpectate)
@@ -558,6 +572,7 @@ private struct LobbySettings: View {
                 }
             }
             Section("画面") {
+                gameSliderRow("面板不透明度", $gamePanelOpacity, range: 30...100)
                 Toggle("显示 FPS", isOn: $gameShowFps)
                     .onChange(of: gameShowFps) { _, _ in applyLobbyGameOptions() }
                 Toggle("显示昵称", isOn: $gameNameplates)
@@ -604,7 +619,7 @@ private struct LobbySettings: View {
                     if soundActive {
                         Button("恢复默认") {
                             let status = DDNetLobbySoundPackClear()
-                            soundActive = status != 0
+                            if status == 0 { soundActive = false }
                             soundError = status == 0 ? "" : "恢复默认失败（\(status)）"
                         }
                     }
@@ -1123,12 +1138,23 @@ private struct LobbyLocalLightbox: View {
     }
 }
 
-private struct LobbyWorkshop: View {
+enum LobbyWorkshopImportKind {
+    case resource
+    case sound
+}
+
+struct LobbyWorkshop: View {
+    let liveSession: Bool
+
+    init(liveSession: Bool = false) {
+        self.liveSession = liveSession
+    }
+
     @Environment(\.dismiss) private var dismiss
     @State private var slotIndex = 0
     @State private var sortIndex = 0
     @State private var busy = true
-    @State private var errorText = ""
+    @State var errorText = ""
     @State private var catalog: [WsCatalogEntry] = []
     @State private var locals: [WsLocalEntry] = []
     @State private var slots: [WsSlotInfo] = []
@@ -1137,11 +1163,15 @@ private struct LobbyWorkshop: View {
     @State private var localThumbPaths: [String: String] = [:]
     @State private var query = ""
     @State private var queryTask: Task<Void, Never>?
+    @State private var pendingDelete: WsLocalEntry?
+    @State private var importKind: LobbyWorkshopImportKind = .resource
+    @State var soundActive = false
+    @State var soundError = ""
 
     private let fallbackFolders = ["game", "entities", "entity_bg", "hud", "particles", "emoticons", "extras"]
     private let fallbackLabels = ["游戏", "DDNet 实体层", "实体层背景图", "HUD", "粒子", "表情", "其他"]
 
-    private var currentFolder: String {
+    var currentFolder: String {
         if slots.indices.contains(slotIndex) {
             return slots[slotIndex].folder
         }
@@ -1156,9 +1186,7 @@ private struct LobbyWorkshop: View {
     }
 
     private var catalogSortWire: Int {
-        if sortIndex == 1 { return 3 }
-        if sortIndex == 2 { return 4 }
-        return 1
+        sortIndex
     }
 
     private var visibleEntries: [WsCatalogEntry] {
@@ -1226,11 +1254,12 @@ private struct LobbyWorkshop: View {
         pollCatalog()
     }
 
-    private func workshopAction(_ status: Int32) {
+    private func workshopAction(_ status: Int32, reload: Bool = false) {
         errorText = status == 0 ? "" : "操作失败（\(status)）"
         refreshLocals()
         if status == 0 {
             pollCatalog()
+            if reload { requestLiveReload() }
         }
     }
 
@@ -1272,6 +1301,26 @@ private struct LobbyWorkshop: View {
                     pollCatalog()
                 }
             }
+            if liveSession {
+                Section("音效包") {
+                    HStack {
+                        Text(soundActive ? "自定义音效包" : "默认")
+                        Spacer()
+                        Button("导入音效 ZIP") {
+                            importKind = .sound
+                            importPresented = true
+                        }
+                        if soundActive {
+                            Button("恢复默认") {
+                                applySoundStatus(DDNetLobbySoundPackClear())
+                            }
+                        }
+                    }
+                    if !soundError.isEmpty {
+                        Text(soundError).font(.caption).foregroundStyle(.red)
+                    }
+                }
+            }
             Section("本地资源库") {
                 if locals.isEmpty {
                     Text("暂无本地资源，可从工坊下载或导入")
@@ -1289,27 +1338,32 @@ private struct LobbyWorkshop: View {
                         }
                         Spacer()
                         if !entry.active {
-                            Button("应用") { workshopAction(DDNetLobbyResourceApply(Int32(slotIndex), entry.id)) }
+                            Button("应用") { workshopAction(DDNetLobbyResourceApply(Int32(slotIndex), entry.id), reload: true) }
                         } else {
-                            Button("恢复默认") { workshopAction(DDNetLobbyResourceClearActive(Int32(slotIndex))) }
+                            Button("恢复默认") { workshopAction(DDNetLobbyResourceClearActive(Int32(slotIndex)), reload: true) }
                         }
-                        Button("删除", role: .destructive) { workshopAction(DDNetLobbyResourceDelete(Int32(slotIndex), entry.id)) }
+                        Button("删除", role: .destructive) { pendingDelete = entry }
                     }
                     .contentShape(Rectangle())
                     .onTapGesture { lightbox = .local(entry) }
                 }
                 HStack {
-                    Button("导入文件") { importPresented = true }
+                    Button("导入文件") {
+                        importKind = .resource
+                        importPresented = true
+                    }
                     Spacer()
-                    Button("恢复默认") { workshopAction(DDNetLobbyResourceClearActive(Int32(slotIndex))) }
+                    Button("恢复默认") { workshopAction(DDNetLobbyResourceClearActive(Int32(slotIndex)), reload: true) }
                 }
             }
             Section("工坊目录") {
                 HStack {
                     Picker("排序", selection: $sortIndex) {
-                        Text("按名称").tag(0)
-                        Text("按作者").tag(1)
-                        Text("按下载量").tag(2)
+                        Text("默认").tag(0)
+                        Text("名称 A-Z").tag(1)
+                        Text("名称 Z-A").tag(2)
+                        Text("作者").tag(3)
+                        Text("下载量").tag(4)
                     }
                     .pickerStyle(.menu)
                     Spacer()
@@ -1367,29 +1421,58 @@ private struct LobbyWorkshop: View {
             case let .catalog(entry, local):
                 LobbyCatalogLightbox(entry: entry, local: local, slotIndex: slotIndex,
                                      previewPath: { await catalogPreviewPath(for: entry) },
-                                     onAction: workshopAction)
+                                     onAction: { status in workshopAction(status, reload: local != nil) })
             case let .local(entry):
                 LobbyLocalLightbox(entry: entry, slotIndex: slotIndex,
                                    path: localThumbPaths[entry.id] ?? lobbyLocalResourcePath(slot: slotIndex, id: entry.id, kind: 0),
-                                   onAction: workshopAction)
+                                   onAction: { status in workshopAction(status, reload: true) })
             }
         }
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         .onAppear {
             refreshLocals()
             startRefresh()
+            var active: Int32 = 0
+            if DDNetLobbySoundPackActive(&active) == 0 {
+                soundActive = active != 0
+            }
         }
         .fileImporter(isPresented: $importPresented,
-                      allowedContentTypes: currentIsMap ? [UTType(filenameExtension: "map") ?? .data] : [.png],
+                      allowedContentTypes: importKind == .sound ? [.zip]
+                        : (currentIsMap ? [UTType(filenameExtension: "map") ?? .data] : [.png]),
                       allowsMultipleSelection: false) { result in
             switch result {
             case let .success(urls):
                 if let url = urls.first {
-                    handleImport(.success(url))
+                    if importKind == .sound {
+                        handleSoundImport(.success(url))
+                    } else {
+                        handleImport(.success(url))
+                    }
                 }
             case let .failure(error):
-                errorText = "无法打开所选文件：\(error.localizedDescription)"
+                if importKind == .sound {
+                    soundError = "无法打开所选文件：\(error.localizedDescription)"
+                } else {
+                    errorText = "无法打开所选文件：\(error.localizedDescription)"
+                }
             }
+        }
+        .alert("删除资源？", isPresented: Binding(
+            get: { pendingDelete != nil },
+            set: { if !$0 { pendingDelete = nil } }
+        )) {
+            Button("删除", role: .destructive) {
+                if let entry = pendingDelete {
+                    workshopAction(DDNetLobbyResourceDelete(Int32(slotIndex), entry.id), reload: true)
+                }
+                pendingDelete = nil
+            }
+            Button("取消", role: .cancel) { pendingDelete = nil }
+        } message: {
+            Text(pendingDelete?.active == true
+                 ? "「\(pendingDelete?.name ?? "")」正在使用中，删除后该槽位会恢复默认资源。"
+                 : "将删除「\(pendingDelete?.name ?? "")」，此操作无法撤销。")
         }
     }
 }

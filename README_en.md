@@ -84,7 +84,7 @@ Checked items have implementations aligned across all three shells. Builds, sign
 - [x] Landscape: drag camera, pinch zoom, scrollable chat, quick panel (FPS/mute/chat/zen), WakeLock for spectating and demos.
 - [ ] Full landscape SafeArea: final device checks for cutouts and the bottom gesture bar.
 - [x] Updates: all three check GitHub Releases; Android downloads the whole APK in-app, verifies SHA-256 and opens the system installer, while HarmonyOS/iOS open the release page for the package.
-- [ ] 0.4 release acceptance: Android/HarmonyOS/iOS release signing, real-device upgrade install and key-path checks.
+- [ ] 0.4 release acceptance: signed Android APK, unsigned HarmonyOS/iOS packages for user-side signing, real-device upgrade install and key-path checks.
 - [x] Architecture cleanup: moved server list, community totals, player details, friend matching, online player search, address normalization and workshop catalog query into shared C ABI v6 and removed duplicated shell logic.
 
 See the "Mobile 0.4 roadmap" section in `AGENTS.md` for the detailed TODO list, external APIs and reference implementations.
@@ -110,13 +110,15 @@ $env:JAVA_HOME='D:\DevEco Studio\jbr'
 .\scripts\harmony\build_hap_ps.ps1 -BuildMode debug
 ```
 
-Release signing reads `HARMONY_STORE_FILE`, `HARMONY_STORE_PASSWORD`, `HARMONY_KEY_ALIAS`, `HARMONY_CERT_FILE` and `HARMONY_PROFILE_FILE`.
+Release signing reads `HARMONY_STORE_FILE`, `HARMONY_STORE_PASSWORD`, `HARMONY_KEY_ALIAS`, `HARMONY_CERT_FILE` and `HARMONY_PROFILE_FILE`; without them the HAP is unsigned and must be re-signed with a Huawei developer certificate and profile for sideloading.
 
 ### iOS (macOS)
 
 ```sh
 scripts/ios/cmake_ios.sh <device|sim-arm64|sim-x86_64> <App> <bundle-id> <Debug|Release> <build-dir>
 ```
+
+Without signing configuration the app is unsigned; when iOS signing secrets are absent, the Release workflow publishes `DDNet-mobile-ios-unsigned.ipa`, which must be re-signed with an Apple certificate and provisioning profile for sideloading.
 
 ## License
 

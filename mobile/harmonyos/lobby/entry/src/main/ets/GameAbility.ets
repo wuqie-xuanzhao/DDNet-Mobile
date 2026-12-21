@@ -6,13 +6,28 @@ import pointer from '@ohos.multimodalInput.pointer';
 import session from 'libmain.so';
 import sdl from 'libSDL3.so';
 import { ensureEngineAssets } from './EngineAssets';
+import { takeLiveRconCredential } from './LiveRconHandoff';
 
 export default class GameAbility extends UIAbility {
   onCreate(want: Want): void {
+    const source = want.parameters ?? {};
     try {
-      AppStorage.setOrCreate('gameLaunchParams', JSON.stringify(want.parameters ?? {}));
+      const safe: Record<string, Object> = {};
+      const keys: string[] = ['server', 'followName', 'demo', 'frameRate', 'autoSpectate', 'hideHud', 'vsync',
+        'playerName', 'playerClan', 'skinSource', 'skinUrl', 'languageFile', 'autoDemo', 'autoDemoMax',
+        'gameOptions', 'accent', 'useMisans', 'appearance', 'backend'];
+      for (const key of keys) {
+        const value = source[key];
+        if (value !== undefined) {
+          safe[key] = value as Object;
+        }
+      }
+      AppStorage.setOrCreate('gameLaunchParams', JSON.stringify(safe));
     } catch (error) {
     }
+    const rconToken = source['rconToken'];
+    const rconSecret = typeof rconToken === 'string' ? takeLiveRconCredential(this.context, rconToken) : '';
+    AppStorage.setOrCreate('gameRconPassword', rconSecret);
     const server = want.parameters?.['server'];
     const followName = want.parameters?.['followName'];
     const demo = want.parameters?.['demo'];
@@ -28,6 +43,7 @@ export default class GameAbility extends UIAbility {
     const autoDemo = want.parameters?.['autoDemo'];
     const autoDemoMax = want.parameters?.['autoDemoMax'];
     const gameOptions = want.parameters?.['gameOptions'];
+    const backend = want.parameters?.['backend'];
     // 游戏进程独立，AppStorage 不跨进程：由大厅经会话参数带入外观偏好并播种。
     const accent = want.parameters?.['accent'];
     const useMisans = want.parameters?.['useMisans'];
@@ -50,6 +66,11 @@ export default class GameAbility extends UIAbility {
     const requestedFrameRate = typeof frameRate === 'number' ? frameRate : 60;
 
     try {
+      session.setCacheDir(this.context.cacheDir);
+      session.setUserRoot(`${this.context.filesDir}/engine/user`);
+    } catch (error) {
+    }
+    try {
       const directory = ensureEngineAssets(this.context);
       hilog.info(0, 'DDNet', 'Game session frameRate=%{public}d', requestedFrameRate);
       session.prepareSession(directory, typeof server === 'string' ? server : '',
@@ -61,7 +82,8 @@ export default class GameAbility extends UIAbility {
         typeof skinSource === 'number' ? skinSource : 0,
         autoSpectate !== false, hideHud === true, vsync === true,
         autoDemo !== false, typeof autoDemoMax === 'number' ? autoDemoMax : 20,
-        Array.isArray(gameOptions) ? gameOptions.filter((value: object): boolean => typeof value === 'number') as number[] : []);
+        Array.isArray(gameOptions) ? gameOptions.filter((value: object): boolean => typeof value === 'number') as number[] : [],
+        typeof backend === 'string' ? backend : '');
       sdl.provideArkTSObjects(this, abilityAccessCtrl.createAtManager(), i18n.System,
         pointer.setPointerVisibleSync, inputMethod.getController());
     } catch (error) {

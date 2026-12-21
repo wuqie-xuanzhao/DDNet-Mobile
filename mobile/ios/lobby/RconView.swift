@@ -26,6 +26,7 @@ final class RconModel: ObservableObject {
     @Published var address: String
     @Published var password = ""
     @Published var alias = ""
+    @Published var savePassword = true
     @Published var savedServers: [RconSavedServer] = []
     @Published var savedNotice = ""
     @Published var state: Int32 = 0
@@ -111,8 +112,8 @@ final class RconModel: ObservableObject {
             savedServers.append(RconSavedServer(alias: displayAlias, address: value))
         }
         RconSavedServerStore.save(savedServers)
-        RconSavedServerStore.savePassword(password, address: value)
-        savedNotice = "已保存服务器（密码存于系统钥匙串）"
+        RconSavedServerStore.savePassword(password, address: value, persist: savePassword)
+        savedNotice = savePassword ? "已保存服务器（密码存于系统钥匙串）" : "已保存服务器（未保存密码）"
         errorText = ""
     }
 
@@ -133,6 +134,10 @@ final class RconModel: ObservableObject {
     func refreshPlayers() {
         // 玩家列表由会话线程按秒自动刷新；手动刷新只需立刻取一次快照（含玩家）。
         poll()
+    }
+
+    func clearLog() {
+        log.removeAll()
     }
 
     func execute(_ command: String) {
@@ -216,14 +221,37 @@ final class RconModel: ObservableObject {
 
     static func normalize(_ raw: String) -> String {
         var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        for prefix in ["tw-0.6+udp://", "tw-0.7+udp://", "ddnet://"] where value.hasPrefix(prefix) {
-            value.removeFirst(prefix.count)
+        guard !value.isEmpty else { return "" }
+        var scheme = ""
+        if let schemeEnd = value.range(of: "://") {
+            scheme = String(value[..<schemeEnd.lowerBound]).lowercased() + "://"
+            value = String(value[schemeEnd.upperBound...])
         }
         if let end = value.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) {
             value = String(value[..<end])
         }
-        return value.trimmingCharacters(in: .whitespacesAndNewlines)
+        value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return "" }
+        if !value.contains(":") || value.hasSuffix("]") {
+            value += ":8303"
+        }
+        switch scheme {
+        case "":
+            return normalizeServerAddress(value) ?? ""
+        case "ddnet://", "udp://":
+            return normalizeServerAddress(value) ?? ""
+        case "tw-0.6+udp://", "tw-0.7+udp://":
+            return normalizeServerAddress(scheme + value) ?? ""
+        default:
+            return ""
+        }
     }
+}
+
+@MainActor
+final class LiveRconShare {
+    static let shared = LiveRconShare()
+    var model: RconModel?
 }
 
 struct RconView: View {
@@ -236,11 +264,17 @@ struct RconView: View {
     private let onWatchLive: ((String) -> Void)?
 
     init(initialAddress: String, showClose: Bool = true, stopOnDisappear: Bool = true,
+         sharedModel: RconModel? = nil,
          onWatchLive: ((String) -> Void)? = nil, close: @escaping () -> Void) {
-        _model = StateObject(wrappedValue: RconModel(address: initialAddress))
+        if let sharedModel {
+            _model = StateObject(wrappedValue: sharedModel)
+            self.stopOnDisappear = false
+        } else {
+            _model = StateObject(wrappedValue: RconModel(address: initialAddress))
+            self.stopOnDisappear = stopOnDisappear
+        }
         self.close = close
         self.showClose = showClose
-        self.stopOnDisappear = stopOnDisappear
         self.onWatchLive = onWatchLive
     }
 
@@ -262,11 +296,13 @@ struct RconView: View {
                         if let onWatchLive {
                             Button("查看实时画面", systemImage: "eye") {
                                 let address = RconModel.normalize(model.address)
+                                LiveRconShare.shared.model = model
                                 onWatchLive(address)
                                 if showClose { close() }
                             }
                         }
                         Button("刷新玩家", systemImage: "arrow.clockwise") { model.refreshPlayers() }
+                        Button("清空日志", systemImage: "trash") { model.clearLog() }
                     }
                 }
             }
@@ -309,6 +345,8 @@ struct RconView: View {
                     .keyboardType(.URL)
                 SecureField("RCON 密码", text: $model.password)
                 TextField("别名（可选）", text: $model.alias)
+                Toggle("加密保存密码", isOn: $model.savePassword)
+                    .disabled(model.password.isEmpty)
             }
             Section {
                 Button("连接并登录") { model.connect() }
@@ -408,7 +446,22 @@ private struct RconPlayerSheet: View {
     @State private var seconds = "60"
 
     private var cleanedReason: String {
-        reason.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let replaced = reason
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\t", with: " ")
+        let filtered = replaced.unicodeScalars.filter { scalar in
+            scalar.value >= 0x20 && scalar.value != 0x7F && !(scalar.value >= 0x80 && scalar.value <= 0x9F)
+        }.map { String($0) }.joined()
+        let collapsed = filtered.split(whereSeparator: { $0 == " " }).joined(separator: " ")
+        return String(collapsed.prefix(120))
+    }
+
+    private func encodedReason(_ fallback: String) -> String {
+        let value = cleanedReason.isEmpty ? fallback : cleanedReason
+        let escaped = value.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return "\"\(escaped)\""
     }
 
     var body: some View {
@@ -429,20 +482,20 @@ private struct RconPlayerSheet: View {
                 }
                 Section("操作") {
                     Button("踢出") {
-                        send("kick \(player.id) \(cleanedReason)")
+                        send("kick \(player.id) \(encodedReason("管理员移出"))")
                         dismiss()
                     }
                     HStack {
                         TextField("分钟", text: $minutes).keyboardType(.numberPad)
                         Button("封禁") {
-                            send("ban \(player.id) \(minutes) \(cleanedReason)")
+                            send("ban \(player.id) \(minutes) \(encodedReason("违反服务器规则"))")
                             dismiss()
                         }
                     }
                     HStack {
                         TextField("秒", text: $seconds).keyboardType(.numberPad)
                         Button("禁言") {
-                            send("muteid \(player.id) \(seconds) \(cleanedReason)")
+                            send("muteid \(player.id) \(seconds) \(encodedReason("违反服务器规则"))")
                             dismiss()
                         }
                     }

@@ -113,7 +113,7 @@ if(-not $SkipEngine) {
 		'-DPREFER_BUNDLED_LIBS=OFF',
 		'-DSERVER=OFF',
 		'-DTOOLS=OFF',
-		'-DVULKAN=OFF',
+		'-DVULKAN=ON',
 		'-DVIDEORECORDER=OFF',
 		'-DIPO=OFF'
 	)

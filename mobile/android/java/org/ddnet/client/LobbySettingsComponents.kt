@@ -338,6 +338,13 @@ private fun SettingsListBody(
 					item {
 						SectionCard("画面元素") {
 							SettingSwitch(
+								title = "进服自动切自由视角",
+								subtitle = "进入服务器或跟随好友时自动切到自由视角；关闭后保留普通旁观状态",
+								checked = settings.autoSpectate,
+								onCheckedChange = { onSettingsChange(settings.copy(autoSpectate = it)) },
+							)
+							SettingDivider()
+							SettingSwitch(
 								title = "隐藏观战触控 HUD",
 								subtitle = "隐藏观战快捷按钮，保留菜单和视角状态",
 								checked = settings.hideHud,

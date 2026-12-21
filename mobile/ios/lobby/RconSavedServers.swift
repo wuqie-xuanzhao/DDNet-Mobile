@@ -23,14 +23,14 @@ enum RconSavedServerStore {
         }
     }
 
-    static func savePassword(_ password: String, address: String) {
+    static func savePassword(_ password: String, address: String, persist: Bool = true) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: address,
         ]
         SecItemDelete(query as CFDictionary)
-        guard !password.isEmpty, let data = password.data(using: .utf8) else { return }
+        guard persist, !password.isEmpty, let data = password.data(using: .utf8) else { return }
         var item = query
         item[kSecValueData as String] = data
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly

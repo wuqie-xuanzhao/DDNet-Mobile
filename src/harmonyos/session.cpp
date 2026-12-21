@@ -336,7 +336,7 @@ static napi_value RconPollLog(napi_env Env, napi_callback_info Info)
 
 static napi_value PrepareSession(napi_env Env, napi_callback_info Info)
 {
-	std::array<napi_value, 16> aArguments;
+	std::array<napi_value, 17> aArguments;
 	size_t Count = aArguments.size();
 	if(napi_get_cb_info(Env, Info, &Count, aArguments.data(), nullptr, nullptr) != napi_ok || Count != aArguments.size())
 	{
@@ -344,9 +344,9 @@ static napi_value PrepareSession(napi_env Env, napi_callback_info Info)
 		return nullptr;
 	}
 
-	std::array<std::string, 8> aValues;
-	constexpr std::array<size_t, 8> aLimits = {IO_MAX_PATH_LENGTH, 256, MAX_NAME_LENGTH, IO_MAX_PATH_LENGTH,
-		MAX_NAME_LENGTH, MAX_CLAN_LENGTH, 100, 128};
+	std::array<std::string, 9> aValues;
+	constexpr std::array<size_t, 9> aLimits = {IO_MAX_PATH_LENGTH, 256, MAX_NAME_LENGTH, IO_MAX_PATH_LENGTH,
+		MAX_NAME_LENGTH, MAX_CLAN_LENGTH, 100, 128, 16};
 	for(size_t i = 0; i < aValues.size(); ++i)
 	{
 		size_t Length = 0;
@@ -409,7 +409,7 @@ static napi_value PrepareSession(napi_env Env, napi_callback_info Info)
 			}
 		}
 	}
-	auto &[Directory, Server, FollowName, Demo, PlayerName, PlayerClan, SkinUrl, LanguageFile] = aValues;
+	auto &[Directory, Server, FollowName, Demo, PlayerName, PlayerClan, SkinUrl, LanguageFile, Backend] = aValues;
 	if(Directory.empty() || Server.empty() == Demo.empty() || (Server.empty() && !FollowName.empty()))
 	{
 		napi_throw_type_error(Env, nullptr, "Expected either a server or a demo");
@@ -427,11 +427,12 @@ static napi_value PrepareSession(napi_env Env, napi_callback_info Info)
 	QmSpectatorSettingsSnapshot &Settings = gs_Session.m_Settings;
 	Settings = qm_spectator_api::DefaultSettingsSnapshot();
 	qm_spectator_api::ApplyGameOptionsWire(Settings, aGameOptions.data(), aGameOptions.size());
-	qm_spectator_api::ReadDragOptionsWire(aGameOptions.data(), aGameOptions.size(), &gs_Session.m_DragSmooth, &gs_Session.m_DragSpeed);
+	qm_spectator_api::ReadDragOptionsWire(aGameOptions.data(), aGameOptions.size(), &gs_Session.m_DragSmooth, &gs_Session.m_DragSpeed, &gs_Session.m_PanelOpacity);
 	qm_spectator_api::CopyString(Settings.player_name, PlayerName);
 	qm_spectator_api::CopyString(Settings.player_clan, PlayerClan);
 	qm_spectator_api::CopyString(Settings.skin_url, SkinUrl);
 	qm_spectator_api::CopyString(Settings.language_file, LanguageFile);
+	qm_spectator_api::CopyString(Settings.backend, Backend);
 	Settings.frame_rate = FrameRate;
 	Settings.skin_source = SkinSource;
 	Settings.auto_spectate = AutoSpectate ? 1 : 0;
@@ -1404,6 +1405,11 @@ static napi_value RegisterSession(napi_env Env, napi_value Exports)
 		{"settingsApply", nullptr, HarmonySettingsApply, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"quickSettingsSnapshot", nullptr, HarmonyQuickSettingsSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"setQuickSetting", nullptr, HarmonySetQuickSetting, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"panelOpacity", nullptr, HarmonyPanelOpacity, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"setPanelOpacity", nullptr, HarmonySetPanelOpacity, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"requestResourceReload", nullptr, HarmonyRequestResourceReload, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"resourceReloadResult", nullptr, HarmonyResourceReloadResult, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"cancelResourceReload", nullptr, HarmonyCancelResourceReload, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"validateTexture", nullptr, HarmonyValidateTexture, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"validateDemo", nullptr, HarmonyValidateDemo, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"resourceDelete", nullptr, ResourceDelete, nullptr, nullptr, nullptr, napi_default, nullptr},

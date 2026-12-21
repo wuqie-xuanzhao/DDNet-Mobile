@@ -14,6 +14,10 @@ export struct LobbyDemoPage {
   };
   onExport: (demo: string) => void = () => {
   };
+  onDelete: (demo: string) => void = () => {
+  };
+  onClearAuto: () => void = () => {
+  };
   onPlay: (demo: string) => void = () => {
   };
 
@@ -62,6 +66,12 @@ export struct LobbyDemoPage {
           .onClick(() => {
             this.onExport(demo);
           })
+        Button('删除', { buttonStyle: ButtonStyleMode.TEXTUAL })
+          .height(TOKEN_TOUCH_TARGET) .fontColor($r('sys.color.ohos_id_color_alert'))
+          .enabled(!this.importing)
+          .onClick(() => {
+            this.onDelete(demo);
+          })
         Button('播放')
           .height(TOKEN_TOUCH_TARGET) .backgroundColor(accentHexFor(this.accentIndex))
           .enabled(!this.importing)
@@ -99,6 +109,15 @@ export struct LobbyDemoPage {
         .onClick(() => {
           this.onImport();
         })
+        if (this.automaticDemos.length > 0) {
+          Button('清理自动', { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .height(44)
+            .fontColor($r('sys.color.ohos_id_color_alert'))
+            .enabled(!this.importing)
+            .onClick(() => {
+              this.onClearAuto();
+            })
+        }
       }
       .width('100%')
       if (this.recordings.length + this.automaticDemos.length + this.replayDemos.length === 0) {

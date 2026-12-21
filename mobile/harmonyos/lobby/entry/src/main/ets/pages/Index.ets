@@ -14,6 +14,8 @@ import { bookmarkKey, buildSettingsSnapshot, DisplayChangeListener, fitGameUtf8,
   normalizeServerAddress, parseBookmarks, parseStoredProfiles, registerDisplayRefresh, resolveFrameRate,
   roundRefreshRate, ServerBookmark, unregisterDisplayRefresh } from '../LobbyLogic';
 import { collectDemos, demoDirectoryFor, exportDemoFile, importDemoFile } from '../DemoFiles';
+import { confirmClearAutoDemos, confirmClearFriends, confirmDeleteDemo } from '../LobbyDialogs';
+import { clearLiveRconCredential, writeLiveRconCredential } from '../LiveRconHandoff';
 import { LobbyFriendPage } from '../components/LobbyFriendPage';
 import { EMPTY_FRIEND_SEARCH_SNAPSHOT, FriendPlayerController, FriendPlayerSearchSnapshot } from '../FriendPlayerSearch';
 import { LobbyTabBar, LobbyTabBarItem } from '../components/LobbyTabBar';
@@ -114,6 +116,8 @@ struct Index {
   @State private gameUiVolume: number = 100;
   @State private gameDragSmooth: number = 60;
   @State private gameDragSpeed: number = 100;
+  @State private gamePanelOpacity: number = 70;
+  @State private backend: string = 'GLES';
   @State private serverMode: string = '';
   @State private pinnedFiltersCsv: string = '';
   @State private tab: number = 0;
@@ -184,6 +188,10 @@ struct Index {
       this.gameDragSmooth = savedDragSmooth >= 0 && savedDragSmooth <= 100 ? savedDragSmooth : 60;
       const savedDragSpeed = this.store.getSync('gameDragSpeed', 100) as number;
       this.gameDragSpeed = savedDragSpeed >= 50 && savedDragSpeed <= 300 ? savedDragSpeed : 100;
+      const savedPanelOpacity = this.store.getSync('gamePanelOpacity', 70) as number;
+      this.gamePanelOpacity = savedPanelOpacity >= 30 && savedPanelOpacity <= 100 ? savedPanelOpacity : 70;
+      const savedBackend = this.store.getSync('backend', 'GLES') as string;
+      this.backend = savedBackend === 'Vulkan' ? 'Vulkan' : 'GLES';
       this.sortByPing = this.store.getSync('sortByPing', false) as boolean;
       this.autoSpectate = this.store.getSync('autoSpectate', true) as boolean;
       this.hideHud = this.store.getSync('hideHud', false) as boolean;
@@ -454,7 +462,7 @@ struct Index {
       return (session.settingsApply(buildSettingsSnapshot({
         frameRate: this.frameRate, autoSpectate: this.autoSpectate, hideHud: this.hideHud, vsync: this.vsync,
         skinSource: this.skinSource, playerName: fitGameUtf8(this.playerName, 15), playerClan: fitGameUtf8(this.playerClan, 11),
-        skinUrl: this.skinUrl, languageFile: resolveLanguageFile(this.languageFileSel), backend: '',
+        skinUrl: this.skinUrl, languageFile: resolveLanguageFile(this.languageFileSel), backend: this.backend,
         showFps: this.gameShowFps, nameplates: this.gameNameplates, nameplatesClan: this.gameNameplatesClan,
         showGuide: this.gameHookGuide, showOthers: this.gameOtherTeams, showChat: this.gameShowChat,
         showKillfeed: this.gameShowKillfeed, highDetail: this.gameHighDetail, showMotd: this.gameShowMotd,
@@ -1107,15 +1115,17 @@ struct Index {
       14, this.gameUiVolume,
       15, on(this.gameShowMotd),
       17, this.gameDragSmooth,
-      18, this.gameDragSpeed];
+      18, this.gameDragSpeed,
+      19, this.gamePanelOpacity];
   }
 
-  private async launchGame(server: string, followName: string, demo: string): Promise<void> {
+  private async launchGame(server: string, followName: string, demo: string, rconPassword: string = ''): Promise<void> {
     if (this.launching) {
       return;
     }
     this.launching = true;
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const rconToken = rconPassword.length > 0 ? writeLiveRconCredential(context, rconPassword) : '';
     try {
       const want: Want = {
         bundleName: context.abilityInfo.bundleName,
@@ -1126,6 +1136,7 @@ struct Index {
           appearance: this.appearance,
           skinSource: this.skinSource, skinUrl: this.skinUrl, languageFile: resolveLanguageFile(this.languageFileSel),
           autoDemo: this.autoDemoRecord, autoDemoMax: this.autoDemoMax,
+          rconToken: rconToken, backend: this.backend,
           gameOptions: this.gameOptionsWire() }
       };
       await context.startAbility(want);
@@ -1134,6 +1145,7 @@ struct Index {
         this.recordRecentServer(server, live?.name ?? '');
       }
     } catch {
+      clearLiveRconCredential(context, rconToken);
       this.notify('无法启动观战引擎');
     } finally {
       this.launching = false;
@@ -1314,6 +1326,11 @@ struct Index {
       onImportFriends: () => {
         void this.importFriends();
       },
+      onClearFriends: () => {
+        confirmClearFriends(this.friends.length, () => {
+          void this.saveFriends([]);
+        });
+      },
       onRetryProfiles: () => {
         this.retryProfiles();
       },
@@ -1343,7 +1360,13 @@ struct Index {
 
   @Builder
   private adminPage() {
-    RconAdmin({ initialAddress: '' })
+    RconAdmin({
+      initialAddress: '',
+      showViewLive: true,
+      onViewLive: (address: string, password: string) => {
+        void this.launchGame(address, '', '', password);
+      }
+    })
   }
 
   @Builder
@@ -1360,6 +1383,20 @@ struct Index {
       },
       onExport: (demo: string) => {
         void this.exportDemo(demo);
+      },
+      onDelete: (demo: string) => {
+        confirmDeleteDemo(demo, () => {
+          this.refreshDemos();
+        }, (message: string) => {
+          this.notify(message);
+        });
+      },
+      onClearAuto: () => {
+        confirmClearAutoDemos(this.automaticDemos, () => {
+          this.refreshDemos();
+        }, (message: string) => {
+          this.notify(message);
+        });
       },
       onPlay: (demo: string) => {
         void this.launchGame('', '', demo);
@@ -1400,6 +1437,8 @@ struct Index {
       gameUiVolume: $gameUiVolume,
       gameDragSmooth: $gameDragSmooth,
       gameDragSpeed: $gameDragSpeed,
+      gamePanelOpacity: $gamePanelOpacity,
+      backend: $backend,
       frameRates: this.frameRates,
       currentRefreshRate: this.currentRefreshRate,
       contentPadding: this.contentPadding(),

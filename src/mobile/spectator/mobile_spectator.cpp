@@ -55,15 +55,13 @@ namespace
 	bool s_MobileMenuVsync = false;
 	std::string s_MobileMenuServerAddress;
 	std::string s_MobileMenuServerInfo;
-#if defined(CONF_PLATFORM_ANDROID)
 	int64_t s_ResourceRequest = 0;
 	int s_ResourceAction = 0;
 	int s_ResourceResult = -2;
 	bool s_ResourceCommitting = false;
+#if defined(CONF_PLATFORM_ANDROID)
 	int s_RenderFps = 0;
 	std::optional<int> s_PendingRenderFps;
-	int s_PanelOpacity = 70;
-	std::optional<int> s_PendingPanelOpacity;
 	int s_DragSmooth = 60;
 	std::optional<int> s_PendingDragSmooth;
 	int s_DragSpeed = 100;
@@ -77,6 +75,9 @@ namespace
 	int s_PendingQuickValues = 0;
 	bool s_Zen = false;
 	int s_VolumeBeforeMute = 30;
+	// 三端通用：记分板/观战面板不透明度（30..100）。
+	int s_PanelOpacity = 70;
+	std::optional<int> s_PendingPanelOpacity;
 
 	std::mutex s_MobileDemoMutex;
 	std::deque<std::pair<int, float>> s_MobileDemoActions;
@@ -104,7 +105,6 @@ namespace
 
 }
 
-#if defined(CONF_PLATFORM_ANDROID)
 int64_t QmMobileRequestResourceReload(int Action)
 {
 	if(Action < QM_MOBILE_MENU_ACTION_RELOAD_GAME || Action > QM_MOBILE_MENU_ACTION_RELOAD_ENTITY_BG)
@@ -160,6 +160,7 @@ void QmMobileFinishResourceReload(int64_t Request, bool Applied)
 		s_ResourceResult = Applied ? 1 : -1;
 }
 
+#if defined(CONF_PLATFORM_ANDROID)
 std::string QmMobileRequestPlayerTeams()
 {
 	s_PlayerTeamsRequested.store(true);
@@ -181,15 +182,16 @@ void QmMobileMenuClearActions()
 {
 	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
 	s_MobileMenuActions.clear();
+	s_PendingQuickMask = 0;
+	s_PendingQuickValues = 0;
+	s_PendingPanelOpacity.reset();
+	s_ResourceAction = 0;
+	if(s_ResourceResult == 0)
+		s_ResourceResult = -2;
 #if defined(CONF_PLATFORM_ANDROID)
 	s_PendingRenderFps.reset();
 	s_PendingDragSmooth.reset();
 	s_PendingDragSpeed.reset();
-	s_PendingQuickMask = 0;
-	s_PendingQuickValues = 0;
-	s_ResourceAction = 0;
-	if(s_ResourceResult == 0)
-		s_ResourceResult = -2;
 #endif
 }
 
@@ -307,9 +309,9 @@ void CQmMobileSpectator::ProcessMenuActions()
 	}
 	int Mask;
 	int Values;
+	std::optional<int> PanelOpacity;
 #if defined(CONF_PLATFORM_ANDROID)
 	std::optional<int> Fps;
-	std::optional<int> PanelOpacity;
 	std::optional<int> DragSmooth;
 	std::optional<int> DragSpeed;
 #endif
@@ -317,9 +319,9 @@ void CQmMobileSpectator::ProcessMenuActions()
 		const std::lock_guard Lock(s_MobileMenuMutex);
 		Mask = std::exchange(s_PendingQuickMask, 0);
 		Values = std::exchange(s_PendingQuickValues, 0);
+		PanelOpacity = std::exchange(s_PendingPanelOpacity, std::nullopt);
 #if defined(CONF_PLATFORM_ANDROID)
 		Fps = std::exchange(s_PendingRenderFps, std::nullopt);
-		PanelOpacity = std::exchange(s_PendingPanelOpacity, std::nullopt);
 		DragSmooth = std::exchange(s_PendingDragSmooth, std::nullopt);
 		DragSpeed = std::exchange(s_PendingDragSpeed, std::nullopt);
 #endif
@@ -353,19 +355,20 @@ void CQmMobileSpectator::ProcessMenuActions()
 			g_Config.m_GfxRefreshRate = *Fps;
 #endif
 	}
-#if defined(CONF_PLATFORM_ANDROID)
-	// 面板不透明度与拖拽平滑只影响绘制/触控，离线时也要应用，避免开局前设置被丢弃。
+	// 面板不透明度只影响绘制，离线时也要应用，避免开局前设置被丢弃。
 	if(PanelOpacity)
 		g_Config.m_QmPanelOpacity = *PanelOpacity;
+#if defined(CONF_PLATFORM_ANDROID)
+	// 拖拽平滑只影响触控，离线时也要应用，避免开局前设置被丢弃。
 	if(DragSmooth)
 		g_Config.m_QmMobileDragSmooth = *DragSmooth;
 	if(DragSpeed)
 		g_Config.m_QmMobileDragSpeed = *DragSpeed;
 #endif
 	const std::lock_guard Lock(s_MobileMenuMutex);
+	s_PanelOpacity = g_Config.m_QmPanelOpacity;
 #if defined(CONF_PLATFORM_ANDROID)
 	s_RenderFps = g_Config.m_GfxRefreshRate;
-	s_PanelOpacity = g_Config.m_QmPanelOpacity;
 	s_DragSmooth = g_Config.m_QmMobileDragSmooth;
 	s_DragSpeed = g_Config.m_QmMobileDragSpeed;
 #endif
@@ -407,6 +410,18 @@ void CQmMobileSpectator::RenderZenMenu(const vec2 &Screen)
 	RenderIcon("\xEE\x89\xB0", Menu, 18.0f, SLabelProperties{});
 }
 
+int QmMobilePanelOpacity()
+{
+	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
+	return s_PanelOpacity;
+}
+
+void QmMobileSetPanelOpacity(int Percent)
+{
+	const std::lock_guard Lock(s_MobileMenuMutex);
+	s_PendingPanelOpacity = std::clamp(Percent, 30, 100);
+}
+
 #if defined(CONF_PLATFORM_ANDROID)
 int QmMobileRenderFps()
 {
@@ -418,18 +433,6 @@ void QmMobileSetRenderFps(int Fps)
 {
 	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
 	s_PendingRenderFps = std::clamp(Fps, 0, 1000);
-}
-
-int QmMobilePanelOpacity()
-{
-	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
-	return s_PanelOpacity;
-}
-
-void QmMobileSetPanelOpacity(int Percent)
-{
-	std::lock_guard<std::mutex> Lock(s_MobileMenuMutex);
-	s_PendingPanelOpacity = std::clamp(Percent, 30, 100);
 }
 
 int QmMobileDragSmooth()
@@ -458,7 +461,6 @@ void QmMobileSetDragSpeed(int Percent)
 
 #endif
 
-#if defined(CONF_PLATFORM_ANDROID)
 void CQmMobileSpectator::ProcessResourceReload()
 {
 	int Action;
@@ -550,7 +552,6 @@ void CQmMobileSpectator::ProcessResourceReload()
 	}
 	QmMobileFinishResourceReload(Request, Applied);
 }
-#endif
 
 void CQmMobileSpectator::ProcessDemoActions()
 {
@@ -669,7 +670,7 @@ void CQmMobileSpectator::OnReset()
 	}
 	QmMobileResetResourceReload();
 #endif
-#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 	m_vDemoBarPreviousFingers.clear();
 	m_vDemoBarFingers.clear();
 	m_DemoSeekFinger.reset();
@@ -913,7 +914,7 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 #endif
 			if(Geometry.m_aButtons[CHAT].Inside(It->m_Position * Screen))
 			{
-#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 				if(!Graphics()->IsScreenKeyboardShown())
 				{
 					Input()->EnsureScreenKeyboardShown();
@@ -1010,7 +1011,7 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 	const vec2 Screen = ScreenSize();
 	const bool Demo = Client()->State() == IClient::STATE_DEMOPLAYBACK;
 	const bool ShowSpectatorHud = !Demo && !s_Zen;
-#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 	if(Demo)
 	{
 		if(GameClient()->m_Spectator.IsActive())
@@ -1198,9 +1199,7 @@ bool CQmMobileSpectator::OnTouchState(std::vector<IInput::CTouchFingerState> &vF
 void CQmMobileSpectator::OnRender()
 {
 	ProcessMenuActions();
-#if defined(CONF_PLATFORM_ANDROID)
 	ProcessResourceReload();
-#endif
 	ProcessDemoActions();
 	this->UpdateMobileDemoSnapshot();
 	this->UpdateMobileGameStatus();
@@ -1263,7 +1262,7 @@ void CQmMobileSpectator::OnRender()
 	// The playback bar owns pause, seek, speed and closing.
 	if(Client()->State() == IClient::STATE_DEMOPLAYBACK)
 	{
-#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 		if(!ControlsAvailable() || GameClient()->m_Spectator.IsActive())
 			return;
 		if(s_Zen)

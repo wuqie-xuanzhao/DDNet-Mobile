@@ -78,9 +78,12 @@ export struct LobbyWorkshopPage {
   @State private lightboxEntryId: string = '';
   @State private lightboxHash: string = '';
   @State private lightboxImage: image.PixelMap | undefined = undefined;
+  @State private wsSoundActive: boolean = false;
+  @State private wsSoundError: string = '';
   private queryTimer: number = -1;
   @Prop contentPadding: number = 16;
   @Prop contentMaxWidth: number = 0;
+  liveSession: boolean = false;
   onBackToSettings: () => void = () => {
   };
 
@@ -94,6 +97,11 @@ export struct LobbyWorkshopPage {
   aboutToAppear(): void {
     this.refreshWorkshopLocal();
     try {
+      this.wsSoundActive = (session.soundPackActive() as number) !== 0;
+    } catch {
+      this.wsSoundActive = false;
+    }
+    try {
       this.applyCatalogSnapshot(JSON.parse(session.resourceCatalogQuery(this.wsFolder(), this.wsQuery, this.catalogSortWire()) as string) as WsCatalogSnapshot);
     } catch {
     }
@@ -101,13 +109,7 @@ export struct LobbyWorkshopPage {
   }
 
   private catalogSortWire(): number {
-    if (this.wsSort === 1) {
-      return 3;
-    }
-    if (this.wsSort === 2) {
-      return 4;
-    }
-    return 1;
+    return this.wsSort;
   }
 
   private wsFolder(): string {
@@ -162,11 +164,98 @@ export struct LobbyWorkshopPage {
     void this.pollWorkshop();
   }
 
-  private workshopAction(status: number, failure: string): void {
+  private reloadActionForFolder(folder: string): number {
+    if (folder === 'game') return 9;
+    if (folder === 'entities') return 10;
+    if (folder === 'entity_bg') return 16;
+    if (folder === 'hud') return 11;
+    if (folder === 'particles') return 12;
+    if (folder === 'emoticons') return 13;
+    if (folder === 'extras') return 14;
+    return 0;
+  }
+
+  private async waitLiveReloadAction(action: number): Promise<void> {
+    if (action === 0 || !this.liveSession) {
+      return;
+    }
+    let request = 0;
+    try {
+      request = session.requestResourceReload(action) as number;
+    } catch {
+      request = 0;
+    }
+    if (request === 0) {
+      this.wsError = '引擎未能排队应用资源';
+      return;
+    }
+    try {
+      for (let attempt = 0; attempt < 200; attempt++) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 100));
+        const status = session.resourceReloadResult(request) as number;
+        if (status === 0) {
+          continue;
+        }
+        if (status !== 1) {
+          this.wsError = `引擎未能应用资源（${status}）`;
+        }
+        return;
+      }
+      session.cancelResourceReload(request);
+      this.wsError = '引擎未能应用资源（超时）';
+    } catch {
+      this.wsError = '引擎未能应用资源';
+    }
+  }
+
+  private applySoundStatus(status: number, failure: string): void {
+    try {
+      this.wsSoundActive = (session.soundPackActive() as number) !== 0;
+    } catch {
+      this.wsSoundActive = false;
+    }
+    this.wsSoundError = status === 0 ? '' : `${failure}（${status}）`;
+    if (status === 0 && this.liveSession) {
+      void this.waitLiveReloadAction(15);
+    }
+  }
+
+  private async importSoundPack(): Promise<void> {
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const options = new picker.DocumentSelectOptions();
+      options.maxSelectNumber = 1;
+      options.fileSuffixFilters = ['压缩包|.zip'];
+      const selection = await new picker.DocumentViewPicker(context).select(options);
+      if (selection.length === 0) {
+        return;
+      }
+      const stagedPath = `${context.cacheDir}/sound-pack-import.zip`;
+      const input = await fileIo.open(selection[0], fileIo.OpenMode.READ_ONLY);
+      try {
+        const output = await fileIo.open(stagedPath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+        try {
+          await fileIo.copyFile(input.fd, output.fd);
+        } finally {
+          await fileIo.close(output);
+        }
+      } finally {
+        await fileIo.close(input);
+      }
+      this.applySoundStatus(session.soundPackImport(stagedPath) as number, '导入失败');
+    } catch {
+      this.wsSoundError = '无法导入音效包';
+    }
+  }
+
+  private workshopAction(status: number, failure: string, reload: boolean = false): void {
     this.wsError = status === 0 ? '' : `${failure}（${status}）`;
     this.refreshWorkshopLocal();
     if (status === 0) {
       void this.pollWorkshop();
+      if (reload && this.liveSession) {
+        void this.waitLiveReloadAction(this.reloadActionForFolder(this.wsFolder()));
+      }
     }
   }
 
@@ -216,9 +305,9 @@ export struct LobbyWorkshopPage {
     if (this.lightboxAction === 'download') {
       this.workshopAction(session.resourceDownload(this.lightboxHash) as number, '下载失败');
     } else if (this.lightboxAction === 'apply') {
-      this.workshopAction(session.resourceApply(this.wsSlot, this.lightboxEntryId) as number, '应用失败');
+      this.workshopAction(session.resourceApply(this.wsSlot, this.lightboxEntryId) as number, '应用失败', true);
     } else if (this.lightboxAction === 'rollback') {
-      this.workshopAction(session.resourceClearActive(this.wsSlot) as number, '恢复默认失败');
+      this.workshopAction(session.resourceClearActive(this.wsSlot) as number, '恢复默认失败', true);
     }
   }
 
@@ -428,6 +517,44 @@ export struct LobbyWorkshopPage {
           }, (slot: WsSlotInfo) => slot.folder)
         }
         .width('100%')
+        if (this.liveSession) {
+          LobbySectionHeader({ title: '音效包' })
+          Column({ space: 8 }) {
+            Row({ space: 8 }) {
+              Text(this.wsSoundActive ? '自定义音效包' : '默认')
+                .fontFamily(lobbyFont(this.useMisans))
+                .fontSize(16)
+                .fontColor($r('sys.color.ohos_id_color_text_primary'))
+                .layoutWeight(1)
+              Button('导入音效 ZIP', { buttonStyle: ButtonStyleMode.NORMAL })
+                .height(TOKEN_TOUCH_TARGET)
+                .fontColor($r('sys.color.ohos_id_color_text_primary'))
+                .onClick(() => {
+                  void this.importSoundPack();
+                })
+              if (this.wsSoundActive) {
+                Button('恢复默认', { buttonStyle: ButtonStyleMode.TEXTUAL })
+                  .height(TOKEN_TOUCH_TARGET)
+                  .fontColor(accentHexFor(this.accentIndex))
+                  .onClick(() => {
+                    this.applySoundStatus(session.soundPackClear() as number, '恢复默认失败');
+                  })
+              }
+            }
+            .width('100%')
+            if (this.wsSoundError.length > 0) {
+              Text(this.wsSoundError)
+                .fontFamily(lobbyFont(this.useMisans))
+                .fontSize(13)
+                .fontColor($r('sys.color.ohos_id_color_alert'))
+                .width('100%')
+            }
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+          .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
+          .borderRadius(TOKEN_CARD_RADIUS)
+        }
         LobbySectionHeader({ title: '本地资源库' })
         if (this.wsLocal.length === 0) {
           Row() {
@@ -466,19 +593,36 @@ export struct LobbyWorkshopPage {
               Button('应用', { buttonStyle: ButtonStyleMode.NORMAL })
                 .height(TOKEN_TOUCH_TARGET) .fontColor($r('sys.color.ohos_id_color_text_primary'))
                 .onClick(() => {
-                  this.workshopAction(session.resourceApply(this.wsSlot, entry.id) as number, '应用失败');
+                  this.workshopAction(session.resourceApply(this.wsSlot, entry.id) as number, '应用失败', true);
                 })
             } else {
               Button('恢复默认', { buttonStyle: ButtonStyleMode.TEXTUAL })
                 .height(TOKEN_TOUCH_TARGET) .fontColor(accentHexFor(this.accentIndex))
                 .onClick(() => {
-                  this.workshopAction(session.resourceClearActive(this.wsSlot) as number, '恢复默认失败');
+                  this.workshopAction(session.resourceClearActive(this.wsSlot) as number, '恢复默认失败', true);
                 })
             }
             Button('删除', { buttonStyle: ButtonStyleMode.TEXTUAL })
               .height(TOKEN_TOUCH_TARGET) .fontColor(accentHexFor(this.accentIndex))
               .onClick(() => {
-                this.workshopAction(session.resourceDelete(this.wsSlot, entry.id) as number, '删除失败');
+                AlertDialog.show({
+                  title: '删除资源？',
+                  message: entry.active
+                    ? `「${entry.name}」正在使用中，删除后该槽位会恢复默认资源。`
+                    : `将删除「${entry.name}」，此操作无法撤销。`,
+                  primaryButton: {
+                    value: '删除',
+                    fontColor: '#FF3B30',
+                    action: () => {
+                      this.workshopAction(session.resourceDelete(this.wsSlot, entry.id) as number, '删除失败', true);
+                    }
+                  },
+                  secondaryButton: {
+                    value: '取消',
+                    action: () => {
+                    }
+                  }
+                });
               })
           }
           .width('100%')
@@ -500,7 +644,7 @@ export struct LobbyWorkshopPage {
             .layoutWeight(1) .fontColor(accentHexFor(this.accentIndex))
             .height(44)
             .onClick(() => {
-              this.workshopAction(session.resourceClearActive(this.wsSlot) as number, '恢复默认失败');
+              this.workshopAction(session.resourceClearActive(this.wsSlot) as number, '恢复默认失败', true);
             })
         }
         .width('100%')
@@ -521,12 +665,12 @@ export struct LobbyWorkshopPage {
             }, 300);
           })
         Row({ space: 8 }) {
-          ForEach(['按名称', '按作者', '按下载量'], (label: string, sortIndex: number) => {
+          ForEach(['默认', '名称 A-Z', '名称 Z-A', '作者', '下载量'], (label: string, sortIndex: number) => {
             Text(label)
               .fontFamily(lobbyFont(this.useMisans))
-              .fontSize(12)
+              .fontSize(11)
               .fontColor(this.wsSort === sortIndex ? $r('sys.color.ohos_id_color_text_primary_contrary') : $r('sys.color.ohos_id_color_text_primary'))
-              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+              .padding({ left: 8, right: 8, top: 6, bottom: 6 })
               .backgroundColor(this.wsSort === sortIndex ? accentHexFor(this.accentIndex) : $r('sys.color.ohos_id_color_component_normal'))
               .borderRadius(16)
               .onClick(() => {

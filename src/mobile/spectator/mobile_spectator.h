@@ -58,7 +58,7 @@ class CQmMobileSpectator : public CComponent
 	std::optional<IInput::CTouchFinger> m_IslandFinger;
 	// 上一帧按文字量出来的岛体矩形：宽度自适应，两侧不留空白。
 	CUIRect m_IslandRect{};
-#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 	// 回放控制条（三端共用同一套语义）：暂停/倍速/进度/±5 秒/选人与关闭。
 	struct SQmDemoBarLayout
 	{
@@ -110,9 +110,7 @@ class CQmMobileSpectator : public CComponent
 	void PerformAction(int Action);
 	// 原生浮层动作只在这里消费，保证 Client()/GameClient() 始终在游戏线程访问。
 	void ProcessMenuActions();
-#if defined(CONF_PLATFORM_ANDROID)
 	void ProcessResourceReload();
-#endif
 	// 原生 demo 控制条动作同样只在游戏线程消费。
 	void ProcessDemoActions();
 	void UpdateMobileDemoSnapshot();

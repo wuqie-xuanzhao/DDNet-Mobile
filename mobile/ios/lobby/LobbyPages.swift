@@ -154,6 +154,8 @@ struct DemoLibrary: View {
     @State private var files: [Folder: [URL]] = [:]
     @State private var importing = false
     @State private var error: String?
+    @State private var pendingDelete: URL?
+    @State private var confirmClearAuto = false
     private let demoType = UTType(filenameExtension: "demo") ?? .data
 
     var body: some View {
@@ -161,12 +163,19 @@ struct DemoLibrary: View {
             ForEach(Folder.allCases, id: \.self) { folder in
                 if let recordings = files[folder], !recordings.isEmpty {
                     Section(folder.rawValue) {
+                        if folder == .automatic {
+                            Button("清理自动录制", role: .destructive) {
+                                confirmClearAuto = true
+                            }
+                            .disabled((files[.automatic] ?? []).isEmpty)
+                        }
                         ForEach(recordings, id: \.self) { file in
                             Button(file.deletingPathExtension().lastPathComponent, systemImage: "play.circle") {
                                 session.start(demo: file)
                             }
                             .contextMenu {
                                 ShareLink(item: file) { Label("导出回放", systemImage: "square.and.arrow.up") }
+                                Button("删除回放", role: .destructive) { pendingDelete = file }
                             }
                         }
                     }
@@ -185,6 +194,11 @@ struct DemoLibrary: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [demoType]) { result in
             do {
                 let source = try result.get()
+                if let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                   size > 512 * 1024 * 1024 {
+                    error = "回放文件超过 512 MiB。"
+                    return
+                }
                 let accessing = source.startAccessingSecurityScopedResource()
                 defer { if accessing { source.stopAccessingSecurityScopedResource() } }
                 let handle = try FileHandle(forReadingFrom: source)
@@ -216,6 +230,32 @@ struct DemoLibrary: View {
         .alert("无法导入回放", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好", role: .cancel) {}
         } message: { Text(error ?? "") }
+        .alert("清理自动录制回放？", isPresented: $confirmClearAuto) {
+            Button("清理", role: .destructive) {
+                for file in files[.automatic] ?? [] {
+                    try? FileManager.default.removeItem(at: file)
+                }
+                refresh()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将删除全部自动录制的 Demo 文件，此操作无法恢复。手动录制与精彩回放不受影响。")
+        }
+        .alert("删除回放？", isPresented: Binding(
+            get: { pendingDelete != nil },
+            set: { if !$0 { pendingDelete = nil } }
+        )) {
+            Button("删除", role: .destructive) {
+                if let target = pendingDelete {
+                    try? FileManager.default.removeItem(at: target)
+                    refresh()
+                }
+                pendingDelete = nil
+            }
+            Button("取消", role: .cancel) { pendingDelete = nil }
+        } message: {
+            Text("将删除「\(pendingDelete?.deletingPathExtension().lastPathComponent ?? "")」，此操作无法恢复。")
+        }
     }
 
     private func directory() throws -> URL {
@@ -291,6 +331,8 @@ struct FriendList: View {
     @AppStorage("friends") private var saved = ""
     @AppStorage("pinnedFriends") private var savedPins = ""
     @AppStorage("friendLastSeen") private var savedLastSeen = Data()
+    @AppStorage("recentServers") private var recentData = Data()
+    @State private var confirmClear = false
     @State private var lastSeen: [String: LastSeen] = [:]
     @State private var presence = Presence.all
     @State private var search = ""
@@ -414,9 +456,32 @@ struct FriendList: View {
                 showAddFriend = true
             }
             .labelStyle(.iconOnly)
+            Menu {
+                Button(role: .destructive) { confirmClear = true } label: {
+                    Label("清除全部好友", systemImage: "trash")
+                }
+                .disabled(friends.isEmpty)
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .accessibilityLabel("更多操作")
         }
         .sheet(isPresented: $showAddFriend) {
-            FriendSearchView(saved: $saved, servers: servers)
+            FriendSearchView(saved: $saved, servers: servers, onFollow: { server, client in
+                recordRecent(server, friend: client.name)
+                session.start(server: server.id, followName: client.name, followClan: client.clan)
+            })
+        }
+        .alert("清除全部好友？", isPresented: $confirmClear) {
+            Button("清除", role: .destructive) {
+                saved = ""
+                savedPins = ""
+                lastSeen = [:]
+                savedLastSeen = Data()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将移除当前列表中的全部 \(friends.count) 位好友，此操作无法撤销。")
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
             importFriends(from: result)
@@ -589,8 +654,20 @@ struct FriendList: View {
         }
     }
 
+    private func recordRecent(_ server: Server, friend: String) {
+        guard let normalized = normalizeServerAddress(server.pingAddress) else { return }
+        var items = [ServerBookmark(address: normalized, name: server.name.isEmpty ? normalized : server.name)]
+        items += parseServerBookmarks(recentData).filter {
+            serverBookmarkKey($0.address) != serverBookmarkKey(normalized)
+        }
+        if let encoded = try? JSONEncoder().encode(Array(items.prefix(30))) {
+            recentData = encoded
+        }
+    }
+
     private func serverLink(_ server: Server, friend: String, client: ServerClient?) -> some View {
         Button {
+            recordRecent(server, friend: friend)
             session.start(server: server.id, followName: friend, followClan: client?.clan ?? "")
         } label: {
             HStack {

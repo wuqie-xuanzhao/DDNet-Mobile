@@ -233,10 +233,11 @@ namespace qm_spectator_api
 		}
 	}
 
-	// Wire ids 17 (drag smooth 0..100) and 18 (drag speed 50..300) live in
-	// engine config, not the snapshot; shells read them into their session
-	// struct (-1 = unset, keep the engine default).
-	inline void ReadDragOptionsWire(const int32_t *pWords, size_t NumWords, int32_t *pSmooth, int32_t *pSpeed)
+	// Wire ids 17 (drag smooth 0..100), 18 (drag speed 50..300) and 19
+	// (panel opacity 30..100) live in engine config, not the snapshot; shells
+	// read them into their session struct (-1 = unset, keep the engine default).
+	inline void ReadDragOptionsWire(const int32_t *pWords, size_t NumWords, int32_t *pSmooth, int32_t *pSpeed,
+		int32_t *pPanelOpacity = nullptr)
 	{
 		if(pSmooth != nullptr)
 		{
@@ -245,6 +246,10 @@ namespace qm_spectator_api
 		if(pSpeed != nullptr)
 		{
 			*pSpeed = -1;
+		}
+		if(pPanelOpacity != nullptr)
+		{
+			*pPanelOpacity = -1;
 		}
 		if(pWords == nullptr || NumWords < 1 || NumWords % 2 == 0 || pWords[0] != 1)
 		{
@@ -259,6 +264,10 @@ namespace qm_spectator_api
 			else if(pWords[i] == 18 && pSpeed != nullptr)
 			{
 				*pSpeed = std::clamp(pWords[i + 1], 50, 300);
+			}
+			else if(pWords[i] == 19 && pPanelOpacity != nullptr)
+			{
+				*pPanelOpacity = std::clamp(pWords[i + 1], 30, 100);
 			}
 		}
 	}

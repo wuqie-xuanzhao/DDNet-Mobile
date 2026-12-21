@@ -183,6 +183,7 @@ static void ApplyMobileSettings(const QmSpectatorSettingsSnapshot &Settings, EMo
 	}
 	g_Config.m_GfxVsync = Settings.vsync != 0;
 	g_Config.m_ClSpectateHideTouchControls = Settings.hide_hud != 0;
+	g_Config.m_ClSpectateOnJoin = Settings.auto_spectate != 0;
 	const int FrameRate = std::clamp(Settings.frame_rate, 0, 1000);
 	switch(FrameRateMode)
 	{
@@ -3507,6 +3508,13 @@ void CClient::Run()
 			str_copy(g_Config.m_ClAssetsEntities, m_pStorage->FileExists("assets/entities/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
 			str_copy(g_Config.m_ClBackgroundEntities, m_pStorage->FileExists("maps/mobile_entity_bg.map", IStorage::TYPE_SAVE) ? "mobile_entity_bg" : "");
 			g_Config.m_ClSpectateOnJoin = Session.m_Settings.auto_spectate != 0 || !Session.m_FollowName.empty();
+			g_Config.m_SndNonactiveMute = 1;
+			if(Session.m_DragSmooth >= 0)
+				g_Config.m_QmMobileDragSmooth = std::clamp(Session.m_DragSmooth, 0, 100);
+			if(Session.m_DragSpeed >= 0)
+				g_Config.m_QmMobileDragSpeed = std::clamp(Session.m_DragSpeed, 50, 300);
+			if(Session.m_PanelOpacity >= 0)
+				g_Config.m_QmPanelOpacity = std::clamp(Session.m_PanelOpacity, 30, 100);
 			str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
 			if(!Session.m_Demo.empty())
 				HandleDemoPath(Session.m_Demo.c_str());
@@ -5416,7 +5424,7 @@ int main(int argc, const char **argv)
 	ApplyMobileSettings(Session.m_Settings, EMobileFrameRateMode::Android);
 	if(g_Config.m_Logfile[0] == '\0')
 		str_copy(g_Config.m_Logfile, "log.txt");
-	g_Config.m_ClSpectateOnJoin = 1;
+	g_Config.m_ClSpectateOnJoin = Session.m_Settings.auto_spectate != 0 || !Session.m_FollowName.empty();
 	g_Config.m_SndNonactiveMute = 1;
 	str_copy(g_Config.m_ClAssetGame, pStorage->FileExists("assets/game/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
 	str_copy(g_Config.m_ClAssetHud, pStorage->FileExists("assets/hud/mobile.png", IStorage::TYPE_SAVE) ? "mobile" : "default");
@@ -5455,7 +5463,10 @@ int main(int argc, const char **argv)
 		g_Config.m_QmMobileDragSmooth = std::clamp(Session.m_DragSmooth, 0, 100);
 	if(Session.m_DragSpeed >= 0)
 		g_Config.m_QmMobileDragSpeed = std::clamp(Session.m_DragSpeed, 50, 300);
+	if(Session.m_PanelOpacity >= 0)
+		g_Config.m_QmPanelOpacity = std::clamp(Session.m_PanelOpacity, 30, 100);
 	g_Config.m_ClSpectateOnJoin = Session.m_Settings.auto_spectate != 0 || !Session.m_FollowName.empty();
+	g_Config.m_SndNonactiveMute = 1;
 	str_copy(g_Config.m_ClSpectateFollow, Session.m_FollowName.c_str());
 	if(!Session.m_Demo.empty())
 		pClient->HandleDemoPath(Session.m_Demo.c_str());

@@ -63,6 +63,7 @@ private struct SpectatorOverlayView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var settingsOpen = false
     @State private var rconOpen = false
+    @State private var workshopOpen = false
     @State private var hideHud = false
     @State private var vsync = false
     @State private var quickFps = false
@@ -70,9 +71,16 @@ private struct SpectatorOverlayView: View {
     @State private var quickChat = true
     @State private var quickZen = false
     @State private var quickCrosshair = true
+    @State private var panelOpacity = 70
 
     private let serverAddress: String
     private let serverInfo: String
+
+    private var sharedLiveModel: RconModel? {
+        guard let model = LiveRconShare.shared.model, model.authenticated,
+              RconModel.normalize(model.address) == RconModel.normalize(serverAddress) else { return nil }
+        return model
+    }
 
     init(close: @escaping () -> Void) {
         self.close = close
@@ -96,6 +104,7 @@ private struct SpectatorOverlayView: View {
         _quickChat = State(initialValue: quick & 4 != 0)
         _quickZen = State(initialValue: quick & 8 != 0)
         _quickCrosshair = State(initialValue: quick & 64 != 0)
+        _panelOpacity = State(initialValue: Int(DDNetIosPanelOpacity()))
         let screen = ProcessInfo.processInfo.environment["QM_TEST_SCREEN"]
         _settingsOpen = State(initialValue: screen == "settings")
         _rconOpen = State(initialValue: screen == "rcon")
@@ -113,7 +122,10 @@ private struct SpectatorOverlayView: View {
         .preferredColorScheme(.dark)
         .sheet(isPresented: $settingsOpen) { settings }
         .sheet(isPresented: $rconOpen) {
-            RconView(initialAddress: serverAddress) { rconOpen = false }
+            RconView(initialAddress: serverAddress, sharedModel: sharedLiveModel) { rconOpen = false }
+        }
+        .sheet(isPresented: $workshopOpen) {
+            NavigationStack { LobbyWorkshop(liveSession: true) }
         }
     }
 
@@ -160,6 +172,7 @@ private struct SpectatorOverlayView: View {
                        supporting: serverAddress.isEmpty ? "回放或离线时没有可用的服务器地址" : serverAddress) {
                 rconOpen = true
             }
+            menuButton("资源与工坊") { workshopOpen = true }
             menuButton("观战设置") { settingsOpen = true }
             if !serverInfo.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -191,6 +204,22 @@ private struct SpectatorOverlayView: View {
                         .onChange(of: hideHud) { _, _ in DDNetIosMenuAction(3) }
                     Toggle("垂直同步", isOn: $vsync)
                         .onChange(of: vsync) { _, _ in DDNetIosMenuAction(4) }
+                    HStack {
+                        Text("面板不透明度")
+                        Slider(value: Binding(
+                            get: { Double(panelOpacity) },
+                            set: { value in
+                                let rounded = Int(value.rounded())
+                                if rounded != panelOpacity {
+                                    panelOpacity = rounded
+                                    DDNetIosSetPanelOpacity(Int32(rounded))
+                                }
+                            }
+                        ), in: 30...100, step: 1)
+                        Text("\(panelOpacity)%")
+                            .frame(width: 40, alignment: .trailing)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Section("快捷设置") {
                     Toggle("显示 FPS", isOn: $quickFps)

@@ -24,6 +24,11 @@ void DDNetIosMenuAction(int Action);
 /* 三端通用横屏快捷设置位掩码（1 FPS / 2 静音 / 4 聊天 / 8 禅模式 / 16 隐藏 HUD / 32 垂直同步）。 */
 int DDNetIosQuickSettingsSnapshot(void);
 void DDNetIosSetQuickSetting(int Flag, int Enabled);
+int DDNetIosPanelOpacity(void);
+void DDNetIosSetPanelOpacity(int Percent);
+long long DDNetIosRequestResourceReload(int Action);
+int DDNetIosResourceReloadResult(long long Request);
+int DDNetIosCancelResourceReload(long long Request);
 /* 一次取全菜单状态：地址填入缓冲，HUD/垂直同步经出参返回。 */
 int DDNetIosMenuSnapshot(char *pAddress, int AddressCapacity, int *pHideHud, int *pVsync, char *pInfo, int InfoCapacity);
 /* Thread-safe loading snapshot for the native connection watchdog. */

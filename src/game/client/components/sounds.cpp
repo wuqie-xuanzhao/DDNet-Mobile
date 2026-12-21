@@ -10,7 +10,7 @@
 #include <engine/engine.h>
 #include <engine/shared/config.h>
 #include <engine/sound.h>
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 #include <base/io.h>
 
 #include <engine/storage.h>
@@ -28,14 +28,14 @@
 #include <game/localization.h>
 
 CSoundLoading::CSoundLoading(CGameClient *pGameClient, bool Render
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 	,
 	bool StageForReload
 #endif
 	) :
 	m_pGameClient(pGameClient),
 	m_Render(Render)
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 	,
 	m_StageForReload(StageForReload)
 #endif
@@ -45,7 +45,7 @@ CSoundLoading::CSoundLoading(CGameClient *pGameClient, bool Render
 
 void CSoundLoading::Run()
 {
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 	char aPack[37] = "";
 	IOHANDLE Selection = m_pGameClient->Storage()->OpenFile("assets/mobile-audio/active", IOFLAG_READ, IStorage::TYPE_SAVE);
 	if(Selection)
@@ -68,7 +68,7 @@ void CSoundLoading::Run()
 
 			const char *pFilename = g_pData->m_aSounds[s].m_aSounds[i].m_pFilename;
 			int Id = -1;
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 			if(aPack[0] && str_startswith(pFilename, "audio/"))
 			{
 				char aPath[256];
@@ -84,7 +84,7 @@ void CSoundLoading::Run()
 			if(Id < 0)
 				Id = m_pGameClient->Sound()->LoadWV(pFilename);
 			auto &Sample = g_pData->m_aSounds[s].m_aSounds[i];
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 			if(m_StageForReload)
 			{
 				if(Id < 0)
@@ -102,12 +102,12 @@ void CSoundLoading::Run()
 		if(m_Render)
 			m_pGameClient->m_Menus.RenderLoading(pLoadingCaption, pLoadingContent, 1);
 	}
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 	m_Staged = m_StageForReload;
 #endif
 }
 
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 bool CSoundLoading::FinishStagedSamples(bool Commit)
 {
 	const bool Applied = Commit && m_Staged;
@@ -236,7 +236,7 @@ void CSounds::OnRender()
 			return;
 	}
 
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 	if(m_pReloadJob && m_pReloadJob->State() == IJob::STATE_DONE)
 	{
 		const bool Applied = m_pReloadJob->FinishStagedSamples(QmMobileBeginResourceCommit(m_ReloadRequest));

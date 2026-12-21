@@ -19,7 +19,7 @@ class CSoundLoading : public IJob
 {
 	CGameClient *m_pGameClient;
 	bool m_Render;
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 	bool m_StageForReload;
 	bool m_Staged = false;
 	std::vector<std::pair<CDataSound *, int>> m_vStagedSamples;
@@ -27,13 +27,13 @@ class CSoundLoading : public IJob
 
 public:
 	CSoundLoading(CGameClient *pGameClient, bool Render
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 		,
 		bool StageForReload = false
 #endif
 	);
 	void Run() override;
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 	bool FinishStagedSamples(bool Commit);
 #endif
 };
@@ -55,7 +55,7 @@ class CSounds : public CComponent
 	int64_t m_QueueWaitTime;
 	std::shared_ptr<CSoundLoading> m_pSoundJob;
 	bool m_WaitForSoundJob;
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 	int64_t m_ReloadRequest = 0;
 	std::shared_ptr<CSoundLoading> m_pReloadJob;
 #endif
@@ -84,7 +84,7 @@ public:
 	void OnReset() override;
 	void OnStateChange(int NewState, int OldState) override;
 	void OnRender() override;
-#if defined(CONF_PLATFORM_ANDROID)
+#if defined(CONF_PLATFORM_ANDROID) || defined(CONF_PLATFORM_HARMONYOS) || defined(CONF_PLATFORM_IOS)
 	void RequestReload(int64_t Request);
 #endif
 

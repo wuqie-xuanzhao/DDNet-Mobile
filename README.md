@@ -84,7 +84,7 @@ scripts/                构建与验收脚本
 - [x] 横屏增强：单指拖动、双指缩放、聊天框滚动、快捷浮层（FPS/静音/聊天/禅模式）、观战与回放常亮。
 - [ ] 全横屏 SafeArea：挖孔与底部手势条的最终真机验收。
 - [x] 更新：三端均检查 GitHub Releases；Android 应用内下载整包、SHA-256 校验并交给系统安装，HarmonyOS/iOS 打开发布页获取安装包。
-- [ ] 0.4 正式发布验收：Android/HarmonyOS/iOS 发行签名、真机覆盖安装与三端关键路径验收。
+- [ ] 0.4 正式发布验收：Android 签名 APK、HarmonyOS/iOS 未签名包（用户自行签名）、真机覆盖安装与三端关键路径验收。
 - [x] 架构收尾：服务器列表、社区汇总、玩家明细、好友匹配、在线玩家搜索、地址归一化与工坊目录查询迁入统一 C ABI v6，删除三端重复业务代码。
 
 详细 TODO、外部接口与参考实现见 `AGENTS.md`。
@@ -110,13 +110,15 @@ $env:JAVA_HOME='D:\DevEco Studio\jbr'
 .\scripts\harmony\build_hap_ps.ps1 -BuildMode debug
 ```
 
-Release 签名通过 `HARMONY_STORE_FILE`、`HARMONY_STORE_PASSWORD`、`HARMONY_KEY_ALIAS`、`HARMONY_CERT_FILE`、`HARMONY_PROFILE_FILE` 注入。
+Release 签名通过 `HARMONY_STORE_FILE`、`HARMONY_STORE_PASSWORD`、`HARMONY_KEY_ALIAS`、`HARMONY_CERT_FILE`、`HARMONY_PROFILE_FILE` 注入；不提供时构建未签名 HAP，第三方侧载需自行用华为开发者证书与 profile 重签。
 
 ### iOS（macOS）
 
 ```sh
 scripts/ios/cmake_ios.sh <device|sim-arm64|sim-x86_64> <App> <bundle-id> <Debug|Release> <build-dir>
 ```
+
+未提供签名配置时产出未签名 App；Release workflow 未配置 iOS 签名 secrets 时发布 `DDNet-mobile-ios-unsigned.ipa`，第三方侧载需自行用 Apple 证书与 provisioning profile 重签。
 
 ## 许可与致谢
 

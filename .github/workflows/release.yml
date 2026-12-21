@@ -153,15 +153,6 @@ jobs:
       - name: Build HAP
         shell: pwsh
         run: |
-          $formal = $false
-          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^v(\d+)\.(\d+)(\.\d+)?$') {
-            $major = [int]$Matches[1]
-            $minor = [int]$Matches[2]
-            $formal = $major -gt 0 -or ($major -eq 0 -and $minor -ge 4)
-          }
-          if ($formal -and $env:HAS_HARMONY_SIGNING -ne 'true') {
-            throw "HarmonyOS signing secrets are required for 0.4+ formal releases."
-          }
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME.StartsWith('v')) {
             $versionName = $env:GITHUB_REF_NAME.Substring(1)
             $env:DDNET_VERSION_NAME = $versionName
@@ -170,6 +161,7 @@ jobs:
           $arguments = @{ BuildMode = 'release' }
           if ($env:HAS_HARMONY_SIGNING -ne 'true') {
             $arguments.SkipSigning = $true
+            Write-Warning 'No HarmonyOS signing secrets configured; producing an unsigned HAP for third-party self-signing.'
           }
           .\scripts\harmony\build_hap_ps.ps1 @arguments -CMakePath $env:DDNET_CMAKE_PATH
 
@@ -223,14 +215,6 @@ jobs:
           DDNET_VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || '0.4.0' }}
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF_TYPE:-}" == tag && "${GITHUB_REF_NAME:-}" =~ ^v([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]]; then
-            major="${BASH_REMATCH[1]}"
-            minor="${BASH_REMATCH[2]}"
-            if { [ "$major" -gt 0 ] || { [ "$major" -eq 0 ] && [ "$minor" -ge 4 ]; }; } && [ "${HAS_IOS_SIGNING}" != "true" ]; then
-              echo "iOS signing secrets are required for 0.4+ formal releases."
-              exit 1
-            fi
-          fi
           bash scripts/ios/cmake_ios.sh device DDNet org.ddnet.client Release build-ios-device
 
       - name: Package IPA
@@ -289,9 +273,12 @@ jobs:
             echo "iOS build failed"
             exit 1
           fi
-          # 0.4 formal releases ship the three signed platforms together.
+          # 0.4 formal releases ship all three platforms together:
+          # Android APKs are signed by the project release keystore; HarmonyOS
+          # and iOS artifacts are unsigned when no project signing secrets are
+          # configured and are re-signed by third-party sideload users.
           # Pre-release tags (with a hyphen suffix) may still be published
-          # without the self-hosted HarmonyOS runner or iOS signing.
+          # without the self-hosted HarmonyOS runner.
           require_harmony=0
           if [[ "$tag" != *-* ]]; then
             release_version="${tag#v}"
@@ -312,8 +299,8 @@ jobs:
               echo "HarmonyOS build succeeded but DDNet-mobile-harmony.hap is missing"
               exit 1
             fi
-            if [ -f "dist/DDNet-mobile-ios-unsigned.ipa" ] || [ ! -f "dist/DDNet-mobile-ios.ipa" ]; then
-              echo "iOS signing is required for 0.4+ formal releases"
+            if [ ! -f "dist/DDNet-mobile-ios.ipa" ] && [ ! -f "dist/DDNet-mobile-ios-unsigned.ipa" ]; then
+              echo "iOS IPA artifact is missing for 0.4+ formal releases"
               exit 1
             fi
           fi
@@ -347,11 +334,11 @@ jobs:
             row 'Android armeabi-v7a' 'DDNet-mobile-armeabi-v7a.apk' 'APK'
             row 'HarmonyOS' 'DDNet-mobile-harmony.hap' 'HAP'
             row 'iOS 未签名' 'DDNet-mobile-ios-unsigned.ipa' 'IPA（需自行签名）'
-            row 'iOS' 'DDNet-mobile-ios.ipa' 'IPA'
+            row 'iOS' 'DDNet-mobile-ios.ipa' 'IPA（已签名）'
             echo
             echo 'SHA256SUMS.txt 为全部产物的校验值，普通用户无需下载。'
             echo
-            echo '> HarmonyOS/iOS 未签名或调试签名包仅用于预发行验收，需对应 profile / 自签名后安装；0.4 正式版要求三端发行签名。'
+            echo '> Android APK 使用项目 release keystore 签名；HarmonyOS/iOS 在未配置项目签名 secrets 时产出未签名包，需自行使用对应平台开发者证书与 profile 重签后安装。'
           } > notes.md
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             prerelease=()

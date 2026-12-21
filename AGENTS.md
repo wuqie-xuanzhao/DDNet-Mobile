@@ -86,7 +86,7 @@ $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
 
 ### 发布与 CI
 
-- 只有三个 workflow：`.github/workflows/check.yml`（`Check`）跑子模块守卫、clang-format、C++ 约定、语言、Python、shell、Rust 与拼写检查；`.github/workflows/build.yml`（`Build`）在 PR 与 `main` 推送时跑两个 ABI 的 debug APK，PR 改到 iOS 相关路径时额外跑 `ios-simulator`，`main` 推送总是跑；`.github/workflows/release.yml`（`Release`）在 tag 推送时跑签名 APK、`HarmonyOS`、`iOS` 与 `Publish`。通用包只在 Release 构建。0.4 正式版目标为三端统一发布；pre-release tag（带 `-` 后缀）仍允许产出未签名 HarmonyOS/iOS 包，正式 0.4 验收要求三端发行签名。
+- 只有三个 workflow：`.github/workflows/check.yml`（`Check`）跑子模块守卫、clang-format、C++ 约定、语言、Python、shell、Rust 与拼写检查；`.github/workflows/build.yml`（`Build`）在 PR 与 `main` 推送时跑两个 ABI 的 debug APK，PR 改到 iOS 相关路径时额外跑 `ios-simulator`，`main` 推送总是跑；`.github/workflows/release.yml`（`Release`）在 tag 推送时跑签名 APK、`HarmonyOS`、`iOS` 与 `Publish`。通用包只在 Release 构建。0.4 正式版目标为三端统一发布；Android APK 由 CI 项目 release keystore 签名，HarmonyOS / iOS 采用第三方侧载分发，项目未提供签名 secrets 时产出未签名 HAP / IPA，由用户自签后安装。
 - `Build` 与 `Release` 各自维护 Android 矩阵，具体构建逻辑共用 `scripts/android/build_apk_ps.ps1`；不要为共享 job 再拆第四个 workflow。
 - Android 环境安装（JDK、SDK/NDK、Vulkan、Rust target、Gradle 缓存）收在 `.github/actions/android-setup` 复合 action 里，Build 与 Release 共用，改环境只改这一处。
 - 每个 APK 在上传前都会跑 `scripts/android/verify_apk_ps.ps1`：断言 `native-code` 只含预期 ABI（通用包必须同时含 v7+v8）、`versionName` 等于 tag、签名可验证。新增 ABI 或改打包逻辑时必须同步这个断言。
@@ -94,9 +94,9 @@ $env:Path="D:\DevEco Studio\jbr\bin;$env:Path"
 - `HarmonyOS` job 仅在仓库变量 `HARMONY_CI=true` 且注册了带 `harmony` 标签的自托管 Windows runner 时运行。
 - `Android device gate` job 仅在 `ANDROID_CI=true` 且注册了带 `android` 标签的自托管 Windows runner 时运行；需设置 `ANDROID_DEVICE_SERIAL`，首行点击坐标可用 `ANDROID_GATE_ENTER_X/Y` 覆盖。它执行 `scripts/mobile/Invoke-AndroidSpectatorGate.ps1` 并上传证据。
 - `Check` 的 `Test` job 会编译 `testrunner`，其中 `src/test/mobile_spectator_test.cpp` 覆盖 C ABI 常量、地址归一化、RCON `status` 解析、服务器列表 / 社区 / 玩家明细解析、快照 JSON 和好友快照匹配；Android 壳层只测传输解码。
-- tag 构建必须提供 release 签名：`DDNET_KEYSTORE_BASE64` / `DDNET_KEYSTORE_PASSWORD` / `DDNET_KEY_ALIAS`（可选 `DDNET_KEY_PASSWORD`），缺失直接失败，不会回退 debug 签名。
-- 鸿蒙签名：`HARMONY_STORE_BASE64` / `HARMONY_STORE_PASSWORD` / `HARMONY_KEY_ALIAS` / `HARMONY_CERT_BASE64` / `HARMONY_PROFILE_BASE64`（可选 `HARMONY_KEY_PASSWORD`）；iOS 签名：`IOS_CERT_BASE64` / `IOS_CERT_PASSWORD` / `IOS_PROVISIONING_PROFILE_BASE64` / `IOS_DEVELOPMENT_TEAM`，缺失时 iOS 只产出未签名 `.app` 压缩包。
-- release 资产固定包含通用 APK 与两个 ABI 的 APK（`DDNet-mobile.apk` / `DDNet-mobile-arm64-v8a.apk` / `DDNet-mobile-armeabi-v7a.apk`），并在存在时附带 `DDNet-mobile-harmony.hap` / `DDNet-mobile-ios.ipa` 与 `SHA256SUMS.txt`；正文下载表由 `release.yml` 生成。
+- Android release/tag 构建必须提供 release 签名：`DDNET_KEYSTORE_BASE64` / `DDNET_KEYSTORE_PASSWORD` / `DDNET_KEY_ALIAS`（可选 `DDNET_KEY_PASSWORD`），缺失直接失败，不会回退 debug 签名。
+- 鸿蒙签名 `HARMONY_STORE_BASE64` / `HARMONY_STORE_PASSWORD` / `HARMONY_KEY_ALIAS` / `HARMONY_CERT_BASE64` / `HARMONY_PROFILE_BASE64`（可选 `HARMONY_KEY_PASSWORD`）与 iOS 签名 `IOS_CERT_BASE64` / `IOS_CERT_PASSWORD` / `IOS_PROVISIONING_PROFILE_BASE64` / `IOS_DEVELOPMENT_TEAM` 均为可选发行签名。缺失时按第三方侧载模式构建未签名产物：HarmonyOS 输出 `DDNet-mobile-harmony.hap`（unsigned），iOS 输出 `DDNet-mobile-ios-unsigned.ipa`；提供 iOS secrets 时输出 `DDNet-mobile-ios.ipa`。
+- release 资产固定包含通用 APK 与两个 ABI 的 APK（`DDNet-mobile.apk` / `DDNet-mobile-arm64-v8a.apk` / `DDNet-mobile-armeabi-v7a.apk`），并在存在时附带 `DDNet-mobile-harmony.hap` / `DDNet-mobile-ios.ipa`（已签名）/ `DDNet-mobile-ios-unsigned.ipa`（需自行签名）与 `SHA256SUMS.txt`；0.4+ 正式 tag 要求三端产物齐全（HarmonyOS job 必须成功，iOS 至少产出未签名或已签名 IPA）；正文下载表由 `release.yml` 生成。
 - workflow 改动后跑 `go run github.com/rhysd/actionlint/cmd/actionlint@latest .github/workflows/mobile-ci.yml`；自定义 runner 标签写在 `.github/actionlint.yaml`。
 
 ## 验证环境
@@ -213,7 +213,7 @@ iOS：
 >
 > 三端对齐基线：五页大厅（服务器/好友/回放/管理/设置）、C ABI v6 共享业务与解码、在线玩家搜索、地址归一化、工坊目录筛选排序、三端自动录制/Demo 导入、三端 RCON 与常用服务器安全存储（Android Keystore / HarmonyOS Asset Store / iOS Keychain）、三端检查 GitHub Releases。
 > 参考客户端：`E:\Coding\DDNet\QmClient`（公开仓库 `https://github.com/wxj881027/QmClient`）。更新参考 Kazumi。资源商店 ddrace.cn（有公开 API）。
-> 平台分发差异（有意保留，不算未对齐）：Android 应用内下载/校验/安装 APK，HarmonyOS/iOS 跳转发布页；系统级 `.demo` 文件关联仅 Android，另外两端使用应用内文件选择器。0.4 正式版发布前仍需完成三端发行签名与真机关键路径验收。
+> 平台分发差异（有意保留，不算未对齐）：Android 应用内下载/校验/安装 APK，HarmonyOS/iOS 跳转发布页；系统级 `.demo` 文件关联仅 Android，另外两端使用应用内文件选择器。0.4 正式版发布前仍需完成真机关键路径验收；HarmonyOS/iOS 发行包按第三方侧载自签名处理。
 
 ### 三端对齐状态（0.4）
 
@@ -223,7 +223,7 @@ iOS：
 - [x] 三端检查 GitHub Releases；Android 应用内下载校验安装，HarmonyOS/iOS 打开发布页。
 - [x] 版本统一为 `0.4.0`：Android/HarmonyOS 构建脚本、HarmonyOS `app.json5`、iOS `CFBundleShortVersionString` 均以 0.4 为默认值，tag 构建覆盖为 tag 版本。
 - [x] 已验证（0.4）：C++ `MobileSpectator.*` 30/30；Android arm64-v8a Debug 构建、JUnit、`-Lint` 与 APK 校验（versionName 0.4.0）；HarmonyOS Debug/Release 构建、平板安装、五页大厅、好友搜索、工坊搜索、RCON 保存/重启读取（Asset Store）、进入公开服观战、原生菜单/快捷设置、聊天 IME 收起/再呼出与断开回大厅；iOS 模拟器 Debug 构建、大厅启动与 0.4.0 版本。
-- [ ] 0.4 正式发布验收：Android/HarmonyOS/iOS 发行签名、真机关键路径与覆盖安装。清单见 `docs/0.4-正式发布清单.md`。
+- [ ] 0.4 正式发布验收：Android 签名 APK、HarmonyOS/iOS 未签名包与自签名安装说明、真机关键路径与覆盖安装。清单见 `docs/0.4-正式发布清单.md`。
 
 ### Android 真机反馈后续
 
@@ -337,8 +337,8 @@ iOS：
 - [x] 三端检查 GitHub Releases；Android 支持 GitHub Releases 和镜像通过系统网络下载整包更新，HarmonyOS/iOS 打开发布页获取安装包。
 - [x] Android 支持 `mirror_download_url`、SHA-256 校验、临时文件原子替换和校验后复用缓存。签名覆盖安装单列到 M7 验收。
 - [ ] 贴图/音效/皮肤走在线按需缓存更新，单独校验与清理。
-- [ ] iOS 0.4 正式签名、真机安装与 App Store / TestFlight 验收。
-- [ ] 0.4 正式版三端发行签名验收（Android / HarmonyOS / iOS）。
+- [ ] iOS 0.4 真机自签名安装验收（App Store / TestFlight 另案）。
+- [ ] 0.4 正式版发布验收（Android 签名 APK；HarmonyOS/iOS 自签名安装说明与真机验收）。
 
 ### J. 配置映射（实现时核对）
 
@@ -362,4 +362,4 @@ iOS：
 - [x] Android M7 更新通道、镜像、完整 APK 校验与安装入口。模拟器已识别 GitHub 预览版。
 - [ ] M7 发布验收：下载校验闭环、发行签名覆盖安装和真机门禁。
 - [x] HarmonyOS / iOS 0.4 架构对齐：五页大厅、C ABI v6、在线玩家搜索、地址归一化、工坊目录查询、RCON 安全存储与更新检查入口。
-- [ ] 0.4 正式发布验收：三端发行签名、真机关键路径、覆盖安装与预发布转正式。清单见 `docs/0.4-正式发布清单.md`。
+- [ ] 0.4 正式发布验收：Android 签名 APK、HarmonyOS/iOS 自签名安装说明、真机关键路径、覆盖安装与预发布转正式。清单见 `docs/0.4-正式发布清单.md`。

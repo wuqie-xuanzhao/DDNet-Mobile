@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import session from 'libmain.so';
 import { accentHexFor } from '../LobbyTheme';
+import { normalizeServerAddress } from '../LobbyLogic';
 import { RconSavedServer, RconSavedStore } from '../RconSavedStore';
 
 interface RconPlayerRow {
@@ -41,6 +42,11 @@ export struct RconAdmin {
   @StorageProp('lobbyAccent') accentIndex: number = 0;
   @StorageProp('lobbyUseMisans') useMisans: boolean = true;
   initialAddress: string = '';
+  initialPassword: string = '';
+  autoConnect: boolean = false;
+  showViewLive: boolean = false;
+  onViewLive: (address: string, password: string) => void = () => {
+  };
 
   @State private address: string = '';
   @State private password: string = '';
@@ -70,6 +76,7 @@ export struct RconAdmin {
   private timer: number = -1;
   private logScroller: Scroller = new Scroller();
   private savedStore: RconSavedStore | null = null;
+  private connectedSecret: string = '';
 
   aboutToAppear(): void {
     try {
@@ -83,9 +90,17 @@ export struct RconAdmin {
     if (this.initialAddress.length > 0) {
       this.address = this.normalizeAddress(this.initialAddress);
     }
+    if (this.initialPassword.length > 0) {
+      this.password = this.initialPassword;
+    }
     this.timer = setInterval(() => {
       this.poll();
     }, 400);
+    if (this.autoConnect && this.address.length > 0 && this.password.length > 0) {
+      setTimeout(() => {
+        this.connect();
+      }, 120);
+    }
   }
 
   aboutToDisappear(): void {
@@ -154,6 +169,11 @@ export struct RconAdmin {
     return value.replace(/\s+/g, ' ').trim().slice(0, 120);
   }
 
+  private encodeReason(raw: string): string {
+    const clean = this.sanitizeReason(raw);
+    return `"${clean.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  }
+
   private parseBounded(text: string, minimum: number, maximum: number): number | undefined {
     const value = text.trim();
     if (!/^\d+$/.test(value)) {
@@ -192,15 +212,40 @@ export struct RconAdmin {
   }
 
   private normalizeAddress(value: string): string {
-    let address = value.trim();
-    const scheme = address.indexOf('://');
-    if (scheme >= 0) {
-      address = address.substring(scheme + 3);
+    let raw = value.trim();
+    if (raw.length === 0) {
+      return '';
     }
-    while (address.endsWith('/')) {
-      address = address.substring(0, address.length - 1);
+    const schemeEnd = raw.indexOf('://');
+    let scheme = '';
+    let host = raw;
+    if (schemeEnd >= 0) {
+      scheme = raw.substring(0, schemeEnd + 3).toLowerCase();
+      host = raw.substring(schemeEnd + 3);
     }
-    return address;
+    const slash = host.search(/[/?#]/);
+    if (slash >= 0) {
+      host = host.substring(0, slash);
+    }
+    if (host.length === 0) {
+      return '';
+    }
+    if (host.indexOf(':') < 0 || host.endsWith(']')) {
+      host = `${host}:8303`;
+    }
+    if (scheme.length === 0) {
+      const normalized = normalizeServerAddress(host);
+      return normalized ?? '';
+    }
+    if (scheme === 'ddnet://' || scheme === 'udp://') {
+      const normalized = normalizeServerAddress(host);
+      return normalized ?? '';
+    }
+    if (scheme === 'tw-0.6+udp://' || scheme === 'tw-0.7+udp://') {
+      const normalized = normalizeServerAddress(`${scheme}${host}`);
+      return normalized ?? '';
+    }
+    return '';
   }
 
   private stateColor(): Resource | string {
@@ -284,6 +329,7 @@ export struct RconAdmin {
       return;
     }
     this.busy = true;
+    this.connectedSecret = this.password;
     this.authenticated = false;
     this.players = [];
     this.playersComplete = false;
@@ -350,6 +396,7 @@ export struct RconAdmin {
         if (snapshot.state === STATE_AUTH_FAILED || snapshot.state === STATE_FAILED ||
           snapshot.state === STATE_TIMEOUT) {
           this.busy = false;
+          this.connectedSecret = '';
           if (this.lastError.length === 0) {
             this.lastError = this.failureFallback();
           }
@@ -357,6 +404,7 @@ export struct RconAdmin {
           if (previousAuthenticated || (this.busy && this.joinStartedAt > 0 &&
             Date.now() - this.joinStartedAt > 2000)) {
             this.busy = false;
+            this.connectedSecret = '';
             this.joinStartedAt = 0;
             this.stateCode = STATE_DISCONNECTED;
             if (this.lastError.length === 0) {
@@ -390,6 +438,7 @@ export struct RconAdmin {
     this.stateCode = nextState;
     this.busy = false;
     this.authenticated = false;
+    this.connectedSecret = '';
     this.joinStartedAt = 0;
     if (this.lastError.length === 0) {
       this.lastError = fallback;
@@ -432,6 +481,7 @@ export struct RconAdmin {
     }
     this.authenticated = false;
     this.busy = false;
+    this.connectedSecret = '';
     this.players = [];
     this.playersComplete = false;
     this.stateCode = STATE_IDLE;
@@ -504,7 +554,7 @@ export struct RconAdmin {
     if (this.selected === null) {
       return;
     }
-    const reason = this.sanitizeReason(this.playerReason) || '管理员移出';
+    const reason = this.encodeReason(this.playerReason || '管理员移出');
     this.runPlayerAction(`kick ${this.selected.id} ${reason}`,
       `已发送踢出命令：${this.selected.name}`);
   }
@@ -518,7 +568,7 @@ export struct RconAdmin {
       this.actionError = '封禁时长需为 0–525600 分钟（0 表示永久）。';
       return;
     }
-    const reason = this.sanitizeReason(this.playerReason) || '违反服务器规则';
+    const reason = this.encodeReason(this.playerReason || '违反服务器规则');
     this.runPlayerAction(`ban ${this.selected.id} ${minutes} ${reason}`,
       `已发送封禁命令：${this.selected.name}`);
   }
@@ -532,7 +582,7 @@ export struct RconAdmin {
       this.actionError = '禁言时长需为 1–86400 秒。';
       return;
     }
-    const reason = this.sanitizeReason(this.playerReason) || '违反服务器规则';
+    const reason = this.encodeReason(this.playerReason || '违反服务器规则');
     this.runPlayerAction(`muteid ${this.selected.id} ${seconds} ${reason}`,
       `已发送禁言命令：${this.selected.name}`);
   }
@@ -909,6 +959,18 @@ export struct RconAdmin {
   build() {
     Column({ space: 12 }) {
       this.statusCard()
+      if (this.authenticated && this.showViewLive) {
+        Button('查看实时画面')
+          .width('100%')
+          .height(44)
+          .backgroundColor(accentHexFor(this.accentIndex))
+          .onClick(() => {
+            const address = this.normalizeAddress(this.address);
+            if (address.length > 0) {
+              this.onViewLive(address, this.connectedSecret);
+            }
+          })
+      }
       if (!this.authenticated) {
         this.connectForm()
       } else {
@@ -945,11 +1007,22 @@ export struct RconAdmin {
         .layoutWeight(1)
         .scrollBar(BarState.Off)
         Column({ space: 6 }) {
-          Text('服务器输出')
-            .fontFamily((this.useMisans ? 'MiSans' : ''))
-            .fontSize(12)
-            .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-            .width('100%')
+          Row({ space: 8 }) {
+            Text('服务器输出')
+              .fontFamily((this.useMisans ? 'MiSans' : ''))
+              .fontSize(12)
+              .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+              .layoutWeight(1)
+            Button('清空', { buttonStyle: ButtonStyleMode.TEXTUAL })
+              .height(30)
+              .fontSize(12)
+              .fontColor(accentHexFor(this.accentIndex))
+              .enabled(this.logs.length > 0)
+              .onClick(() => {
+                this.logs = [];
+              })
+          }
+          .width('100%')
           Scroll(this.logScroller) {
             Column({ space: 2 }) {
               if (this.logs.length === 0) {
