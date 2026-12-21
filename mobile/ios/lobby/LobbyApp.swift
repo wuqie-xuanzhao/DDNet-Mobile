@@ -1555,7 +1555,6 @@ private func lobbyDirectSession() -> URLSession {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.connectionProxyDictionary = [
         kCFNetworkProxiesHTTPEnable as String: false,
-        kCFNetworkProxiesHTTPSEnable as String: false,
     ]
     return URLSession(configuration: configuration)
 }
@@ -1566,9 +1565,6 @@ private func lobbyManualProxySession(_ endpoint: LobbyProxyEndpoint) -> URLSessi
         kCFNetworkProxiesHTTPEnable as String: true,
         kCFNetworkProxiesHTTPProxy as String: endpoint.host,
         kCFNetworkProxiesHTTPPort as String: endpoint.port,
-        kCFNetworkProxiesHTTPSEnable as String: true,
-        kCFNetworkProxiesHTTPSProxy as String: endpoint.host,
-        kCFNetworkProxiesHTTPSPort as String: endpoint.port,
     ]
     return URLSession(configuration: configuration)
 }
@@ -1584,8 +1580,7 @@ private func lobbySystemProxy() -> LobbyProxyEndpoint? {
               port.intValue > 0, port.intValue <= 65535 else { return nil }
         return LobbyProxyEndpoint(host: host.trimmingCharacters(in: .whitespacesAndNewlines), port: port.intValue)
     }
-    return endpoint(kCFNetworkProxiesHTTPSEnable, kCFNetworkProxiesHTTPSProxy, kCFNetworkProxiesHTTPSPort)
-        ?? endpoint(kCFNetworkProxiesHTTPEnable, kCFNetworkProxiesHTTPProxy, kCFNetworkProxiesHTTPPort)
+    return endpoint(kCFNetworkProxiesHTTPEnable, kCFNetworkProxiesHTTPProxy, kCFNetworkProxiesHTTPPort)
 }
 
 private func describeLobbyProxy(autoProxy: Bool, manualRaw: String) -> String {
