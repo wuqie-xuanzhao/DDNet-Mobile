@@ -110,7 +110,7 @@ $env:JAVA_HOME='D:\DevEco Studio\jbr'
 .\scripts\harmony\build_hap_ps.ps1 -BuildMode debug
 ```
 
-Release 签名通过 `HARMONY_STORE_FILE`、`HARMONY_STORE_PASSWORD`、`HARMONY_KEY_ALIAS`、`HARMONY_CERT_FILE`、`HARMONY_PROFILE_FILE` 注入；签名产物为 `build-harmony/DDNet-mobile-harmony.hap`，未提供时构建未签名 `build-harmony/DDNet-mobile-harmony-unsigned.hap`，第三方侧载需自行用华为开发者证书与 profile 重签。
+默认不配置项目签名，Release 构建未签名 `build-harmony/DDNet-mobile-harmony-unsigned.hap`，第三方侧载需自行用华为开发者证书与 profile 签名后安装；配置 `HARMONY_STORE_FILE`、`HARMONY_STORE_PASSWORD`、`HARMONY_KEY_ALIAS`、`HARMONY_CERT_FILE`、`HARMONY_PROFILE_FILE` 时产出已签名 `build-harmony/DDNet-mobile-harmony.hap`（仅 Profile 设备列表内设备可装）。
 
 ### iOS（macOS）
 

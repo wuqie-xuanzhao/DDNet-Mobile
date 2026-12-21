@@ -340,8 +340,8 @@ jobs:
             echo 'SHA256SUMS.txt 为全部产物的校验值，普通用户无需下载。'
             echo
             echo '> Android APK 使用项目 release keystore 签名，可直接覆盖升级。'
-            echo '> HarmonyOS 已签名 HAP 使用项目签名，仅当你的设备 UDID 已列入该项目 Profile（调试 Profile 或指定设备发布 Profile）时才能通过 hdc / 系统安装器安装；调试证书有效期 180 天（未实名 14 天），指定设备发布版本 90 天后需更新重装。签名过期或设备不在列表时，可等待项目重新打包，或用未签名 HAP 与源码自行签名（换签名需先卸载，本机数据会清空）。'
-            echo '> HarmonyOS 未签名 HAP 与 iOS 未签名 IPA 需自行使用对应平台开发者证书与 profile 签名后安装；iOS 已签名 IPA 为 Apple Development 签名，需匹配的描述文件与设备。'
+            echo '> HarmonyOS 未签名 HAP 需自行用华为开发者证书与 profile（调试 Profile 或指定设备发布 Profile，需列出自己设备的 UDID）签名后安装；iOS 未签名 IPA 需用 Apple 证书与 provisioning profile 重签后安装。'
+            echo '> 已签名的 HarmonyOS / iOS 包如存在，均为项目签名：HarmonyOS 仅 Profile 设备列表内的设备可安装（调试证书 180 天 / 未实名 14 天，指定设备发布版本 90 天后需更新重装），iOS 为 Apple Development 签名；换签名需先卸载并清空本机数据。'
           } > notes.md
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             prerelease=()
