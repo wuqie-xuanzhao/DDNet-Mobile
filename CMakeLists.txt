@@ -214,6 +214,10 @@ set(SERVER_EXECUTABLE DDNet-Server CACHE STRING "Name of the built server execut
 set(CLIENT_EXECUTABLE DDNet CACHE STRING "Name of the build client executable")
 set(IOS_BUNDLE_IDENTIFIER "org.ddnet.mobile" CACHE STRING "iOS bundle identifier")
 set(DDNET_MOBILE_VERSION "0.4.1" CACHE STRING "Mobile release version shown in the iOS bundle")
+set(DDNET_MOBILE_BUILD_NUMBER "" CACHE STRING "Numeric iOS bundle build number (CFBundleVersion)")
+if(DDNET_MOBILE_BUILD_NUMBER STREQUAL "")
+  set(DDNET_MOBILE_BUILD_NUMBER "${PROJECT_VERSION}")
+endif()
 
 ########################################################################
 # Compiler flags

@@ -4,6 +4,8 @@ set -e
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)"
 # shellcheck source=scripts/compile_libs/_build_common.sh
 source "${SCRIPT_DIR}/../compile_libs/_build_common.sh"
+# shellcheck source=scripts/mobile-version.sh
+source "${SCRIPT_DIR}/../mobile-version.sh"
 
 SHOW_USAGE_INFO=0
 
@@ -53,8 +55,9 @@ if [ $SHOW_USAGE_INFO == 1 ]; then
 fi
 
 MOBILE_VERSION="${DDNET_VERSION_NAME:-0.4.1}"
-MOBILE_VERSION="${MOBILE_VERSION#v}"
-log_warn "Mobile version: ${MOBILE_VERSION}"
+MOBILE_VERSION="${MOBILE_VERSION#[vV]}"
+MOBILE_BUILD_NUMBER="$(resolve_mobile_version_override "${MOBILE_VERSION}")"
+log_warn "Mobile version: ${MOBILE_VERSION} (build ${MOBILE_BUILD_NUMBER})"
 
 assert_ios_sdk_found
 
@@ -123,6 +126,7 @@ cmake \
 	-DCLIENT_EXECUTABLE="${APP_NAME}" \
 	-DIOS_BUNDLE_IDENTIFIER="${BUNDLE_ID}" \
 	-DDNET_MOBILE_VERSION="${MOBILE_VERSION}" \
+	-DDNET_MOBILE_BUILD_NUMBER="${MOBILE_BUILD_NUMBER}" \
 	-DPREFER_BUNDLED_LIBS=ON \
 	-DSERVER=OFF \
 	-DTOOLS=OFF \

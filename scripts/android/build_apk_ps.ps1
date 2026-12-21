@@ -14,6 +14,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Set-Location $root
+. (Join-Path $root 'scripts/mobile-version.ps1')
 
 $apkKind = if($Release) { 'release' } else { 'debug' }
 $gradleTask = if($Release) { 'assembleRelease' } else { 'assembleDebug' }
@@ -54,24 +55,17 @@ if($Release) {
 	$env:DDNET_KEYSTORE = (Resolve-Path -LiteralPath $keystorePath).Path
 }
 
-[int]$versionCode = 0
-if([Environment]::GetEnvironmentVariable('DDNET_VERSION_CODE')) {
-	$versionCodeText = [Environment]::GetEnvironmentVariable('DDNET_VERSION_CODE')
-	if(-not [int]::TryParse($versionCodeText, [ref]$versionCode) -or $versionCode -le 0) {
-		throw "DDNET_VERSION_CODE must be a positive integer, got '$versionCodeText'."
-	}
-} else {
-	# Date * 10 + sequence keeps release versionCode monotonic across same-day releases.
-	$versionCode = [int](Get-Date -Format 'yyyyMMdd') * 10 + 1
-}
-
 $versionName = '0.4.1'
 $versionNameOverride = [Environment]::GetEnvironmentVariable('DDNET_VERSION_NAME')
 if(-not [string]::IsNullOrWhiteSpace($versionNameOverride)) {
-	$versionName = $versionNameOverride.Trim()
+	$versionName = Resolve-MobileVersionName $versionNameOverride
 } elseif($Release) {
 	$versionName = '0.4.1'
 }
+
+# Version code follows the semantic version, not the build date, so multiple
+# releases (0.4.2, 0.4.3, ...) can ship on the same day.
+[long]$versionCode = Resolve-MobileVersionCode $versionName
 
 if($DryRun) {
 	Write-Host 'Dry run: no build or signing will be performed.'

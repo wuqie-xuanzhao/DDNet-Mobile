@@ -19,7 +19,7 @@
 		<key>CFBundleShortVersionString</key>
 		<string>${DDNET_MOBILE_VERSION}</string>
 		<key>CFBundleVersion</key>
-		<string>${PROJECT_VERSION}</string>
+		<string>${DDNET_MOBILE_BUILD_NUMBER}</string>
 		<key>LSRequiresIPhoneOS</key>
 		<true/>
 		<key>CADisableMinimumFrameDurationOnPhone</key>

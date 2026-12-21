@@ -11,6 +11,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Set-Location $root
+. (Join-Path $root 'scripts/mobile-version.ps1')
 . (Join-Path $PSScriptRoot 'HarmonySigning.ps1')
 
 $devecoHome = if($env:DEVECO_SDK_HOME) { $env:DEVECO_SDK_HOME } else { 'D:\DevEco Studio\sdk' }
@@ -45,15 +46,10 @@ if(-not $SkipEngine -and (-not (Test-Path (Join-Path $harmonyLibDir 'lib/libcurl
 
 $versionName = '0.4.1'
 if(-not [string]::IsNullOrWhiteSpace($env:DDNET_VERSION_NAME)) {
-	$versionName = $env:DDNET_VERSION_NAME.Trim()
+	$versionName = Resolve-MobileVersionName $env:DDNET_VERSION_NAME
 }
-# Date * 10 + sequence keeps versionCode monotonic across same-day releases.
-$versionCode = [int](Get-Date -Format 'yyyyMMdd') * 10 + 1
-if(-not [string]::IsNullOrWhiteSpace($env:DDNET_VERSION_CODE)) {
-	if(-not [int]::TryParse($env:DDNET_VERSION_CODE, [ref]$versionCode) -or $versionCode -le 0) {
-		throw "DDNET_VERSION_CODE must be a positive integer."
-	}
-}
+# Version code follows the semantic version, not the build date.
+[long]$versionCode = Resolve-MobileVersionCode $versionName
 
 $signingValues = @{}
 foreach($name in 'HARMONY_STORE_FILE', 'HARMONY_STORE_PASSWORD', 'HARMONY_KEY_ALIAS', 'HARMONY_CERT_FILE', 'HARMONY_PROFILE_FILE', 'HARMONY_KEY_PASSWORD') {
