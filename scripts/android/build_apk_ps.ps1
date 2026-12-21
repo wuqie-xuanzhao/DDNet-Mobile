@@ -61,15 +61,16 @@ if([Environment]::GetEnvironmentVariable('DDNET_VERSION_CODE')) {
 		throw "DDNET_VERSION_CODE must be a positive integer, got '$versionCodeText'."
 	}
 } else {
-	$versionCode = [int](Get-Date -Format 'yyyyMMdd')
+	# Date * 10 + sequence keeps release versionCode monotonic across same-day releases.
+	$versionCode = [int](Get-Date -Format 'yyyyMMdd') * 10 + 1
 }
 
-$versionName = '0.4.0'
+$versionName = '0.4.1'
 $versionNameOverride = [Environment]::GetEnvironmentVariable('DDNET_VERSION_NAME')
 if(-not [string]::IsNullOrWhiteSpace($versionNameOverride)) {
 	$versionName = $versionNameOverride.Trim()
 } elseif($Release) {
-	$versionName = '0.4.0'
+	$versionName = '0.4.1'
 }
 
 if($DryRun) {

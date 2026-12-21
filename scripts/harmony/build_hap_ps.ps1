@@ -43,11 +43,12 @@ if(-not $SkipEngine -and (-not (Test-Path (Join-Path $harmonyLibDir 'lib/libcurl
 	}
 }
 
-$versionName = '0.4.0'
+$versionName = '0.4.1'
 if(-not [string]::IsNullOrWhiteSpace($env:DDNET_VERSION_NAME)) {
 	$versionName = $env:DDNET_VERSION_NAME.Trim()
 }
-$versionCode = [int](Get-Date -Format 'yyyyMMdd')
+# Date * 10 + sequence keeps versionCode monotonic across same-day releases.
+$versionCode = [int](Get-Date -Format 'yyyyMMdd') * 10 + 1
 if(-not [string]::IsNullOrWhiteSpace($env:DDNET_VERSION_CODE)) {
 	if(-not [int]::TryParse($env:DDNET_VERSION_CODE, [ref]$versionCode) -or $versionCode -le 0) {
 		throw "DDNET_VERSION_CODE must be a positive integer."
