@@ -71,6 +71,7 @@ private struct SpectatorOverlayView: View {
     @State private var quickChat = true
     @State private var quickZen = false
     @State private var quickCrosshair = true
+    @State private var quickScoreHud = false
     @State private var panelOpacity = 70
 
     private let serverAddress: String
@@ -104,6 +105,7 @@ private struct SpectatorOverlayView: View {
         _quickChat = State(initialValue: quick & 4 != 0)
         _quickZen = State(initialValue: quick & 8 != 0)
         _quickCrosshair = State(initialValue: quick & 64 != 0)
+        _quickScoreHud = State(initialValue: quick & 128 != 0)
         _panelOpacity = State(initialValue: Int(DDNetIosPanelOpacity()))
         let screen = ProcessInfo.processInfo.environment["QM_TEST_SCREEN"]
         _settingsOpen = State(initialValue: screen == "settings")
@@ -230,6 +232,14 @@ private struct SpectatorOverlayView: View {
                         .onChange(of: quickChat) { _, value in DDNetIosSetQuickSetting(4, value ? 1 : 0) }
                     Toggle("禅模式", isOn: $quickZen)
                         .onChange(of: quickZen) { _, value in DDNetIosSetQuickSetting(8, value ? 1 : 0) }
+                    Toggle("显示分数 HUD", isOn: Binding(
+                        get: { quickScoreHud && !quickZen },
+                        set: { value in
+                            quickScoreHud = value
+                            DDNetIosSetQuickSetting(128, value ? 1 : 0)
+                        }
+                    ))
+                    .disabled(quickZen)
                     Toggle("中央准星", isOn: $quickCrosshair)
                         .onChange(of: quickCrosshair) { _, value in DDNetIosSetQuickSetting(64, value ? 1 : 0) }
                 }

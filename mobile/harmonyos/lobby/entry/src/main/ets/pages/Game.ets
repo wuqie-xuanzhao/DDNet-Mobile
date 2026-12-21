@@ -59,6 +59,7 @@ struct QuickSettingRow {
   @Prop title: string = '';
   @Prop detail: string = '';
   @Prop value: boolean = false;
+  @Prop toggleEnabled: boolean = true;
   @StorageProp('lobbyAccent') accentIndex: number = 0;
   @StorageProp('lobbyUseMisans') useMisans: boolean = true;
   onChange: (value: boolean) => void = () => {
@@ -81,14 +82,18 @@ struct QuickSettingRow {
       .layoutWeight(1)
       Toggle({ type: ToggleType.Switch, isOn: this.value })
         .selectedColor(accentHexFor(this.accentIndex))
+        .enabled(this.toggleEnabled)
         .onChange((value: boolean) => {
-          this.onChange(value);
+          if (this.toggleEnabled) {
+            this.onChange(value);
+          }
         })
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 10, bottom: 10 })
     .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
     .borderRadius(14)
+    .opacity(this.toggleEnabled ? 1 : 0.45)
   }
 }
 
@@ -121,6 +126,7 @@ struct Game {
   @State private quickZen: boolean = false;
   @State private quickHideHud: boolean = false;
   @State private quickCrosshair: boolean = true;
+  @State private quickScoreHud: boolean = false;
   @State private menuPanelOpacity: number = 70;
   @State private spectatorAddress: string = '';
   @State private spectatorInfo: string = '';
@@ -436,6 +442,7 @@ struct Game {
       this.quickZen = (mask & 8) !== 0;
       this.quickHideHud = (mask & 16) !== 0;
       this.quickCrosshair = (mask & 64) !== 0;
+      this.quickScoreHud = (mask & 128) !== 0;
     } catch (error) {
     }
   }
@@ -453,6 +460,8 @@ struct Game {
       this.quickHideHud = enabled;
     } else if (flag === 64) {
       this.quickCrosshair = enabled;
+    } else if (flag === 128) {
+      this.quickScoreHud = enabled;
     }
     try {
       session.setQuickSetting(flag, enabled);
@@ -655,7 +664,16 @@ struct Game {
           }
         })
         QuickSettingRow({
-          title: '禅模式', detail: '隐藏触控控件，只留菜单入口', value: this.quickZen,
+          title: '显示分数 HUD',
+          detail: this.quickZen ? '禅模式中自动隐藏' : '右下角排名与用时',
+          value: this.quickScoreHud && !this.quickZen,
+          toggleEnabled: !this.quickZen,
+          onChange: (value: boolean) => {
+            this.setQuickSetting(128, value);
+          }
+        })
+        QuickSettingRow({
+          title: '禅模式', detail: '隐藏触控控件与 HUD，只留菜单入口', value: this.quickZen,
           onChange: (value: boolean) => {
             this.setQuickSetting(8, value);
           }

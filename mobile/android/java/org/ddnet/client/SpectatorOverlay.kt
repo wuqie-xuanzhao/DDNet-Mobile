@@ -461,6 +461,7 @@ private enum class QuickSetting(val flag: Int, val label: String) {
 	HideHud(1 shl 4, "隐藏触控 HUD"),
 	Crosshair(1 shl 6, "中央准星"),
 	Vsync(1 shl 5, "垂直同步"),
+	ScoreHud(1 shl 7, "显示分数 HUD"),
 }
 
 @Composable
@@ -499,8 +500,14 @@ private fun SpectatorSettings(onOpenResources: () -> Unit) {
 		}
 		item(key = "display") {
 			SectionCard("画面与显示") {
-				for(setting in listOf(QuickSetting.Fps, QuickSetting.Mute, QuickSetting.Chat, QuickSetting.Zen, QuickSetting.HideHud, QuickSetting.Crosshair)) {
-					SpectatorSwitch(setting.label, quick and setting.flag != 0) {
+				val zenActive = quick and QuickSetting.Zen.flag != 0
+				for(setting in listOf(QuickSetting.Fps, QuickSetting.Mute, QuickSetting.Chat, QuickSetting.ScoreHud, QuickSetting.Zen, QuickSetting.HideHud, QuickSetting.Crosshair)) {
+					val scoreHiddenByZen = setting == QuickSetting.ScoreHud && zenActive
+					SpectatorSwitch(
+						label = setting.label,
+						checked = if(scoreHiddenByZen) false else quick and setting.flag != 0,
+						enabled = !scoreHiddenByZen,
+					) {
 						ClientActivity.nativeSetQuickSetting(setting.flag, it)
 						quick = ClientActivity.nativeQuickSettings()
 					}
@@ -568,10 +575,10 @@ private fun SpectatorSettings(onOpenResources: () -> Unit) {
 }
 
 @Composable
-private fun SpectatorSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SpectatorSwitch(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
 	ListItem(
 		colors = transparentListItemColors(),
 		headlineContent = { Text(label) },
-		trailingContent = { Switch(checked, onChange) },
+		trailingContent = { Switch(checked, onChange, enabled = enabled) },
 	)
 }

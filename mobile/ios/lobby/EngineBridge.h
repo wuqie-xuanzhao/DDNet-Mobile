@@ -21,7 +21,7 @@ int DDNetRconPlayerAt(void *pHandle, int Index, int *pId, char *pName, int NameC
 	char *pAddress, int AddressCapacity, char *pClient, int ClientCapacity, int *pFlags);
 
 void DDNetIosMenuAction(int Action);
-/* 三端通用横屏快捷设置位掩码（1 FPS / 2 静音 / 4 聊天 / 8 禅模式 / 16 隐藏 HUD / 32 垂直同步）。 */
+/* 三端通用横屏快捷设置位掩码（1 FPS / 2 静音 / 4 聊天 / 8 禅模式 / 16 隐藏 HUD / 32 垂直同步 / 64 中央准星 / 128 分数 HUD）。 */
 int DDNetIosQuickSettingsSnapshot(void);
 void DDNetIosSetQuickSetting(int Flag, int Enabled);
 int DDNetIosPanelOpacity(void);

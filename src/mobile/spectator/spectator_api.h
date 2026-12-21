@@ -111,6 +111,8 @@ typedef struct QmSpectatorSettingsSnapshot
 	char backend[32]; /* empty = leave the engine backend untouched */
 	/* Tail field (additive): mobile free-view center crosshair, 1 = show (default). */
 	int32_t show_center_crosshair;
+	/* Tail field (additive): DDNet score HUD (cl_showhud_score), 1 = show; mobile default off. */
+	int32_t show_hud_score;
 } QmSpectatorSettingsSnapshot;
 
 typedef struct QmSpectatorServerClient

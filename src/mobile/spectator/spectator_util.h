@@ -143,6 +143,7 @@ namespace qm_spectator_api
 		Settings.snd_volume_effect = 30;
 		Settings.snd_volume_ui = 30;
 		Settings.show_center_crosshair = 1;
+		Settings.show_hud_score = 0;
 		CopyString(Settings.skin_url, std::string("https://skins.ddnet.org/skin/"));
 		return Settings;
 	}
@@ -228,6 +229,7 @@ namespace qm_spectator_api
 			case 14: Settings.snd_volume_ui = std::clamp(Value, 0, 100); break;
 			case 15: Settings.show_motd = Value != 0 ? 1 : 0; break;
 			case 16: Settings.frame_rate = std::clamp(Value, 0, 1000); break;
+			case 20: Settings.show_hud_score = Value != 0 ? 1 : 0; break;
 			default: break;
 			}
 		}

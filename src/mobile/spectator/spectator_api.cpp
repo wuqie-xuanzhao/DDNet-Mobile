@@ -46,6 +46,7 @@ struct QmSpectator
 	bool HideHud = false;
 	bool Vsync = false;
 	bool ShowCenterCrosshair = true;
+	bool ShowHudScore = false;
 	/* Tail settings; defaults mirror the engine config defaults
 	 * (config_variables.h: volumes 30/30/30/30, motd on) so an
 	 * unseeded field is a no-op for the engine. Auto demo max 例外：
@@ -776,6 +777,7 @@ extern "C" QmSpectatorStatus qm_spectator_settings_snapshot(const QmSpectator *p
 	p_out->auto_spectate = p_self->AutoSpectate ? 1 : 0;
 	p_out->hide_hud = p_self->HideHud ? 1 : 0;
 	p_out->show_center_crosshair = p_self->ShowCenterCrosshair ? 1 : 0;
+	p_out->show_hud_score = p_self->ShowHudScore ? 1 : 0;
 	p_out->vsync = p_self->Vsync ? 1 : 0;
 	p_out->skin_source = p_self->SkinSource;
 	p_out->show_fps = p_self->ShowFps ? 1 : 0;
@@ -842,6 +844,7 @@ extern "C" QmSpectatorStatus qm_spectator_settings_apply(QmSpectator *p_self, co
 	p_self->AutoSpectate = p_settings->auto_spectate != 0;
 	p_self->HideHud = p_settings->hide_hud != 0;
 	p_self->ShowCenterCrosshair = p_settings->show_center_crosshair != 0;
+	p_self->ShowHudScore = p_settings->show_hud_score != 0;
 	p_self->Vsync = p_settings->vsync != 0;
 	p_self->SkinSource = p_settings->skin_source;
 	p_self->ShowFps = p_settings->show_fps != 0;

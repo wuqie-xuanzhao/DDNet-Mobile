@@ -38,6 +38,7 @@ export struct LobbySettingsPage {
   @Link gameShowKillfeed: boolean;
   @Link gameHighDetail: boolean;
   @Link gameShowMotd: boolean;
+  @Link gameShowScoreHud: boolean;
   @Link gameMainVolume: number;
   @Link gameAmbientVolume: number;
   @Link gameEffectsVolume: number;
@@ -854,6 +855,11 @@ export struct LobbySettingsPage {
         this.switchRow('击杀提示', this.gameShowKillfeed, (value: boolean) => {
           this.gameShowKillfeed = value;
           this.onSettingChanged('gameKillFeed', value);
+        }, true)
+        Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
+        this.switchRow('显示分数 HUD', this.gameShowScoreHud, (value: boolean) => {
+          this.gameShowScoreHud = value;
+          this.onSettingChanged('gameScoreHud', value);
         }, true)
         Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
         this.switchRow('地图高细节', this.gameHighDetail, (value: boolean) => {

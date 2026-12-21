@@ -210,6 +210,7 @@ static void ApplyMobileSettings(const QmSpectatorSettingsSnapshot &Settings, EMo
 	g_Config.m_ClShowOthersAlpha = Settings.show_others_alpha;
 	g_Config.m_ClShowChat = Settings.show_chat != 0;
 	g_Config.m_ClShowKillMessages = Settings.show_killfeed != 0;
+	g_Config.m_ClShowhudScore = Settings.show_hud_score != 0;
 	g_Config.m_GfxHighDetail = Settings.high_detail != 0;
 	g_Config.m_ClMotdTime = Settings.show_motd != 0 ? 10 : 0;
 	g_Config.m_ClAutoDemoRecord = Settings.auto_demo_record != 0;

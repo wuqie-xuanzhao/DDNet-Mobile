@@ -32,6 +32,7 @@ enum class EAndroidGameOption
 	RenderFps = 16,
 	FreeViewSmooth = 17,
 	DragSpeed = 18,
+	ShowScoreHud = 20,
 };
 
 struct CAndroidSession

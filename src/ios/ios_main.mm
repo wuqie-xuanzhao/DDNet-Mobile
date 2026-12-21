@@ -644,7 +644,7 @@ extern "C" void DDNetIosMenuAction(int Action)
 	QmMobileMenuEnqueueAction(Action);
 }
 
-// 三端通用横屏快捷设置位掩码（FPS/静音/聊天/禅模式/隐藏 HUD/垂直同步）。
+// 三端通用横屏快捷设置位掩码（FPS/静音/聊天/禅模式/隐藏 HUD/垂直同步/准星/分数 HUD）。
 extern "C" int DDNetIosQuickSettingsSnapshot(void)
 {
 	return QmMobileQuickSettingsSnapshot();

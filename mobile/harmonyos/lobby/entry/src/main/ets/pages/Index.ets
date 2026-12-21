@@ -110,6 +110,7 @@ struct Index {
   @State private gameShowKillfeed: boolean = true;
   @State private gameHighDetail: boolean = true;
   @State private gameShowMotd: boolean = true;
+  @State private gameShowScoreHud: boolean = false;
   @State private gameMainVolume: number = 30;
   @State private gameAmbientVolume: number = 100;
   @State private gameEffectsVolume: number = 100;
@@ -178,7 +179,7 @@ struct Index {
       this.gameShowChat = this.store.getSync('gameChat', true) as boolean;
       this.gameShowKillfeed = this.store.getSync('gameKillFeed', true) as boolean;
       this.gameHighDetail = this.store.getSync('gameHighDetail', true) as boolean;
-      this.gameShowMotd = this.store.getSync('gameMotd', true) as boolean;
+      this.gameShowMotd = this.store.getSync('gameMotd', true) as boolean; this.gameShowScoreHud = this.store.getSync('gameScoreHud', false) as boolean;
       const clampVolume = (value: number, fallback: number): number => value >= 0 && value <= 100 ? value : fallback;
       this.gameMainVolume = clampVolume(this.store.getSync('gameMainVol', 30) as number, 30);
       this.gameAmbientVolume = clampVolume(this.store.getSync('gameAmbientVol', 100) as number, 100);
@@ -466,7 +467,7 @@ struct Index {
         showFps: this.gameShowFps, nameplates: this.gameNameplates, nameplatesClan: this.gameNameplatesClan,
         showGuide: this.gameHookGuide, showOthers: this.gameOtherTeams, showChat: this.gameShowChat,
         showKillfeed: this.gameShowKillfeed, highDetail: this.gameHighDetail, showMotd: this.gameShowMotd,
-        autoDemoRecord: this.autoDemoRecord, autoDemoMax: this.autoDemoMax,
+        showHudScore: this.gameShowScoreHud, autoDemoRecord: this.autoDemoRecord, autoDemoMax: this.autoDemoMax,
         sndVolume: this.gameMainVolume, sndVolumeAmbient: this.gameAmbientVolume,
         sndVolumeEffect: this.gameEffectsVolume, sndVolumeUi: this.gameUiVolume
       })) as number) === 0;
@@ -493,7 +494,6 @@ struct Index {
     }
     return this.isCompact() ? 16 : 24;
   }
-
 
   private pageTopPadding(): number { return this.viewportHeight < 600 ? 4 : 8; }
 
@@ -1116,7 +1116,7 @@ struct Index {
       15, on(this.gameShowMotd),
       17, this.gameDragSmooth,
       18, this.gameDragSpeed,
-      19, this.gamePanelOpacity];
+      19, this.gamePanelOpacity, 20, on(this.gameShowScoreHud)];
   }
 
   private async launchGame(server: string, followName: string, demo: string, rconPassword: string = ''): Promise<void> {
@@ -1430,7 +1430,7 @@ struct Index {
       gameShowChat: $gameShowChat,
       gameShowKillfeed: $gameShowKillfeed,
       gameHighDetail: $gameHighDetail,
-      gameShowMotd: $gameShowMotd,
+      gameShowMotd: $gameShowMotd, gameShowScoreHud: $gameShowScoreHud,
       gameMainVolume: $gameMainVolume,
       gameAmbientVolume: $gameAmbientVolume,
       gameEffectsVolume: $gameEffectsVolume,

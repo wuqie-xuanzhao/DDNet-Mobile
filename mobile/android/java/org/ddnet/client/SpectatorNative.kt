@@ -34,6 +34,7 @@ internal data class SpectatorSettingsSnapshot(
 	val sndVolumeAmbient: Int = 30,
 	val sndVolumeEffect: Int = 30,
 	val sndVolumeUi: Int = 30,
+	val showHudScore: Int = 0,
 )
 
 internal object SpectatorNative {
@@ -190,6 +191,7 @@ internal object SpectatorNative {
 			sndVolumeAmbient = tail(19, 30),
 			sndVolumeEffect = tail(20, 30),
 			sndVolumeUi = tail(21, 30),
+			showHudScore = tail(22, 0),
 		)
 	}
 

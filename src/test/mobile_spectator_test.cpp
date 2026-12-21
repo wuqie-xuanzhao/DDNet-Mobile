@@ -825,6 +825,7 @@ TEST(MobileSpectator, AbiVersionAndSettingsApplyRoundTrip)
 	EXPECT_EQ(Snapshot.show_others_alpha, 40);
 	EXPECT_EQ(Snapshot.auto_demo_max, 20);
 	EXPECT_EQ(Snapshot.show_center_crosshair, 1);
+	EXPECT_EQ(Snapshot.show_hud_score, 0);
 	EXPECT_EQ(Snapshot.snd_volume, 30);
 	EXPECT_STREQ(Snapshot.skin_url, "https://skins.ddnet.org/skin/");
 	const uint64_t InitialRevision = Snapshot.revision;
@@ -834,6 +835,7 @@ TEST(MobileSpectator, AbiVersionAndSettingsApplyRoundTrip)
 	Snapshot.auto_spectate = 0;
 	Snapshot.hide_hud = 1;
 	Snapshot.show_center_crosshair = 0;
+	Snapshot.show_hud_score = 1;
 	Snapshot.vsync = 1;
 	Snapshot.skin_source = 3;
 	Snapshot.snd_volume = 55;
@@ -844,6 +846,7 @@ TEST(MobileSpectator, AbiVersionAndSettingsApplyRoundTrip)
 	EXPECT_EQ(Snapshot.auto_spectate, 0u);
 	EXPECT_EQ(Snapshot.hide_hud, 1u);
 	EXPECT_EQ(Snapshot.show_center_crosshair, 0);
+	EXPECT_EQ(Snapshot.show_hud_score, 1);
 	EXPECT_EQ(Snapshot.vsync, 1u);
 	EXPECT_EQ(Snapshot.skin_source, 3);
 	EXPECT_EQ(Snapshot.snd_volume, 55);
@@ -882,6 +885,7 @@ TEST(MobileSpectator, GameOptionsWireAppliesSharedMapping)
 		17, 30, // drag smooth (no snapshot field)
 		18, 400, // drag speed clamped to 300
 		19, 150, // panel opacity clamped to 100
+		20, 1, // score HUD on
 		99, 7}; // unknown id ignored
 	qm_spectator_api::ApplyGameOptionsWire(Settings, aWords, sizeof(aWords) / sizeof(aWords[0]));
 	EXPECT_EQ(Settings.show_fps, 1);
@@ -893,6 +897,7 @@ TEST(MobileSpectator, GameOptionsWireAppliesSharedMapping)
 	EXPECT_EQ(Settings.snd_volume, 55);
 	EXPECT_EQ(Settings.snd_volume_ambient, 100);
 	EXPECT_EQ(Settings.show_motd, 0);
+	EXPECT_EQ(Settings.show_hud_score, 1);
 	EXPECT_EQ(Settings.frame_rate, 120);
 
 	int32_t Smooth = -2;

@@ -146,6 +146,7 @@ export interface SettingsSnapshotFull {
   showKillfeed: number;
   highDetail: number;
   showMotd: number;
+  showHudScore: number;
   autoDemoRecord: number;
   autoDemoMax: number;
   sndVolume: number;

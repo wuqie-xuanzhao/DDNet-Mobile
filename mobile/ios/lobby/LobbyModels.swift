@@ -163,7 +163,8 @@ func applyLobbyGameOptions() {
         15, on(storedBool("gameMotd", true)),
         17, Int32(storedInt("gameDragSmooth", 60)),
         18, Int32(storedInt("gameDragSpeed", 100)),
-        19, Int32(storedInt("gamePanelOpacity", 70))]
+        19, Int32(storedInt("gamePanelOpacity", 70)),
+        20, on(storedBool("gameScoreHud", false))]
     words.withUnsafeBufferPointer { buffer in
         _ = DDNetLobbyGameOptionsApply(buffer.baseAddress, Int32(buffer.count))
     }

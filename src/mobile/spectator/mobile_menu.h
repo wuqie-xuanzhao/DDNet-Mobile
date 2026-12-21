@@ -51,7 +51,7 @@ bool QmMobileBeginResourceCommit(int64_t Request);
 void QmMobileResetResourceReload();
 void QmMobileFinishResourceReload(int64_t Request, bool Applied);
 
-// 三端通用横屏快捷设置（FPS/静音/聊天/禅模式/隐藏 HUD/垂直同步）：
+// 三端通用横屏快捷设置（FPS/静音/聊天/禅模式/隐藏 HUD/垂直同步/准星/分数 HUD）：
 // 引擎侧在游戏线程统一应用，壳层只读写位掩码。
 enum EQmMobileQuickSetting
 {
@@ -62,6 +62,7 @@ enum EQmMobileQuickSetting
 	QM_MOBILE_QUICK_HIDE_HUD = 1 << 4,
 	QM_MOBILE_QUICK_VSYNC = 1 << 5,
 	QM_MOBILE_QUICK_CROSSHAIR = 1 << 6,
+	QM_MOBILE_QUICK_SCORE_HUD = 1 << 7,
 };
 int QmMobileQuickSettingsSnapshot();
 void QmMobileSetQuickSetting(int Flag, bool Enabled);

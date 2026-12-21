@@ -357,6 +357,7 @@ private fun SettingsListBody(
 								GamePreference.HookGuide to "显示钩索瞄准方向辅助线",
 								GamePreference.Chat to "在左下角显示游戏内聊天消息",
 								GamePreference.KillFeed to "在右上角显示击杀与终点完成播报",
+								GamePreference.ShowScoreHud to "在观战画面右下角显示排名与用时",
 								GamePreference.HighDetail to "启用高细节地图装饰图层渲染",
 							)
 							for((option, subtitle) in spectatorOptionSubtitles) {

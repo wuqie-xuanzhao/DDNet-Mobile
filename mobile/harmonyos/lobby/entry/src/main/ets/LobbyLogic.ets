@@ -215,6 +215,7 @@ export interface LobbySettingsSnapshot {
   showKillfeed: number;
   highDetail: number;
   showMotd: number;
+  showHudScore: number;
   autoDemoRecord: number;
   autoDemoMax: number;
   sndVolume: number;
@@ -249,6 +250,7 @@ export interface LobbySettingsInput {
   showKillfeed: boolean;
   highDetail: boolean;
   showMotd: boolean;
+  showHudScore: boolean;
   autoDemoRecord: boolean;
   autoDemoMax: number;
   sndVolume: number;
@@ -279,6 +281,7 @@ export function buildSettingsSnapshot(input: LobbySettingsInput): LobbySettingsS
     showKillfeed: on(input.showKillfeed),
     highDetail: on(input.highDetail),
     showMotd: on(input.showMotd),
+    showHudScore: on(input.showHudScore),
     autoDemoRecord: on(input.autoDemoRecord),
     autoDemoMax: input.autoDemoMax,
     sndVolume: input.sndVolume,

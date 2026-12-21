@@ -186,6 +186,7 @@ private struct LobbySettings: View {
     @AppStorage("gameOtherTeams") private var gameOtherTeams = 1
     @AppStorage("gameChat") private var gameShowChat = true
     @AppStorage("gameKillFeed") private var gameShowKillfeed = true
+    @AppStorage("gameScoreHud") private var gameShowScoreHud = false
     @AppStorage("gameHighDetail") private var gameHighDetail = true
     @AppStorage("gameMotd") private var gameShowMotd = true
     @AppStorage("gameMainVol") private var gameMainVolume = 30
@@ -591,6 +592,8 @@ private struct LobbySettings: View {
                     .onChange(of: gameShowChat) { _, _ in applyLobbyGameOptions() }
                 Toggle("击杀提示", isOn: $gameShowKillfeed)
                     .onChange(of: gameShowKillfeed) { _, _ in applyLobbyGameOptions() }
+                Toggle("显示分数 HUD", isOn: $gameShowScoreHud)
+                    .onChange(of: gameShowScoreHud) { _, _ in applyLobbyGameOptions() }
                 Toggle("地图高细节", isOn: $gameHighDetail)
                     .onChange(of: gameHighDetail) { _, _ in applyLobbyGameOptions() }
                 Toggle("显示服务器 MOTD", isOn: $gameShowMotd)

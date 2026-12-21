@@ -617,6 +617,7 @@ extern "C" JNIEXPORT jlongArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME
 		Snapshot.snd_volume_ambient,
 		Snapshot.snd_volume_effect,
 		Snapshot.snd_volume_ui,
+		Snapshot.show_hud_score,
 	};
 	jlongArray Result = pEnv->NewLongArray(static_cast<jsize>(sizeof(Values) / sizeof(Values[0])));
 	if(Result != nullptr)

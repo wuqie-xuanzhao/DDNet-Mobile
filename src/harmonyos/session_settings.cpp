@@ -210,6 +210,7 @@ static bool ReadSettingsObject(napi_env Env, napi_value Object, QmSpectatorSetti
 		GetObjectInt32(Env, Object, "showKillfeed", &pSettings->show_killfeed) &&
 		GetObjectInt32(Env, Object, "highDetail", &pSettings->high_detail) &&
 		GetObjectInt32(Env, Object, "showMotd", &pSettings->show_motd) &&
+		GetObjectInt32(Env, Object, "showHudScore", &pSettings->show_hud_score) &&
 		GetObjectInt32(Env, Object, "autoDemoRecord", &pSettings->auto_demo_record) &&
 		GetObjectInt32(Env, Object, "autoDemoMax", &pSettings->auto_demo_max) &&
 		GetObjectInt32(Env, Object, "sndVolume", &pSettings->snd_volume) &&
@@ -280,6 +281,7 @@ napi_value HarmonySettingsSnapshot(napi_env Env, napi_callback_info Info)
 	SetIntProperty(Env, Result, "showKillfeed", Settings.show_killfeed);
 	SetIntProperty(Env, Result, "highDetail", Settings.high_detail);
 	SetIntProperty(Env, Result, "showMotd", Settings.show_motd);
+	SetIntProperty(Env, Result, "showHudScore", Settings.show_hud_score);
 	SetIntProperty(Env, Result, "autoDemoRecord", Settings.auto_demo_record);
 	SetIntProperty(Env, Result, "autoDemoMax", Settings.auto_demo_max);
 	SetIntProperty(Env, Result, "sndVolume", Settings.snd_volume);

@@ -348,6 +348,8 @@ void CQmMobileSpectator::ProcessMenuActions()
 			Console()->ExecuteLine(Values & QM_MOBILE_QUICK_HIDE_HUD ? "cl_spectate_hide_touch_controls 1" : "cl_spectate_hide_touch_controls 0", IConsole::CLIENT_ID_UNSPECIFIED);
 		if(Mask & QM_MOBILE_QUICK_CROSSHAIR)
 			g_Config.m_ClSpectateShowCenterCrosshair = (Values & QM_MOBILE_QUICK_CROSSHAIR) != 0;
+		if(Mask & QM_MOBILE_QUICK_SCORE_HUD)
+			g_Config.m_ClShowhudScore = (Values & QM_MOBILE_QUICK_SCORE_HUD) != 0;
 		if(Mask & QM_MOBILE_QUICK_VSYNC)
 			Console()->ExecuteLine(Values & QM_MOBILE_QUICK_VSYNC ? "gfx_vsync 1" : "gfx_vsync 0", IConsole::CLIENT_ID_UNSPECIFIED);
 #if defined(CONF_PLATFORM_ANDROID)
@@ -378,7 +380,8 @@ void CQmMobileSpectator::ProcessMenuActions()
 			  (s_Zen ? QM_MOBILE_QUICK_ZEN : 0) |
 			  (g_Config.m_ClSpectateHideTouchControls ? QM_MOBILE_QUICK_HIDE_HUD : 0) |
 			  (g_Config.m_GfxVsync ? QM_MOBILE_QUICK_VSYNC : 0) |
-			  (g_Config.m_ClSpectateShowCenterCrosshair ? QM_MOBILE_QUICK_CROSSHAIR : 0);
+			  (g_Config.m_ClSpectateShowCenterCrosshair ? QM_MOBILE_QUICK_CROSSHAIR : 0) |
+			  (g_Config.m_ClShowhudScore ? QM_MOBILE_QUICK_SCORE_HUD : 0);
 }
 
 int QmMobileQuickSettingsSnapshot()
@@ -389,7 +392,7 @@ int QmMobileQuickSettingsSnapshot()
 
 void QmMobileSetQuickSetting(int Flag, bool Enabled)
 {
-	if(Flag < QM_MOBILE_QUICK_FPS || Flag > QM_MOBILE_QUICK_CROSSHAIR || (Flag & (Flag - 1)) != 0)
+	if(Flag < QM_MOBILE_QUICK_FPS || Flag > QM_MOBILE_QUICK_SCORE_HUD || (Flag & (Flag - 1)) != 0)
 		return;
 	const std::lock_guard Lock(s_MobileMenuMutex);
 	s_PendingQuickMask |= Flag;
