@@ -995,7 +995,7 @@ export struct LobbySettingsPage {
 
   // 详情深度：根列表 0、一级详情 1、关于下的更新日志/新版本 2；深度增加为前进（自右滑入），减小为后退（自左滑入）。
   private destDepth(dest: string): number {
-    if (dest === 'changelog' || dest === 'newRelease') { return 2; }
+    if (dest === 'changelog' || dest === 'newRelease' || dest === 'proxy') { return 2; }
     return dest.length === 0 ? 0 : 1;
   }
 
@@ -1061,6 +1061,11 @@ export struct LobbySettingsPage {
           this.paneDetail = 'changelog';
           this.onDestChanged();
         },
+        onOpenProxy: () => {
+          this.dest = 'proxy';
+          this.paneDetail = 'proxy';
+          this.onDestChanged();
+        },
         onOpenNewRelease: () => {
           this.dest = 'newRelease';
           this.paneDetail = 'newRelease';
@@ -1076,6 +1081,17 @@ export struct LobbySettingsPage {
     } else if (this.dest === 'changelog') {
       LobbyStorageAboutPage({
         mode: 'changelog',
+        isWide: this.isWide,
+        contentPadding: this.contentPadding,
+        contentMaxWidth: this.contentMaxWidth,
+        onBack: () => {
+          this.dest = 'about';
+          this.onDestChanged();
+        }
+      })
+    } else if (this.dest === 'proxy') {
+      LobbyStorageAboutPage({
+        mode: 'proxy',
         isWide: this.isWide,
         contentPadding: this.contentPadding,
         contentMaxWidth: this.contentMaxWidth,

@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import CFNetwork
 
 private struct LobbyRoot: View {
     @AppStorage("appearance") private var appearance = 0
@@ -173,6 +174,9 @@ private struct LobbySettings: View {
     @State private var changelogItems: [ReleaseNoteItem] = []
     @State private var changelogLoading = false
     @State private var licenseText = ""
+    @AppStorage("autoProxy") private var autoProxy = true
+    @AppStorage("manualProxy") private var manualProxy = ""
+    @State private var updateCheckStatus = ""
     @State private var updateAlertText: String?
     @State private var soundActive = false
     @State private var soundImportPresented = false
@@ -327,7 +331,7 @@ private struct LobbySettings: View {
         Task {
             defer { changelogLoading = false }
             guard let url = URL(string: "https://api.github.com/repos/wuqie-xuanzhao/DDNet-Mobile/releases?per_page=30"),
-                  let (data, response) = try? await URLSession.shared.data(from: url),
+                  let (data, response) = await fetchLobbyReleaseList(from: url),
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let items = try? JSONDecoder().decode([ReleaseNoteItem].self, from: data) else {
                 await MainActor.run { changelogItems = [] }
@@ -337,6 +341,23 @@ private struct LobbySettings: View {
                 changelogItems = items.filter { !$0.isDraft && !$0.tag.isEmpty }
             }
         }
+    }
+
+    private func fetchLobbyReleaseList(from url: URL) async -> (Data, URLResponse)? {
+        let manual = parseLobbyManualProxy(manualProxy)
+        if autoProxy {
+            if let result = try? await URLSession.shared.data(from: url) {
+                return result
+            }
+            if let manual, let result = try? await lobbyManualProxySession(manual).data(from: url) {
+                return result
+            }
+            return nil
+        }
+        if let manual, let result = try? await lobbyManualProxySession(manual).data(from: url) {
+            return result
+        }
+        return try? await lobbyDirectSession().data(from: url)
     }
 
     private func compareReleaseVersions(_ a: String, _ b: String) -> ComparisonResult {
@@ -405,22 +426,26 @@ private struct LobbySettings: View {
     private func checkForUpdates() {
         Task {
             guard let url = URL(string: "https://api.github.com/repos/wuqie-xuanzhao/DDNet-Mobile/releases?per_page=30"),
-                  let (data, response) = try? await URLSession.shared.data(from: url),
+                  let (data, response) = await fetchLobbyReleaseList(from: url),
                   (response as? HTTPURLResponse)?.statusCode == 200,
                   let releases = try? JSONDecoder().decode([ReleaseNoteItem].self, from: data) else {
-                await MainActor.run { updateAlertText = "无法获取版本信息，请稍后重试" }
+                await MainActor.run {
+                    updateCheckStatus = "无法获取版本信息"
+                    updateAlertText = "无法获取版本信息，请稍后重试"
+                }
                 return
             }
             let latest = releases.filter { !$0.isDraft && !$0.tag.isEmpty }
                 .max { compareReleaseVersions($0.tag, $1.tag) == .orderedAscending }
             guard let latest else {
-                await MainActor.run { updateAlertText = "尚未发布可更新版本" }
+                await MainActor.run { updateCheckStatus = "尚未发布可更新版本" }
                 return
             }
             await MainActor.run {
                 if compareReleaseVersions(latest.tag, aboutVersion) != .orderedDescending {
-                    updateAlertText = "当前已是最新版本"
+                    updateCheckStatus = "当前已是最新"
                 } else {
+                    updateCheckStatus = "发现新版本 \(latest.tag)"
                     updateAlertText = "发现新版本 \(latest.tag)"
                     if let pageURL = URL(string: "https://github.com/wuqie-xuanzhao/DDNet-Mobile/releases") {
                         UIApplication.shared.open(pageURL)
@@ -668,7 +693,18 @@ private struct LobbySettings: View {
                     Text("作者 DYL · DDraceNetwork 观战、回放与服务器管理")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Button("检查更新") { checkForUpdates() }
+                NavigationLink("系统代理") { LobbyProxySettingsView() }
+                Button {
+                    checkForUpdates()
+                } label: {
+                    HStack {
+                        Text("检查更新")
+                        Spacer()
+                        if !updateCheckStatus.isEmpty {
+                            Text(updateCheckStatus).foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 Button("更新日志") {
                     settingsSheet = .changelog
                     loadChangelog()
@@ -1477,5 +1513,168 @@ struct LobbyWorkshop: View {
                  ? "「\(pendingDelete?.name ?? "")」正在使用中，删除后该槽位会恢复默认资源。"
                  : "将删除「\(pendingDelete?.name ?? "")」，此操作无法撤销。")
         }
+    }
+}
+
+struct LobbyProxyEndpoint {
+    let host: String
+    let port: Int
+}
+
+func parseLobbyManualProxy(_ raw: String) -> LobbyProxyEndpoint? {
+    var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if value.lowercased().hasPrefix("http://") {
+        value = String(value.dropFirst(7))
+    } else if value.lowercased().hasPrefix("https://") {
+        value = String(value.dropFirst(8))
+    }
+    if value.hasSuffix("/") { value = String(value.dropLast()) }
+    guard !value.isEmpty, !value.contains(where: { $0.isWhitespace }),
+          !value.contains("/"), !value.contains("@") else { return nil }
+    let host: String
+    let portText: String
+    if value.hasPrefix("[") {
+        guard let end = value.firstIndex(of: "]"), end > value.startIndex else { return nil }
+        let after = value.index(after: end)
+        guard after < value.endIndex, value[after] == ":" else { return nil }
+        host = String(value[value.index(after: value.startIndex)..<end])
+        portText = String(value[value.index(after: after)...])
+    } else {
+        guard let colon = value.lastIndex(of: ":"), colon > value.startIndex else { return nil }
+        guard value.firstIndex(of: ":") == colon else { return nil }
+        host = String(value[..<colon])
+        portText = String(value[value.index(after: colon)...])
+    }
+    guard !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          let port = Int(portText), (1...65535).contains(port),
+          String(port) == portText else { return nil }
+    return LobbyProxyEndpoint(host: host.trimmingCharacters(in: .whitespacesAndNewlines), port: port)
+}
+
+private func lobbyDirectSession() -> URLSession {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.connectionProxyDictionary = [
+        kCFNetworkProxiesHTTPEnable as String: false,
+        kCFNetworkProxiesHTTPSEnable as String: false,
+    ]
+    return URLSession(configuration: configuration)
+}
+
+private func lobbyManualProxySession(_ endpoint: LobbyProxyEndpoint) -> URLSession {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.connectionProxyDictionary = [
+        kCFNetworkProxiesHTTPEnable as String: true,
+        kCFNetworkProxiesHTTPProxy as String: endpoint.host,
+        kCFNetworkProxiesHTTPPort as String: endpoint.port,
+        kCFNetworkProxiesHTTPSEnable as String: true,
+        kCFNetworkProxiesHTTPSProxy as String: endpoint.host,
+        kCFNetworkProxiesHTTPSPort as String: endpoint.port,
+    ]
+    return URLSession(configuration: configuration)
+}
+
+private func lobbySystemProxy() -> LobbyProxyEndpoint? {
+    guard let unmanaged = CFNetworkCopySystemProxySettings() else { return nil }
+    let settings = unmanaged.takeRetainedValue() as NSDictionary
+    func endpoint(_ enableKey: CFString, _ hostKey: CFString, _ portKey: CFString) -> LobbyProxyEndpoint? {
+        guard let enabled = settings[enableKey as String] as? NSNumber, enabled.boolValue,
+              let host = settings[hostKey as String] as? String,
+              !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let port = settings[portKey as String] as? NSNumber,
+              port.intValue > 0, port.intValue <= 65535 else { return nil }
+        return LobbyProxyEndpoint(host: host.trimmingCharacters(in: .whitespacesAndNewlines), port: port.intValue)
+    }
+    return endpoint(kCFNetworkProxiesHTTPSEnable, kCFNetworkProxiesHTTPSProxy, kCFNetworkProxiesHTTPSPort)
+        ?? endpoint(kCFNetworkProxiesHTTPEnable, kCFNetworkProxiesHTTPProxy, kCFNetworkProxiesHTTPPort)
+}
+
+private func describeLobbyProxy(autoProxy: Bool, manualRaw: String) -> String {
+    let manual = parseLobbyManualProxy(manualRaw)
+    if autoProxy {
+        if let system = lobbySystemProxy() {
+            return "已识别系统代理 \(system.host):\(system.port)"
+        }
+        if let manual {
+            return "未检测到系统代理，手动代理 \(manual.host):\(manual.port)"
+        }
+        return "未检测到系统代理（直连）"
+    }
+    if let manual {
+        return "已关闭自动识别，手动代理 \(manual.host):\(manual.port)"
+    }
+    return "已关闭（强制直连）"
+}
+
+private struct LobbyProxySettingsView: View {
+    @AppStorage("autoProxy") private var autoProxy = true
+    @AppStorage("manualProxy") private var manualProxy = ""
+    @State private var draft = ""
+    @State private var summary = "正在检测系统代理…"
+    @State private var initialized = false
+
+    private var trimmedDraft: String {
+        draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var draftValid: Bool {
+        trimmedDraft.isEmpty || parseLobbyManualProxy(trimmedDraft) != nil
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("自动识别系统代理", isOn: $autoProxy)
+                    .onChange(of: autoProxy) { _, _ in refreshSummary() }
+                Text(summary).font(.caption).foregroundStyle(.secondary)
+            }
+            Section("手动代理") {
+                TextField("host:port，例如 127.0.0.1:7890", text: $draft)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                if !draftValid {
+                    Text("格式应为 host:port，端口 1–65535")
+                        .font(.caption).foregroundStyle(.red)
+                } else {
+                    Text("自动识别失败或关闭自动识别时使用")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                HStack {
+                    if !draft.isEmpty {
+                        Button("清除") {
+                            draft = ""
+                            if !manualProxy.isEmpty {
+                                manualProxy = ""
+                                refreshSummary()
+                            }
+                        }
+                    }
+                    Spacer()
+                    Button("保存") {
+                        manualProxy = trimmedDraft
+                        draft = trimmedDraft
+                        refreshSummary()
+                    }
+                    .disabled(!draftValid || trimmedDraft == manualProxy)
+                }
+            }
+            Section {
+                Text("系统代理仅用于检查更新与加载更新日志；自动识别失败时可填写 HTTP/HTTPS 代理 host:port。关闭自动识别后若填写手动代理则使用手动代理，否则强制直连。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("系统代理")
+        .onAppear {
+            if !initialized {
+                initialized = true
+                draft = manualProxy
+                refreshSummary()
+            }
+        }
+        .onChange(of: manualProxy) { _, _ in refreshSummary() }
+    }
+
+    private func refreshSummary() {
+        summary = describeLobbyProxy(autoProxy: autoProxy, manualRaw: manualProxy)
     }
 }

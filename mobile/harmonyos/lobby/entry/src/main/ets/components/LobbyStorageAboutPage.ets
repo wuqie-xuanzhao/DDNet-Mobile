@@ -1,10 +1,11 @@
 import { bundleManager, common } from '@kit.AbilityKit';
 import { accentHexFor, lobbyFont, lobbyFontSemibold, lobbySpring, TOKEN_CARD_RADIUS, TOKEN_CHEVRON_SIZE, TOKEN_ROW_PAD_Y_DOUBLE, TOKEN_ROW_PAD_Y_SINGLE, TOKEN_ROW_TITLE_SIZE, TOKEN_SCROLL_GAP, TOKEN_TOUCH_TARGET } from '../LobbyTheme';
 import { LobbyBackHeader } from './LobbySettingsRows';
-import { http } from '@kit.NetworkKit';
+import { connection, http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import { fileIo } from '@kit.CoreFileKit';
 import { collectLogFiles, copyLogText, loadLogContent } from './LogExport';
+import { loadLobbyProxyConfig, parseLobbyManualProxy, saveLobbyProxyConfig } from '../LobbyProxy';
 
 interface StorageRow {
   label: string;
@@ -43,10 +44,17 @@ export struct LobbyStorageAboutPage {
   @Prop @Watch('onNewReleaseJsonChanged') newReleaseJson: string = '';
   onBack: () => void = () => {
   };
+  onOpenProxy: () => void = () => {
+  };
   @State private storageRows: StorageRow[] = [];
   @State private storageTotal: string = '';
   @State private storageTotalBytes: number = 0;
   @State private aboutVersion: string = '';
+  @State private updateStatus: string = '';
+  @State private autoProxy: boolean = true;
+  @State private manualProxy: string = '';
+  @State private manualProxyDraft: string = '';
+  @State private proxySummary: string = '正在检测系统代理…';
   @State private changelogText: string = '';
   @State private changelogReleases: MdRelease[] = [];
   @State private newRelease: MdRelease | null = null;
@@ -58,6 +66,7 @@ export struct LobbyStorageAboutPage {
 
   aboutToAppear(): void {
     this.active = true;
+    this.loadProxyState();
     this.onNewReleaseJsonChanged();
     this.onModeChange();
   }
@@ -92,9 +101,89 @@ export struct LobbyStorageAboutPage {
       this.collectStorage();
     } else if (this.mode === 'about') {
       this.loadAboutVersion();
+      this.loadProxyState();
     } else if (this.mode === 'changelog') {
       void this.loadChangelog();
+    } else if (this.mode === 'proxy') {
+      this.loadProxyState();
     }
+  }
+
+  private hostContext(): common.UIAbilityContext {
+    return this.getUIContext().getHostContext() as common.UIAbilityContext;
+  }
+
+  private loadProxyState(): void {
+    const config = loadLobbyProxyConfig(this.hostContext());
+    this.autoProxy = config.autoProxy;
+    this.manualProxy = config.manualProxy;
+    this.manualProxyDraft = config.manualProxy;
+    void this.updateProxySummary();
+  }
+
+  private saveProxyState(): void {
+    saveLobbyProxyConfig(this.hostContext(), { autoProxy: this.autoProxy, manualProxy: this.manualProxy });
+    void this.updateProxySummary();
+  }
+
+  private proxyModeLabel(): string {
+    const hasManual = parseLobbyManualProxy(this.manualProxy) !== null;
+    if (hasManual && this.autoProxy) {
+      return '自动/手动';
+    }
+    if (hasManual) {
+      return '手动';
+    }
+    return this.autoProxy ? '自动识别' : '已关闭';
+  }
+
+  private async detectSystemProxy(): Promise<connection.HttpProxy | null> {
+    try {
+      const proxy = await connection.getDefaultHttpProxy();
+      if (proxy && proxy.host.length > 0 && proxy.port > 0 && proxy.port <= 65535) {
+        return proxy;
+      }
+    } catch {
+    }
+    return null;
+  }
+
+  private async updateProxySummary(): Promise<void> {
+    const manual = parseLobbyManualProxy(this.manualProxy);
+    if (this.autoProxy) {
+      const system = await this.detectSystemProxy();
+      if (system !== null) {
+        this.proxySummary = `已识别系统代理 ${system.host}:${system.port}`;
+      } else if (manual !== null) {
+        this.proxySummary = `未检测到系统代理，手动代理 ${manual.host}:${manual.port}`;
+      } else {
+        this.proxySummary = '未检测到系统代理（直连）';
+      }
+      return;
+    }
+    if (manual !== null) {
+      this.proxySummary = `已关闭自动识别，手动代理 ${manual.host}:${manual.port}`;
+    } else {
+      this.proxySummary = '已关闭（强制直连）';
+    }
+  }
+
+  private async proxyAttempts(): Promise<(boolean | connection.HttpProxy)[]> {
+    const manual = parseLobbyManualProxy(this.manualProxy);
+    const manualProxy: connection.HttpProxy | null = manual === null ? null :
+      { host: manual.host, port: manual.port, exclusionList: [] };
+    if (this.autoProxy) {
+      const system = await this.detectSystemProxy();
+      if (system !== null) {
+        const attempts: (boolean | connection.HttpProxy)[] = [true];
+        if (manualProxy !== null) {
+          attempts.push(manualProxy);
+        }
+        return attempts;
+      }
+      return manualProxy === null ? [false] : [manualProxy];
+    }
+    return manualProxy === null ? [false] : [manualProxy];
   }
 
   private formatBytes(bytes: number): string {
@@ -256,18 +345,25 @@ export struct LobbyStorageAboutPage {
 
   private async fetchJsonTextMirrors(url: string, limit: number): Promise<string> {
     const prefixes: string[] = ['', 'https://gh-proxy.org/', 'https://ghfast.top/'];
+    const attempts = await this.proxyAttempts();
     let lastError = '';
-    for (const prefix of prefixes) {
-      try {
-        return await this.fetchJsonText(prefix + url, limit);
-      } catch (error) {
-        lastError = `${error}`;
+    for (const usingProxy of attempts) {
+      for (const prefix of prefixes) {
+        try {
+          return await this.fetchJsonText(prefix + url, limit, usingProxy);
+        } catch (error) {
+          lastError = `${error}`;
+        }
       }
     }
     throw new Error(lastError.length > 0 ? lastError : 'fetch failed');
   }
 
-  private async fetchJsonText(url: string, limit: number): Promise<string> {
+  private async fetchJsonText(
+    url: string,
+    limit: number,
+    usingProxy: boolean | connection.HttpProxy,
+  ): Promise<string> {
     const client = http.createHttp();
     try {
       const response = await client.request(url, {
@@ -275,6 +371,7 @@ export struct LobbyStorageAboutPage {
         expectDataType: http.HttpDataType.STRING,
         connectTimeout: 8000,
         readTimeout: 15000,
+        usingProxy: usingProxy,
       });
       if (response.responseCode !== 200) {
         throw new Error(`HTTP ${response.responseCode}`);
@@ -380,6 +477,7 @@ export struct LobbyStorageAboutPage {
   }
 
   private async checkUpdates(): Promise<void> {
+    this.updateStatus = '检查中…';
     try {
       const raw = await this.fetchJsonTextMirrors(
         'https://api.github.com/repos/wuqie-xuanzhao/DDNet-Mobile/releases?per_page=30', 1024 * 1024);
@@ -403,14 +501,16 @@ export struct LobbyStorageAboutPage {
         }
       }
       if (item === null) {
-        this.showAboutDialog('检查更新', '尚未发布可更新版本');
+        this.updateStatus = '尚未发布可更新版本';
+        this.showAboutDialog('检查更新', this.updateStatus);
         return;
       }
       const body = `${item['body'] ?? ''}`;
       if (this.aboutVersion.length > 0 && this.compareReleaseVersions(tag, this.aboutVersion) <= 0) {
-        this.showAboutDialog('检查更新', '当前已是最新版本');
+        this.updateStatus = '当前已是最新';
         return;
       }
+      this.updateStatus = `发现新版本 ${tag}`;
       if (!this.active) {
         return;
       }
@@ -422,6 +522,7 @@ export struct LobbyStorageAboutPage {
         url: pageUrl
       }));
     } catch {
+      this.updateStatus = '无法获取版本信息';
       if (this.active) {
         this.showAboutDialog('检查更新', '无法获取版本信息，请稍后重试');
       }
@@ -837,6 +938,110 @@ export struct LobbyStorageAboutPage {
     .scrollBar(BarState.Auto)
   }
 
+  private proxyDraftValid(): boolean {
+    const trimmed = this.manualProxyDraft.trim();
+    return trimmed.length === 0 || parseLobbyManualProxy(trimmed) !== null;
+  }
+
+  @Builder
+  private proxyPage() {
+    Scroll() {
+      Row() {
+        Column({ space: 12 }) {
+          this.backHeader('系统代理')
+          Column({ space: 12 }) {
+            Row({ space: 12 }) {
+              Column({ space: 4 }) {
+                Text('自动识别系统代理')
+                  .fontFamily(lobbyFont(this.useMisans))
+                  .fontSize(16)
+                  .fontColor($r('sys.color.ohos_id_color_text_primary'))
+                Text(this.proxySummary)
+                  .fontFamily(lobbyFont(this.useMisans))
+                  .fontSize(12)
+                  .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.autoProxy })
+                .selectedColor(accentHexFor(this.accentIndex))
+                .onChange((value: boolean) => {
+                  this.autoProxy = value;
+                  this.saveProxyState();
+                })
+            }
+            .width('100%')
+            .padding(16)
+            .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
+            .borderRadius(TOKEN_CARD_RADIUS)
+            Column({ space: 8 }) {
+              Text('手动代理')
+                .fontFamily(lobbyFont(this.useMisans))
+                .fontSize(14)
+                .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+              TextInput({ text: this.manualProxyDraft, placeholder: 'host:port，例如 127.0.0.1:7890' })
+                .fontFamily(lobbyFont(this.useMisans))
+                .fontSize(15)
+                .height(48)
+                .onChange((value: string) => {
+                  this.manualProxyDraft = value.length > 160 ? value.substring(0, 160) : value;
+                })
+              Text(this.proxyDraftValid() ? '自动识别失败或关闭自动识别时使用' : '格式应为 host:port，端口 1–65535')
+                .fontFamily(lobbyFont(this.useMisans))
+                .fontSize(12)
+                .fontColor(this.proxyDraftValid() ? $r('sys.color.ohos_id_color_text_secondary') : $r('sys.color.ohos_id_color_alert'))
+              Row({ space: 8 }) {
+                if (this.manualProxyDraft.length > 0) {
+                  Button('清除')
+                    .buttonStyle(ButtonStyleMode.TEXTUAL)
+                    .fontColor(accentHexFor(this.accentIndex))
+                    .onClick(() => {
+                      this.manualProxyDraft = '';
+                      if (this.manualProxy.length > 0) {
+                        this.manualProxy = '';
+                        this.saveProxyState();
+                      }
+                    })
+                }
+                Blank()
+                Button('保存')
+                  .enabled(this.proxyDraftValid() && this.manualProxyDraft.trim() !== this.manualProxy)
+                  .backgroundColor(accentHexFor(this.accentIndex))
+                  .fontColor(Color.White)
+                  .onClick(() => {
+                    const trimmed = this.manualProxyDraft.trim();
+                    this.manualProxy = trimmed;
+                    this.manualProxyDraft = trimmed;
+                    this.saveProxyState();
+                  })
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .padding(16)
+            .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
+            .borderRadius(TOKEN_CARD_RADIUS)
+            Text('系统代理仅用于检查更新、加载更新日志与更新源请求；自动识别失败时可填写 HTTP/HTTPS 代理 host:port。关闭自动识别后若填写手动代理则使用手动代理，否则强制直连。')
+              .fontFamily(lobbyFont(this.useMisans))
+              .fontSize(12)
+              .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+              .padding({ left: 4, right: 4 })
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .padding({ left: this.contentPadding, right: this.contentPadding + (this.isWide ? TOKEN_SCROLL_GAP : 0), top: this.contentPadding, bottom: this.contentPadding })
+        .constraintSize({ maxWidth: this.isWide ? 10000 : this.contentMaxWidth })
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
+    }
+    .width('100%')
+    .height('100%')
+    .margin({ right: this.isWide ? TOKEN_SCROLL_GAP : 0 })
+    .scrollBar(BarState.Auto)
+  }
+
   @Builder
   private aboutPage() {
     Scroll() {
@@ -870,15 +1075,6 @@ export struct LobbyStorageAboutPage {
             .layoutWeight(1)
           }
           .width('100%')
-          Button('检查更新')
-            .width('100%')
-            .height(48)
-            .backgroundColor(accentHexFor(this.accentIndex))
-            .fontColor(Color.White)
-            .borderRadius(24)
-            .onClick(() => {
-              void this.checkUpdates();
-            })
         }
         .width('100%')
         .padding(16)
@@ -890,6 +1086,14 @@ export struct LobbyStorageAboutPage {
           this.kvRow('作者', 'DYL')
           Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
           this.kvRow('说明', '观战、回放与服务器管理')
+          Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
+          this.actionRow('系统代理', this.proxyModeLabel(), () => {
+            this.onOpenProxy();
+          }, true)
+          Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
+          this.actionRow('检查更新', this.updateStatus, () => {
+            void this.checkUpdates();
+          }, true)
           Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
           this.actionRow('更新日志', this.changelogLoading ? '加载中…' : '', () => {
             this.onBackChangelog();
@@ -1240,6 +1444,8 @@ export struct LobbyStorageAboutPage {
       this.storagePage()
     } else if (this.mode === 'changelog') {
       this.changelogPage()
+    } else if (this.mode === 'proxy') {
+      this.proxyPage()
     } else {
       this.aboutPage()
     }
