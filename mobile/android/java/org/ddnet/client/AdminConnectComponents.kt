@@ -74,6 +74,7 @@ internal fun phaseDescription(phase: AdminPhase): String = when(phase) {
 internal fun AdminConnectScreen(
 	phase: AdminPhase,
 	address: String,
+	username: String,
 	password: String,
 	statusDetail: String,
 	errorText: String,
@@ -81,6 +82,7 @@ internal fun AdminConnectScreen(
 	canConnect: Boolean,
 	savedPasswordAvailable: Boolean,
 	onAddressChange: (String) -> Unit,
+	onUsernameChange: (String) -> Unit,
 	onPasswordChange: (String) -> Unit,
 	onConnect: () -> Unit,
 	onCancel: () -> Unit,
@@ -107,7 +109,16 @@ internal fun AdminConnectScreen(
 					ListItem(
 						colors = transparentListItemColors(),
 						headlineContent = { Text(server.alias, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-						supportingContent = { Text(server.address.substringAfter("://"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+						supportingContent = {
+							Text(
+								listOf(
+									server.address.substringAfter("://"),
+									server.username.takeIf { it.isNotBlank() }?.let { "用户名 $it" },
+								).filterNotNull().joinToString(" · "),
+								maxLines = 1,
+								overflow = TextOverflow.Ellipsis,
+							)
+						},
 						trailingContent = {
 							Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
 								FilledTonalButton(
@@ -144,6 +155,17 @@ internal fun AdminConnectScreen(
 				supportingText = { Text("格式为 IP:端口；省略端口时默认使用 8303") },
 			)
 			OutlinedTextField(
+				value = username,
+				onValueChange = onUsernameChange,
+				modifier = Modifier.fillMaxWidth(),
+				label = { Text("用户名") },
+				placeholder = { Text("官方服务器填 admin / mod / helper；社区通常留空") },
+				singleLine = true,
+				enabled = !sessionRunning && !saving,
+				keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+				supportingText = { Text("官方 DDNet 服务器需要用户名；社区服务器通常只需密码") },
+			)
+			OutlinedTextField(
 				value = password,
 				onValueChange = onPasswordChange,
 				modifier = Modifier.fillMaxWidth(),
@@ -161,7 +183,7 @@ internal fun AdminConnectScreen(
 						when {
 							password.isEmpty() && savedPasswordAvailable -> "连接时使用本机保存的密码"
 							password.isEmpty() && phase in setOf(AdminPhase.Disconnected, AdminPhase.Failed, AdminPhase.Timeout) -> "重试时请输入密码"
-							else -> "官方服务器不需要用户名；可为常用服务器加密保存密码"
+							else -> "可为常用服务器加密保存密码"
 						},
 					)
 				},
@@ -200,7 +222,7 @@ internal fun AdminConnectScreen(
 		SectionCard("连接说明") {
 			Text(
 				text = "1. 连接服务器并等待加入完成。\n" +
-					"2. 自动提交管理员密码（官方服务器不需要用户名）。\n" +
+					"2. 自动提交用户名与管理员密码（官方服务器需要用户名，社区服务器通常留空）。\n" +
 					"3. 鉴权通过后进入玩家与命令控制台。",
 				style = MaterialTheme.typography.bodySmall,
 				color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -287,14 +309,13 @@ internal fun LiveAdminWorkspace(token: String, address: String, onExit: () -> Un
 	var selected by remember { mutableStateOf<SpectatorNative.RconPlayer?>(null) }
 	var actionError by remember { mutableStateOf("") }
 
-	fun send(text: String, target: SpectatorNative.RconPlayer? = null, onSuccess: () -> Unit) {
+	fun send(text: String, onSuccess: () -> Unit) {
 		if(busy || text.isBlank() || state?.connected != true) return
 		busy = true
 		scope.launch {
 			try {
 				val result = withContext(Dispatchers.IO) {
-					if(target != null && !bridge.snapshot().players.containsPlayer(target)) 3
-					else bridge.execute(text)
+					runCatching { bridge.execute(text) }.getOrDefault(-1)
 				}
 				if(result == RCON_OK) onSuccess()
 				else if(selected != null) actionError = rconResultLabel(result)
@@ -309,15 +330,37 @@ internal fun LiveAdminWorkspace(token: String, address: String, onExit: () -> Un
 		}
 	}
 
-	fun manage(text: String) {
+	fun manage(action: Int, duration: Int = 0, reason: String = "") {
 		val player = selected ?: return
-		if(state?.players?.containsPlayer(player) != true || state?.connected != true) {
-			actionError = "玩家列表已变更，请返回列表重新选择。"
+		if(state?.connected != true) {
+			actionError = "管理连接已断开"
 			return
 		}
-		send(text, player) {
-			selected = null
-			actionError = ""
+		if(busy) return
+		busy = true
+		actionError = ""
+		scope.launch {
+			try {
+				val result = withContext(Dispatchers.IO) {
+					runCatching { bridge.playerAction(player.id, player.name, action, duration, reason) }.getOrDefault(-1)
+				}
+				when(result) {
+					RCON_OK -> {
+						selected = null
+						actionError = ""
+					}
+					SpectatorNative.STATUS_NOT_FOUND ->
+						actionError = "玩家列表已变更，请返回列表重新选择。"
+					else ->
+						actionError = "发送失败：${rconResultLabel(result)}"
+				}
+			} catch(exception: CancellationException) {
+				throw exception
+			} catch(exception: Exception) {
+				snackbars.showSnackbar("无法访问大厅管理连接")
+			} finally {
+				busy = false
+			}
 		}
 	}
 
@@ -374,19 +417,19 @@ internal fun LiveAdminWorkspace(token: String, address: String, onExit: () -> Un
 		ModalBottomSheet(onDismissRequest = { if(!busy) selected = null }) {
 			AdminPlayerSheet(
 				player, busy, actionError,
-				onKick = { reason -> manage("kick ${player.id} ${encodeReason(reason)}") },
+				onKick = { reason -> manage(SpectatorNative.RCON_ACTION_KICK, 0, reason) },
 				onBan = { minutes, reason ->
 					val duration = minutes.toIntOrNull()
-					if(duration == null || duration !in 0..525600) actionError = "封禁时长需为 0–525600 分钟"
-					else manage("ban ${player.id} $duration ${encodeReason(reason)}")
+					if(duration == null) actionError = "封禁时长需为 0–525600 分钟"
+					else manage(SpectatorNative.RCON_ACTION_BAN, duration, reason)
 				},
 				onMute = { seconds, reason ->
 					val duration = seconds.toIntOrNull()
-					if(duration == null || duration !in 1..86400) actionError = "禁言时长需为 1–86400 秒"
-					else manage("muteid ${player.id} $duration ${encodeReason(reason)}")
+					if(duration == null) actionError = "禁言时长需为 1–86400 秒"
+					else manage(SpectatorNative.RCON_ACTION_MUTE, duration, reason)
 				},
-				onSetTeam = { manage("set_team ${player.id} -1") },
-				onUnmute = { manage("unmuteid ${player.id}") },
+				onSetTeam = { manage(SpectatorNative.RCON_ACTION_MOVE_SPECTATORS) },
+				onUnmute = { manage(SpectatorNative.RCON_ACTION_UNMUTE) },
 			)
 		}
 	}
@@ -634,7 +677,7 @@ internal fun rememberLiveTeams(address: String, players: List<SpectatorNative.Rc
 		val target = adminAddress(address)
 		while(isActive && target != null) {
 			val lines = ClientActivity.nativePlayerTeams().toString(Charsets.UTF_8).lines()
-			value = if(adminAddress(lines.first()) == target) {
+			value = if(adminAddress(lines.firstOrNull().orEmpty()) == target) {
 				lines.drop(1).mapNotNull { line ->
 					val parts = line.split('\t', limit = 3)
 					if(parts.size != 3) return@mapNotNull null

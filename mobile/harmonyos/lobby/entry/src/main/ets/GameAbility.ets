@@ -6,7 +6,6 @@ import pointer from '@ohos.multimodalInput.pointer';
 import session from 'libmain.so';
 import sdl from 'libSDL3.so';
 import { ensureEngineAssets } from './EngineAssets';
-import { takeLiveRconCredential } from './LiveRconHandoff';
 
 export default class GameAbility extends UIAbility {
   onCreate(want: Want): void {
@@ -25,9 +24,19 @@ export default class GameAbility extends UIAbility {
       AppStorage.setOrCreate('gameLaunchParams', JSON.stringify(safe));
     } catch (error) {
     }
-    const rconToken = source['rconToken'];
-    const rconSecret = typeof rconToken === 'string' ? takeLiveRconCredential(this.context, rconToken) : '';
-    AppStorage.setOrCreate('gameRconPassword', rconSecret);
+    const rconLivePort = source['rconLivePort'];
+    const rconLiveToken = source['rconLiveToken'];
+    const livePort = typeof rconLivePort === 'number' ? rconLivePort : 0;
+    const liveToken = typeof rconLiveToken === 'string' ? rconLiveToken : '';
+    let rconLiveAttached = false;
+    if (livePort > 0 && liveToken.length > 0) {
+      try {
+        rconLiveAttached = (session.rconAttachLiveShare(livePort, liveToken) as number) === 0;
+      } catch (error) {
+        hilog.warn(0, 'DDNet', 'Could not attach live RCON share: %{public}s', String(error));
+      }
+    }
+    AppStorage.setOrCreate('gameRconLiveAttached', rconLiveAttached);
     const server = want.parameters?.['server'];
     const followName = want.parameters?.['followName'];
     const demo = want.parameters?.['demo'];

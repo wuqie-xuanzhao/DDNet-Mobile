@@ -49,6 +49,13 @@ public:
 		std::vector<SPlayer> m_Players;
 		bool m_PlayersComplete = false;
 	};
+	enum class EExecuteResult : uint32_t
+	{
+		Ok = 0,
+		Busy = 1,
+		PlayerUnavailable = 2,
+	};
+
 	SAdminView AdminView() const;
 
 	CQmRconSession();
@@ -57,21 +64,19 @@ public:
 	CQmRconSession(const CQmRconSession &) = delete;
 	CQmRconSession &operator=(const CQmRconSession &) = delete;
 
-	// 带密码连接：同一调用内登记凭据并请求鉴权，会话线程在 Ready 后自动发送
-	// （与 shells 分步调 Auth 等价，但不需要壳等 Ready）。Username 可为空串
-	// （官方服务端空用户名时校验默认 admin/mod/helper key）。
-	void Connect(const std::string &Address, uint32_t TimeoutMs);
+	// 带凭据连接：同一调用内登记凭据并请求鉴权，会话线程在 Ready 后自动发送。
+	// 官方服务器需要用户名（admin/mod/helper）；社区服务器通常用户名留空。
+	// 密码必填，空密码由 ABI 层拒绝。
 	void Connect(const std::string &Address, uint32_t TimeoutMs, const std::string &Username, const std::string &Password);
-	bool Auth(const std::string &Username, const std::string &Password);
+	EExecuteResult ExecutePlayerCommand(int32_t PlayerId, const std::string &ExpectedName, const std::string &Command);
 	bool Execute(const std::string &Command, bool CaptureStatus);
 	void Disconnect();
 
-	SSnapshot Snapshot() const;
 	size_t PollLog(char *pOut, size_t Capacity, uint32_t *pDropped);
-	size_t Players(std::vector<SPlayer> *pOut, bool *pComplete) const;
 
 private:
 	void SetCredentialsLocked(const std::string &Username, const std::string &Password);
+	bool EnqueueLocked(const std::string &Command, bool CaptureStatus);
 
 	struct SPendingCommand
 	{

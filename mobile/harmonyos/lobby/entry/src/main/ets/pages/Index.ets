@@ -15,7 +15,6 @@ import { bookmarkKey, buildSettingsSnapshot, DisplayChangeListener, fitGameUtf8,
   roundRefreshRate, ServerBookmark, unregisterDisplayRefresh } from '../LobbyLogic';
 import { collectDemos, demoDirectoryFor, exportDemoFile, importDemoFile } from '../DemoFiles';
 import { confirmClearAutoDemos, confirmClearFriends, confirmDeleteDemo } from '../LobbyDialogs';
-import { clearLiveRconCredential, writeLiveRconCredential } from '../LiveRconHandoff';
 import { LobbyFriendPage } from '../components/LobbyFriendPage';
 import { EMPTY_FRIEND_SEARCH_SNAPSHOT, FriendPlayerController, FriendPlayerSearchSnapshot } from '../FriendPlayerSearch';
 import { LobbyTabBar, LobbyTabBarItem } from '../components/LobbyTabBar';
@@ -1119,13 +1118,13 @@ struct Index {
       19, this.gamePanelOpacity, 20, on(this.gameShowScoreHud)];
   }
 
-  private async launchGame(server: string, followName: string, demo: string, rconPassword: string = ''): Promise<void> {
+  private async launchGame(server: string, followName: string, demo: string,
+    rconLivePort: number = 0, rconLiveToken: string = ''): Promise<void> {
     if (this.launching) {
       return;
     }
     this.launching = true;
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    const rconToken = rconPassword.length > 0 ? writeLiveRconCredential(context, rconPassword) : '';
     try {
       const want: Want = {
         bundleName: context.abilityInfo.bundleName,
@@ -1136,7 +1135,7 @@ struct Index {
           appearance: this.appearance,
           skinSource: this.skinSource, skinUrl: this.skinUrl, languageFile: resolveLanguageFile(this.languageFileSel),
           autoDemo: this.autoDemoRecord, autoDemoMax: this.autoDemoMax,
-          rconToken: rconToken, backend: this.backend,
+          rconLivePort: rconLivePort, rconLiveToken: rconLiveToken, backend: this.backend,
           gameOptions: this.gameOptionsWire() }
       };
       await context.startAbility(want);
@@ -1145,7 +1144,6 @@ struct Index {
         this.recordRecentServer(server, live?.name ?? '');
       }
     } catch {
-      clearLiveRconCredential(context, rconToken);
       this.notify('无法启动观战引擎');
     } finally {
       this.launching = false;
@@ -1363,8 +1361,8 @@ struct Index {
     RconAdmin({
       initialAddress: '',
       showViewLive: true,
-      onViewLive: (address: string, password: string) => {
-        void this.launchGame(address, '', '', password);
+      onViewLive: (address: string, port: number, token: string) => {
+        void this.launchGame(address, '', '', port, token);
       }
     })
   }

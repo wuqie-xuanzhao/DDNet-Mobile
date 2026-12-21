@@ -58,6 +58,18 @@ internal object LiveAdminSession {
 					result.putInt("result", -1)
 				else result.putInt("result", SpectatorNative.rconExecute(command))
 			}
+			"player_action" -> {
+				val playerId = extras?.getInt("playerId", -1) ?: -1
+				val name = extras?.getString("name").orEmpty()
+				val action = extras?.getInt("action", 0) ?: 0
+				val duration = extras?.getInt("duration", 0) ?: 0
+				val reason = extras?.getString("reason").orEmpty()
+				result.putInt(
+					"result",
+					if(playerId < 0 || action < 0 || duration < 0) SpectatorNative.STATUS_INVALID_ARGUMENT
+					else SpectatorNative.rconPlayerAction(playerId, name, action, duration, reason),
+				)
+			}
 		}
 		return result
 	}
@@ -99,6 +111,20 @@ internal class LiveAdminClient(context: Context, private val token: String) {
 
 	fun execute(text: String): Int =
 		resolver.call(endpoint, "execute", token, Bundle().apply { putString("command", text) })?.getInt("result", -1) ?: -1
+
+	fun playerAction(playerId: Int, name: String, action: Int, duration: Int, reason: String): Int =
+		resolver.call(
+			endpoint,
+			"player_action",
+			token,
+			Bundle().apply {
+				putInt("playerId", playerId)
+				putString("name", name)
+				putInt("action", action)
+				putInt("duration", duration)
+				putString("reason", reason)
+			},
+		)?.getInt("result", -1) ?: -1
 
 	fun refresh() {
 		resolver.call(endpoint, "status", token, null)

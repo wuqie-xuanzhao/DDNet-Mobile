@@ -2,7 +2,6 @@ import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import session from 'libmain.so';
 import { accentHexFor } from '../LobbyTheme';
-import { normalizeServerAddress } from '../LobbyLogic';
 import { RconSavedServer, RconSavedStore } from '../RconSavedStore';
 
 interface RconPlayerRow {
@@ -35,6 +34,11 @@ const STATE_AUTH_FAILED = 7;
 const STATE_FAILED = 8;
 const STATE_TIMEOUT = 9;
 const RCON_OK = 0;
+const RCON_ACTION_KICK = 1;
+const RCON_ACTION_BAN = 2;
+const RCON_ACTION_MUTE = 3;
+const RCON_ACTION_UNMUTE = 4;
+const RCON_ACTION_MOVE_SPECTATORS = 5;
 const SNAPSHOT_FAILURE_LIMIT = 10;
 
 @Component
@@ -42,13 +46,16 @@ export struct RconAdmin {
   @StorageProp('lobbyAccent') accentIndex: number = 0;
   @StorageProp('lobbyUseMisans') useMisans: boolean = true;
   initialAddress: string = '';
+  initialUsername: string = '';
   initialPassword: string = '';
   autoConnect: boolean = false;
+  remoteLive: boolean = false;
   showViewLive: boolean = false;
-  onViewLive: (address: string, password: string) => void = () => {
+  onViewLive: (address: string, port: number, token: string) => void = () => {
   };
 
   @State private address: string = '';
+  @State private username: string = '';
   @State private password: string = '';
   @State private alias: string = '';
   @State private savePassword: boolean = true;
@@ -72,11 +79,10 @@ export struct RconAdmin {
   @State private selected: RconPlayerRow | null = null;
   @State private sheetOpen: boolean = false;
   private pollFailures: number = 0;
-  private joinStartedAt: number = 0;
   private timer: number = -1;
   private logScroller: Scroller = new Scroller();
   private savedStore: RconSavedStore | null = null;
-  private connectedSecret: string = '';
+  private liveShareStarted: boolean = false;
 
   aboutToAppear(): void {
     try {
@@ -89,6 +95,9 @@ export struct RconAdmin {
     }
     if (this.initialAddress.length > 0) {
       this.address = this.normalizeAddress(this.initialAddress);
+    }
+    if (this.initialUsername.length > 0) {
+      this.username = this.initialUsername;
     }
     if (this.initialPassword.length > 0) {
       this.password = this.initialPassword;
@@ -107,6 +116,9 @@ export struct RconAdmin {
     if (this.timer >= 0) {
       clearInterval(this.timer);
       this.timer = -1;
+    }
+    if (this.remoteLive || this.liveShareStarted) {
+      return;
     }
     try {
       session.rconDisconnect();
@@ -160,32 +172,6 @@ export struct RconAdmin {
     return labels[status] ?? `未知错误（${status}）`;
   }
 
-  private sanitizeReason(raw: string): string {
-    let value = '';
-    for (const character of raw) {
-      const code = character.charCodeAt(0);
-      value += code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f) ? ' ' : character;
-    }
-    return value.replace(/\s+/g, ' ').trim().slice(0, 120);
-  }
-
-  private encodeReason(raw: string): string {
-    const clean = this.sanitizeReason(raw);
-    return `"${clean.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-  }
-
-  private parseBounded(text: string, minimum: number, maximum: number): number | undefined {
-    const value = text.trim();
-    if (!/^\d+$/.test(value)) {
-      return undefined;
-    }
-    const parsed = Number(value);
-    if (!Number.isInteger(parsed) || parsed < minimum || parsed > maximum) {
-      return undefined;
-    }
-    return parsed;
-  }
-
   private failureFallback(): string {
     if (this.stateCode === STATE_AUTH_FAILED) {
       return '服务器拒绝了管理员密码。';
@@ -212,40 +198,15 @@ export struct RconAdmin {
   }
 
   private normalizeAddress(value: string): string {
-    let raw = value.trim();
+    const raw = value.trim();
     if (raw.length === 0) {
       return '';
     }
-    const schemeEnd = raw.indexOf('://');
-    let scheme = '';
-    let host = raw;
-    if (schemeEnd >= 0) {
-      scheme = raw.substring(0, schemeEnd + 3).toLowerCase();
-      host = raw.substring(schemeEnd + 3);
-    }
-    const slash = host.search(/[/?#]/);
-    if (slash >= 0) {
-      host = host.substring(0, slash);
-    }
-    if (host.length === 0) {
+    try {
+      return session.rconNormalizeAddress(raw) as string;
+    } catch {
       return '';
     }
-    if (host.indexOf(':') < 0 || host.endsWith(']')) {
-      host = `${host}:8303`;
-    }
-    if (scheme.length === 0) {
-      const normalized = normalizeServerAddress(host);
-      return normalized ?? '';
-    }
-    if (scheme === 'ddnet://' || scheme === 'udp://') {
-      const normalized = normalizeServerAddress(host);
-      return normalized ?? '';
-    }
-    if (scheme === 'tw-0.6+udp://' || scheme === 'tw-0.7+udp://') {
-      const normalized = normalizeServerAddress(`${scheme}${host}`);
-      return normalized ?? '';
-    }
-    return '';
   }
 
   private stateColor(): Resource | string {
@@ -271,16 +232,23 @@ export struct RconAdmin {
     }
     const aliasText = this.alias.trim();
     const label = (aliasText.length > 0 ? aliasText : target).slice(0, 48);
-    const updated: RconSavedServer[] = [{ alias: label, address: target },
+    const updated: RconSavedServer[] = [{ alias: label, address: target, username: this.username.trim() },
       ...this.savedServers.filter((item: RconSavedServer) => item.address !== target)];
     if (!this.savedStore.save(updated)) {
       this.lastError = '保存失败';
       return;
     }
-    const secret = this.savePassword ? this.password : '';
-    const secretSaved = await this.savedStore.savePassword(target, secret);
+    let secretSaved = true;
+    if (this.savePassword) {
+      if (this.password.length > 0) {
+        secretSaved = await this.savedStore.savePassword(target, this.password);
+      }
+    } else {
+      await this.savedStore.deletePassword(target);
+    }
     this.savedServers = updated;
-    this.savedNotice = secretSaved ? (secret.length > 0 ? '已保存服务器，密码已加密保存' : '已保存服务器') :
+    this.savedNotice = secretSaved ?
+      (this.savePassword && this.password.length > 0 ? '已保存服务器，密码已加密保存' : '已保存服务器') :
       '服务器已保存，但密码无法写入安全存储';
     this.lastError = '';
   }
@@ -290,6 +258,7 @@ export struct RconAdmin {
       return;
     }
     this.address = server.address;
+    this.username = server.username;
     this.alias = server.alias;
     this.password = '';
     this.lastError = '';
@@ -299,6 +268,8 @@ export struct RconAdmin {
       this.password = secret;
       if (secret.length > 0) {
         this.connect();
+      } else {
+        this.lastError = '该服务器未保存密码，请输入密码后连接。';
       }
     });
   }
@@ -329,7 +300,6 @@ export struct RconAdmin {
       return;
     }
     this.busy = true;
-    this.connectedSecret = this.password;
     this.authenticated = false;
     this.players = [];
     this.playersComplete = false;
@@ -341,19 +311,16 @@ export struct RconAdmin {
     this.selected = null;
     this.sheetOpen = false;
     this.pollFailures = 0;
-    this.joinStartedAt = Date.now();
     this.stateCode = STATE_CONNECTING;
     try {
-      const status: number = session.rconConnect(target, 5000, "", this.password) as number;
+      const status: number = session.rconConnect(target, 5000, this.username.trim(), this.password) as number;
       if (status !== 0) {
         this.busy = false;
-        this.joinStartedAt = 0;
         this.stateCode = STATE_FAILED;
         this.lastError = `无法发起连接：${this.rconResultLabel(status)}`;
       }
     } catch {
       this.busy = false;
-      this.joinStartedAt = 0;
       this.stateCode = STATE_FAILED;
       this.lastError = '无法发起连接：本地调用异常';
     }
@@ -370,6 +337,9 @@ export struct RconAdmin {
       this.pollFailures = 0;
       this.stateCode = snapshot.state;
       this.connected = snapshot.connected;
+      if (this.address.length === 0 && snapshot.address.length > 0) {
+        this.address = snapshot.address;
+      }
       if (snapshot.lastError.length > 0) {
         this.lastError = snapshot.lastError;
       }
@@ -382,9 +352,7 @@ export struct RconAdmin {
           this.password = '';
           this.lastError = '';
         }
-        const latest = (snapshot.players ?? [])
-          .filter((player: RconPlayerRow) => player.client.toLowerCase() !== 'connecting')
-          .sort((first: RconPlayerRow, second: RconPlayerRow) => first.id - second.id);
+        const latest = snapshot.players ?? [];
         if (!this.samePlayers(this.players, latest)) {
           this.players = latest;
         }
@@ -396,16 +364,12 @@ export struct RconAdmin {
         if (snapshot.state === STATE_AUTH_FAILED || snapshot.state === STATE_FAILED ||
           snapshot.state === STATE_TIMEOUT) {
           this.busy = false;
-          this.connectedSecret = '';
           if (this.lastError.length === 0) {
             this.lastError = this.failureFallback();
           }
         } else if (snapshot.state === STATE_DISCONNECTED || snapshot.state === STATE_IDLE) {
-          if (previousAuthenticated || (this.busy && this.joinStartedAt > 0 &&
-            Date.now() - this.joinStartedAt > 2000)) {
+          if (previousAuthenticated || this.busy) {
             this.busy = false;
-            this.connectedSecret = '';
-            this.joinStartedAt = 0;
             this.stateCode = STATE_DISCONNECTED;
             if (this.lastError.length === 0) {
               this.lastError = previousAuthenticated ?
@@ -423,8 +387,7 @@ export struct RconAdmin {
       if (this.pollFailures >= SNAPSHOT_FAILURE_LIMIT) {
         this.busy = false;
         this.authenticated = false;
-        this.joinStartedAt = 0;
-            this.stateCode = STATE_FAILED;
+        this.stateCode = STATE_FAILED;
         this.lastError = '无法读取 RCON 会话状态。';
         try {
           session.rconDisconnect();
@@ -438,8 +401,6 @@ export struct RconAdmin {
     this.stateCode = nextState;
     this.busy = false;
     this.authenticated = false;
-    this.connectedSecret = '';
-    this.joinStartedAt = 0;
     if (this.lastError.length === 0) {
       this.lastError = fallback;
     }
@@ -481,7 +442,7 @@ export struct RconAdmin {
     }
     this.authenticated = false;
     this.busy = false;
-    this.connectedSecret = '';
+    this.liveShareStarted = false;
     this.players = [];
     this.playersComplete = false;
     this.stateCode = STATE_IDLE;
@@ -489,7 +450,6 @@ export struct RconAdmin {
     this.actionError = '';
     this.actionBusy = false;
     this.pollFailures = 0;
-    this.joinStartedAt = 0;
     this.selected = null;
     this.sheetOpen = false;
   }
@@ -524,8 +484,12 @@ export struct RconAdmin {
     this.sheetOpen = true;
   }
 
-  private runPlayerAction(text: string, label: string): void {
+  private runPlayerAction(action: number, duration: number, reason: string, label: string): void {
     if (this.actionBusy) {
+      return;
+    }
+    const target = this.selected;
+    if (target === null) {
       return;
     }
     if (!this.authenticated) {
@@ -535,11 +499,13 @@ export struct RconAdmin {
     this.actionBusy = true;
     this.actionError = '';
     try {
-      const status: number = session.rconExecute(text) as number;
+      const status: number = session.rconPlayerAction(target.id, target.name, action, duration, reason) as number;
       if (status === RCON_OK) {
         this.actionMessage = label;
         this.sheetOpen = false;
         this.selected = null;
+      } else if (status === 3) {
+        this.actionError = '玩家列表已变更，请返回列表重新选择。';
       } else {
         this.actionError = `发送失败：${this.rconResultLabel(status)}`;
       }
@@ -554,8 +520,7 @@ export struct RconAdmin {
     if (this.selected === null) {
       return;
     }
-    const reason = this.encodeReason(this.playerReason || '管理员移出');
-    this.runPlayerAction(`kick ${this.selected.id} ${reason}`,
+    this.runPlayerAction(RCON_ACTION_KICK, 0, this.playerReason,
       `已发送踢出命令：${this.selected.name}`);
   }
 
@@ -563,13 +528,13 @@ export struct RconAdmin {
     if (this.selected === null) {
       return;
     }
-    const minutes = this.parseBounded(this.banMinutes, 0, 525600);
-    if (minutes === undefined) {
+    const raw = this.banMinutes.trim();
+    const minutes = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isInteger(minutes)) {
       this.actionError = '封禁时长需为 0–525600 分钟（0 表示永久）。';
       return;
     }
-    const reason = this.encodeReason(this.playerReason || '违反服务器规则');
-    this.runPlayerAction(`ban ${this.selected.id} ${minutes} ${reason}`,
+    this.runPlayerAction(RCON_ACTION_BAN, minutes, this.playerReason,
       `已发送封禁命令：${this.selected.name}`);
   }
 
@@ -577,13 +542,13 @@ export struct RconAdmin {
     if (this.selected === null) {
       return;
     }
-    const seconds = this.parseBounded(this.muteSeconds, 1, 86400);
-    if (seconds === undefined) {
+    const raw = this.muteSeconds.trim();
+    const seconds = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isInteger(seconds)) {
       this.actionError = '禁言时长需为 1–86400 秒。';
       return;
     }
-    const reason = this.encodeReason(this.playerReason || '违反服务器规则');
-    this.runPlayerAction(`muteid ${this.selected.id} ${seconds} ${reason}`,
+    this.runPlayerAction(RCON_ACTION_MUTE, seconds, this.playerReason,
       `已发送禁言命令：${this.selected.name}`);
   }
 
@@ -591,7 +556,7 @@ export struct RconAdmin {
     if (this.selected === null) {
       return;
     }
-    this.runPlayerAction(`set_team ${this.selected.id} -1`,
+    this.runPlayerAction(RCON_ACTION_MOVE_SPECTATORS, 0, '',
       `已发送移入观战命令：${this.selected.name}`);
   }
 
@@ -599,7 +564,7 @@ export struct RconAdmin {
     if (this.selected === null) {
       return;
     }
-    this.runPlayerAction(`unmuteid ${this.selected.id}`,
+    this.runPlayerAction(RCON_ACTION_UNMUTE, 0, '',
       `已发送解除禁言命令：${this.selected.name}`);
   }
 
@@ -690,7 +655,7 @@ export struct RconAdmin {
                   .fontColor($r('sys.color.ohos_id_color_text_primary'))
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(server.address)
+                Text(server.address + (server.username.length > 0 ? ` · 用户名 ${server.username}` : ''))
                   .fontFamily((this.useMisans ? 'MiSans' : ''))
                   .fontSize(12)
                   .fontColor($r('sys.color.ohos_id_color_text_secondary'))
@@ -724,6 +689,17 @@ export struct RconAdmin {
         .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
         .onChange((value: string) => { this.address = value; })
         .onSubmit(() => { this.connect(); })
+      Text('用户名（官方服务器必填，社区通常留空）')
+        .fontFamily((this.useMisans ? 'MiSans' : ''))
+        .fontSize(13)
+        .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+        .width('100%')
+      TextInput({ text: this.username, placeholder: '官方服务器填 admin / mod / helper；社区留空' })
+        .caretColor(accentHexFor(this.accentIndex)) .height(44)
+        .maxLength(64)
+        .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
+        .onChange((value: string) => { this.username = value; })
+        .onSubmit(() => { this.connect(); })
       Text('管理员密码')
         .fontFamily((this.useMisans ? 'MiSans' : ''))
         .fontSize(13)
@@ -750,7 +726,7 @@ export struct RconAdmin {
           .onChange((isOn: boolean) => { this.savePassword = isOn; })
       }
       .width('100%')
-      Text('官方 DDNet 服务器只需要密码，不需要用户名；连接后会占用一个观战位。')
+      Text('官方 DDNet 服务器需要用户名（admin / mod / helper）；社区服务器通常只填密码、用户名留空。连接后会占用一个观战位。')
         .fontFamily((this.useMisans ? 'MiSans' : ''))
         .fontSize(12)
         .fontColor($r('sys.color.ohos_id_color_text_secondary'))
@@ -966,9 +942,25 @@ export struct RconAdmin {
           .backgroundColor(accentHexFor(this.accentIndex))
           .onClick(() => {
             const address = this.normalizeAddress(this.address);
-            if (address.length > 0) {
-              this.onViewLive(address, this.connectedSecret);
+            if (address.length === 0) {
+              this.lastError = '服务器地址无效。';
+              return;
             }
+            try {
+              const share: string = session.rconStartLiveShare() as string;
+              const separator = share.indexOf(':');
+              if (separator > 0) {
+                const port = Number(share.substring(0, separator));
+                const token = share.substring(separator + 1);
+                if (port > 0 && port <= 65535 && token.length > 0) {
+                  this.liveShareStarted = true;
+                  this.onViewLive(address, port, token);
+                  return;
+                }
+              }
+            } catch {
+            }
+            this.lastError = '无法启动实时画面连接。';
           })
       }
       if (!this.authenticated) {

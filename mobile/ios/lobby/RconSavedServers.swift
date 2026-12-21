@@ -4,7 +4,25 @@ import Security
 struct RconSavedServer: Codable, Identifiable, Hashable {
     let alias: String
     let address: String
+    let username: String
     var id: String { address }
+
+    init(alias: String, address: String, username: String = "") {
+        self.alias = alias
+        self.address = address
+        self.username = username
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case alias, address, username
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        alias = try container.decode(String.self, forKey: .alias)
+        address = try container.decode(String.self, forKey: .address)
+        username = try container.decodeIfPresent(String.self, forKey: .username) ?? ""
+    }
 }
 
 enum RconSavedServerStore {

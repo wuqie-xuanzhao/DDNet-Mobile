@@ -5,6 +5,7 @@ import { util } from '@kit.ArkTS';
 export interface RconSavedServer {
   alias: string;
   address: string;
+  username: string;
 }
 
 const SERVERS_KEY = 'savedAdminServers';
@@ -54,7 +55,8 @@ export class RconSavedStore {
           continue;
         }
         const alias = item.alias.trim().length > 0 ? item.alias.trim() : address;
-        const entry: RconSavedServer = { alias: alias, address: address };
+        const username = typeof item.username === 'string' ? item.username.trim() : '';
+        const entry: RconSavedServer = { alias: alias, address: address, username: username };
         result.push(entry);
       }
       return result;

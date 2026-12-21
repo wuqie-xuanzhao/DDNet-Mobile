@@ -77,9 +77,13 @@ export interface RconPlayer {
 
 export const rconConnect: (address: string, timeoutMs: number, username: string, password: string) => number;
 export const rconExecute: (command: string) => number;
+export const rconNormalizeAddress: (address: string) => string;
+export const rconPlayerAction: (playerId: number, expectedName: string, action: number, duration: number, reason: string) => number;
 export const rconDisconnect: () => number;
 export const rconSnapshot: () => RconSnapshot;
 export const rconPollLog: (maxBytes: number) => string;
+export const rconStartLiveShare: () => string;
+export const rconAttachLiveShare: (port: number, token: string) => number;
 export const consumeSpectatorMenuRequest: () => boolean;
 export const spectatorMenuAction: (action: number) => void;
 export interface SpectatorMenuSnapshot {

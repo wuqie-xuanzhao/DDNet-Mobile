@@ -170,8 +170,8 @@ iOS：
 - Android 保持 `LobbyActivity` + `ClientActivity` 两个 Activity、两个进程，不合并。
 - HarmonyOS 0.4 保持 `EntryAbility` + `GameAbility` 两个 Ability：SDL3 OHOS 后端在 `SDL_main` 返回后直接 `exit(rc)`，单 Ability 会导致退出游戏即杀大厅。
 - 断线或主动退出必须回到大厅；HUD `MENU`、返回键、游戏内菜单按钮只能走原生浮层，禁止 `CMenus` / `CEditor`。
-- RCON 鉴权只输密码，不要求用户名：官方服务端在用户名为空时校验默认 admin / mod / helper key。
-- RCON 地址使用 `LobbyServer.pingAddress`（优先 0.6 地址）并去掉 `tw-0.x+udp://` 前缀；Android / HarmonyOS 共用同一套 C ABI。
+- RCON 鉴权使用用户名（可空）+ 必填密码：官方服务器需要 `admin` / `mod` / `helper` 等用户名，社区服务器通常用户名留空；三端壳必须把用户名与密码一起传给 C ABI，保存服务器时一并保存用户名。空密码或缺失的用户名输入必须在壳层/ABI 拒绝。
+- RCON 地址经统一 C ABI 归一化：接受裸 `host[:port]`、`tw-0.6/0.7+udp://`、`ddnet://`、`udp://`，省略端口补 8303；连接前去掉 scheme。`LobbyServer.pingAddress` 仍优先 0.6 地址。
 - 好友同名多服逐条显示；置顶 / 在线 / 离线分组；头像按好友当前所在服务器的 0.6 皮肤解析，离线回退 `default`。
 - 自定义颜色：灰度化 + `BlendMode.Modulate` 着色，必须保留 alpha；`Color.hsl` 的 saturation/lightness 是 `0..1`。
 - Android 好友头像按 6.x 皮肤图集 + `RenderTee6` 几何绘制：body 96×96 画进 64×64 四边形；左右眼各 25.6，右侧镜像；双脚中心 `(-7,10)` / `(7,10)`，先描边后填充；不加背景、不加边框。
@@ -291,13 +291,13 @@ iOS：
 
 ### E. 管理台
 
-- [x] 三端独立竖屏 RCON 页使用 `IP:Port` 和密码，沿用 C ABI `RconSession`。
-- [x] 三端保存常用管理服务器的别名、地址和可选密码：Android 本地 AES-GCM/Keystore，HarmonyOS Asset Store，iOS Keychain；已保存密码的项目可一键登录。
+- [x] 三端独立竖屏 RCON 页使用 `IP:Port`、可选用户名（官方服务器必填）和密码，沿用 C ABI `RconSession`。
+- [x] 三端保存常用管理服务器的别名、地址、用户名和可选密码：/READY 本地 AES-GCM/Keystore，HarmonyOS Asset Store，iOS Keychain；已保存密码的项目可一键登录。
 - [x] Android 纯管理态提供玩家 ID 和名字、踢出/封禁/禁言/移入观战、原始命令、服务器输出及手动重试。
 - [x] Android 断线后可直接重试，匹配的已保存密码在点击时解密；鉴权失败时支持手工更正密码。临时连接重试需重新输入密码。
 - [x] Android 横屏 RCON 从同服游戏快照按玩家 ID 和名字补充队伍。纯管理态沿用官方 `status` 提供的字段。
 - [x] Android 管理列表从 RCON `status` 取玩家 ID 和姓名，头像走 DDStats 和皮肤缓存。
-- [x] Android 「查看实时画面」进入横屏观战，管理浮层复用大厅的 RCON 连接。
+- [x] 三端「查看实时画面」进入横屏观战，管理浮层复用大厅已鉴权的 RCON 连接；HarmonyOS 通过主进程本机回环 token 代理复用，不把密码落盘或放在 Want 参数中。
 - [ ] 纯管理态聊天待定。RCON 不提供聊天历史；已有实时画面时通过游戏窗口聊天。
 - [x] Android 鉴权成功后清除密码输入，只有用户选择保存时才写入密文。
 

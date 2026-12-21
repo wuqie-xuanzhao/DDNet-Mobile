@@ -130,7 +130,7 @@ struct Game {
   @State private menuPanelOpacity: number = 70;
   @State private spectatorAddress: string = '';
   @State private spectatorInfo: string = '';
-  @State private rconPassword: string = '';
+  @State private rconLiveAttached: boolean = false;
   @State private timeoutReached: boolean = false;
 
   private context?: common.UIAbilityContext;
@@ -148,8 +148,7 @@ struct Game {
   aboutToAppear(): void {
     this.context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     try {
-      this.rconPassword = AppStorage.get<string>('gameRconPassword') ?? '';
-      AppStorage.setOrCreate('gameRconPassword', '');
+      this.rconLiveAttached = AppStorage.get<boolean>('gameRconLiveAttached') ?? false;
     } catch (error) {
     }
     try {
@@ -624,11 +623,10 @@ struct Game {
         this.menuRow('继续观战', this.demo.active ? '回到当前回放' : '回到当前画面', false, () => {
           this.menuOpen = false;
         })
-        this.menuRow('RCON 管理', this.spectatorAddress.length > 0 ? this.spectatorAddress : '输入服务器地址和密码',
-          false, () => {
-            this.menuOpen = false;
-            this.rconOpen = true;
-          })
+        this.menuRow('RCON 管理', '管理服务器与玩家', false, () => {
+          this.menuOpen = false;
+          this.rconOpen = true;
+        })
         this.menuRow('资源与工坊', '贴图工坊、本地导入并实时重载', false, () => {
           this.menuOpen = false;
           this.workshopOpen = true;
@@ -793,8 +791,7 @@ struct Game {
       Column() {
         RconAdmin({
           initialAddress: this.spectatorAddress,
-          initialPassword: this.rconPassword,
-          autoConnect: this.rconPassword.length > 0
+          remoteLive: this.rconLiveAttached
         })
       }
       .layoutWeight(1)

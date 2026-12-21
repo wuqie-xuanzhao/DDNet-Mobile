@@ -61,6 +61,13 @@ internal object SpectatorNative {
 	const val STATUS_NETWORK_ERROR = 7
 	const val STATUS_INTERNAL_ERROR = 8
 
+	// RCON player actions; must match QM_SPECTATOR_RCON_ACTION_* in spectator_api.h.
+	const val RCON_ACTION_KICK = 1
+	const val RCON_ACTION_BAN = 2
+	const val RCON_ACTION_MUTE = 3
+	const val RCON_ACTION_UNMUTE = 4
+	const val RCON_ACTION_MOVE_SPECTATORS = 5
+
 	// FriendProfile flag bits from QmSpectatorFriendProfile.
 	const val FRIEND_PROFILE_FLAG_HAS_COLOR_BODY = 1
 	const val FRIEND_PROFILE_FLAG_HAS_COLOR_FEET = 2
@@ -285,6 +292,9 @@ internal object SpectatorNative {
 		val playersComplete: Boolean,
 	)
 
+	fun rconNormalizeAddress(input: String): String? =
+		nativeSpectatorRconNormalizeAddress(input.toByteArray(Charsets.UTF_8))?.toString(Charsets.UTF_8)?.takeIf(String::isNotEmpty)
+
 	fun rconConnect(address: String, timeoutMs: Int = 5_000, username: String = "", password: String = ""): Int =
 		nativeSpectatorRconConnect(
 			handle,
@@ -296,6 +306,16 @@ internal object SpectatorNative {
 
 	fun rconExecute(command: String): Int =
 		nativeSpectatorRconExecute(handle, command.toByteArray(Charsets.UTF_8))
+
+	fun rconPlayerAction(playerId: Int, expectedName: String, action: Int, duration: Int = 0, reason: String = ""): Int =
+		nativeSpectatorRconPlayerAction(
+			handle,
+			playerId,
+			expectedName.toByteArray(Charsets.UTF_8),
+			action,
+			duration,
+			reason.toByteArray(Charsets.UTF_8),
+		)
 
 	fun rconDisconnect(): Int = nativeSpectatorRconDisconnect(handle)
 
@@ -400,8 +420,10 @@ internal object SpectatorNative {
 	private external fun nativeSpectatorSetPingTargets(handle: Long, addresses: Array<ByteArray>): Int
 	private external fun nativeSpectatorClearPings(handle: Long): Int
 	private external fun nativeSpectatorResortServers(handle: Long): Int
+	private external fun nativeSpectatorRconNormalizeAddress(input: ByteArray): ByteArray?
 	private external fun nativeSpectatorRconConnect(handle: Long, address: ByteArray, timeoutMs: Int, username: ByteArray, password: ByteArray): Int
 	private external fun nativeSpectatorRconExecute(handle: Long, command: ByteArray): Int
+	private external fun nativeSpectatorRconPlayerAction(handle: Long, playerId: Int, expectedName: ByteArray, action: Int, duration: Int, reason: ByteArray): Int
 	private external fun nativeSpectatorRconDisconnect(handle: Long): Int
 	private external fun nativeSpectatorRconAdminSnapshot(handle: Long): ByteArray?
 	private external fun nativeSpectatorRconPollLog(handle: Long, maxBytes: Int): ByteArray?

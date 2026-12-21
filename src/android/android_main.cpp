@@ -1102,6 +1102,32 @@ extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, 
 	return Status;
 }
 
+extern "C" JNIEXPORT jbyteArray JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconNormalizeAddress)(
+	JNIEnv *pEnv, jobject Object, jbyteArray Input)
+{
+	const std::string Raw = CopyUtf8(pEnv, Input, 512);
+	char aOut[256];
+	if(qm_spectator_rcon_normalize_address(Raw.c_str(), aOut, sizeof(aOut)) != QM_SPECTATOR_STATUS_OK || aOut[0] == '\0')
+	{
+		return nullptr;
+	}
+	return BytesFromString(pEnv, aOut);
+}
+
+extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconPlayerAction)(
+	JNIEnv *pEnv, jobject Object, jlong Handle, jint PlayerId, jbyteArray Name, jint Action, jint Duration, jbyteArray Reason)
+{
+	if(Action < 0 || Duration < 0)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	const std::string NameString = CopyUtf8(pEnv, Name);
+	const std::string ReasonString = CopyUtf8(pEnv, Reason);
+	return qm_spectator_rcon_session_player_action(
+		SpectatorFromJlong(Handle), PlayerId, NameString.c_str(),
+		static_cast<uint32_t>(Action), static_cast<uint32_t>(Duration), ReasonString.c_str());
+}
+
 extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorRconExecute)(
 	JNIEnv *pEnv, jobject Object, jlong Handle, jbyteArray Command)
 {

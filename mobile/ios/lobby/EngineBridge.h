@@ -9,8 +9,10 @@ extern "C" {
 
 void *DDNetRconCreate(void);
 void DDNetRconDestroy(void *pHandle);
-int DDNetRconConnect(void *pHandle, const char *pAddress, int TimeoutMs, const char *pPassword);
+int DDNetRconNormalizeAddress(const char *pInput, char *pOut, int Capacity);
+int DDNetRconConnect(void *pHandle, const char *pAddress, int TimeoutMs, const char *pUsername, const char *pPassword);
 int DDNetRconExecute(void *pHandle, const char *pCommand);
+int DDNetRconPlayerAction(void *pHandle, int PlayerId, const char *pExpectedName, int Action, int Duration, const char *pReason);
 int DDNetRconDisconnect(void *pHandle);
 /* 一次取状态+错误+玩家完整性；玩家列表同时填进 DDNetRconPlayers 的缓存。 */
 int DDNetRconSnapshot(void *pHandle, int *pState, int *pConnected, char *pAddress, int AddressCapacity,

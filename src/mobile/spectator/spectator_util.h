@@ -148,6 +148,121 @@ namespace qm_spectator_api
 		return Settings;
 	}
 
+	inline bool NormalizeServerAddress(const char *pValue, std::string *pOut);
+
+	// RCON 地址归一化：接受裸 host[:port]、tw-0.6/0.7+udp://、ddnet://、udp://，
+	// 省略端口时补 8303，输出裸 host:port（与 RCON 会话一致）。
+	inline bool NormalizeRconAddress(const char *pValue, std::string *pOut)
+	{
+		if(pValue == nullptr || pOut == nullptr)
+		{
+			return false;
+		}
+		std::string Raw(pValue);
+		auto IsSpace = [](char Ch) { return Ch == ' ' || Ch == '\t' || Ch == '\r' || Ch == '\n'; };
+		while(!Raw.empty() && IsSpace(Raw.front()))
+			Raw.erase(Raw.begin());
+		while(!Raw.empty() && IsSpace(Raw.back()))
+			Raw.pop_back();
+		if(Raw.empty())
+		{
+			return false;
+		}
+
+		std::string Scheme;
+		std::string Authority = Raw;
+		const size_t SchemeEnd = Raw.find("://");
+		if(SchemeEnd != std::string::npos)
+		{
+			Scheme = Raw.substr(0, SchemeEnd);
+			for(char &Ch : Scheme)
+			{
+				if(Ch >= 'A' && Ch <= 'Z')
+					Ch = static_cast<char>(Ch - 'A' + 'a');
+			}
+			Authority = Raw.substr(SchemeEnd + 3);
+			if(Scheme != "tw-0.6+udp" && Scheme != "tw-0.7+udp" && Scheme != "ddnet" && Scheme != "udp")
+				return false;
+		}
+
+		const size_t PathEnd = Authority.find_first_of("/?#");
+		if(PathEnd != std::string::npos)
+			Authority.erase(PathEnd);
+		while(!Authority.empty() && IsSpace(Authority.front()))
+			Authority.erase(Authority.begin());
+		while(!Authority.empty() && IsSpace(Authority.back()))
+			Authority.pop_back();
+		if(Authority.empty())
+			return false;
+
+		for(const char Ch : Authority)
+		{
+			const unsigned char Code = static_cast<unsigned char>(Ch);
+			if(Code <= 0x20 || Code == 0x7f || Ch == '@' || Ch == '\\')
+				return false;
+		}
+
+		size_t PortStart = std::string::npos;
+		if(Authority.front() == '[')
+		{
+			const size_t Close = Authority.find(']');
+			if(Close == std::string::npos || Close == 1)
+				return false;
+			if(Close + 1 == Authority.size())
+			{
+				Authority += ":8303";
+			}
+			else
+			{
+				if(Authority[Close + 1] != ':' || Close + 2 >= Authority.size())
+					return false;
+				PortStart = Close + 2;
+			}
+		}
+		else
+		{
+			const size_t FirstColon = Authority.find(':');
+			const size_t LastColon = Authority.rfind(':');
+			if(FirstColon == std::string::npos)
+			{
+				Authority += ":8303";
+			}
+			else if(FirstColon == LastColon)
+			{
+				if(FirstColon + 1 >= Authority.size())
+					return false;
+				PortStart = FirstColon + 1;
+			}
+			else
+			{
+				// 未加方括号的 IPv6；补默认端口并加上方括号交给后续解析。
+				Authority = "[" + Authority + "]:8303";
+			}
+		}
+
+		if(PortStart != std::string::npos)
+		{
+			const std::string PortText = Authority.substr(PortStart);
+			if(PortText.empty() || PortText.size() > 5)
+				return false;
+			uint32_t Port = 0;
+			for(const char Ch : PortText)
+			{
+				if(Ch < '0' || Ch > '9')
+					return false;
+				Port = Port * 10 + static_cast<uint32_t>(Ch - '0');
+			}
+			if(Port < 1 || Port > 65535)
+				return false;
+		}
+
+		std::string Normalized;
+		if(!NormalizeServerAddress(Authority.c_str(), &Normalized) || Normalized.empty())
+			return false;
+		*pOut = std::move(Normalized);
+		return true;
+	}
+
 	inline bool NormalizeServerAddress(const char *pValue, std::string *pOut)
 	{
 		if(pValue == nullptr || pValue[0] == '\0' || pOut == nullptr)

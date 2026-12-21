@@ -281,11 +281,6 @@ void CQmRconSession::SetCredentialsLocked(const std::string &Username, const std
 	m_AuthRequested = true;
 }
 
-void CQmRconSession::Connect(const std::string &Address, uint32_t TimeoutMs)
-{
-	Connect(Address, TimeoutMs, "", "");
-}
-
 void CQmRconSession::Connect(const std::string &Address, uint32_t TimeoutMs, const std::string &Username, const std::string &Password)
 {
 	JoinThread();
@@ -310,31 +305,21 @@ void CQmRconSession::Connect(const std::string &Address, uint32_t TimeoutMs, con
 		ClearCredentialsLocked();
 		m_AuthRequested = false;
 		m_AuthSent = false;
-		if(!Password.empty())
+		if(Password.empty())
 		{
-			SetCredentialsLocked(Username, Password);
+			m_State = EState::Failed;
+			m_LastError = "password required";
+			m_Stop = true;
+			return;
 		}
+		SetCredentialsLocked(Username, Password);
 	}
 
 	m_Thread = std::thread(&CQmRconSession::Run, this, Address, TimeoutMs);
 }
 
-bool CQmRconSession::Auth(const std::string &Username, const std::string &Password)
+bool CQmRconSession::EnqueueLocked(const std::string &Command, bool CaptureStatus)
 {
-	const std::lock_guard<std::mutex> Lock(m_Mutex);
-	if(m_State == EState::Idle || m_State == EState::Disconnected || m_State == EState::Failed ||
-		m_State == EState::Timeout || m_State == EState::AuthFailed)
-	{
-		return false;
-	}
-
-	SetCredentialsLocked(Username, Password);
-	return true;
-}
-
-bool CQmRconSession::Execute(const std::string &Command, bool CaptureStatus)
-{
-	const std::lock_guard<std::mutex> Lock(m_Mutex);
 	if(m_State != EState::Authenticated || Command.empty() || Command.size() > MAX_COMMAND_LENGTH)
 	{
 		return false;
@@ -356,6 +341,36 @@ bool CQmRconSession::Execute(const std::string &Command, bool CaptureStatus)
 	return true;
 }
 
+bool CQmRconSession::Execute(const std::string &Command, bool CaptureStatus)
+{
+	const std::lock_guard<std::mutex> Lock(m_Mutex);
+	return EnqueueLocked(Command, CaptureStatus);
+}
+
+CQmRconSession::EExecuteResult CQmRconSession::ExecutePlayerCommand(int32_t PlayerId, const std::string &ExpectedName, const std::string &Command)
+{
+	const std::lock_guard<std::mutex> Lock(m_Mutex);
+	if(m_State != EState::Authenticated)
+	{
+		return EExecuteResult::Busy;
+	}
+	if(!ExpectedName.empty())
+	{
+		const bool Present = std::any_of(m_Players.begin(), m_Players.end(), [&](const SPlayer &Player) {
+			return Player.m_Id == PlayerId && Player.m_Name == ExpectedName;
+		});
+		if(!Present)
+		{
+			return EExecuteResult::PlayerUnavailable;
+		}
+	}
+	if(!EnqueueLocked(Command, false))
+	{
+		return EExecuteResult::Busy;
+	}
+	return EExecuteResult::Ok;
+}
+
 void CQmRconSession::Disconnect()
 {
 	const std::lock_guard<std::mutex> Lock(m_Mutex);
@@ -367,20 +382,12 @@ void CQmRconSession::Disconnect()
 		m_Revision++;
 	}
 	m_PendingCommands.clear();
+	m_Players.clear();
+	m_StatusPlayers.clear();
+	m_StatusActive = false;
+	m_StatusComplete = false;
 	m_AuthRequested = false;
 	ClearCredentialsLocked();
-}
-
-CQmRconSession::SSnapshot CQmRconSession::Snapshot() const
-{
-	const std::lock_guard<std::mutex> Lock(m_Mutex);
-	SSnapshot Result;
-	Result.m_State = m_State;
-	Result.m_Connected = m_Connected;
-	Result.m_Revision = m_Revision;
-	Result.m_ServerAddress = m_ServerAddress;
-	Result.m_LastError = m_LastError;
-	return Result;
 }
 
 CQmRconSession::SAdminView CQmRconSession::AdminView() const
@@ -435,20 +442,6 @@ size_t CQmRconSession::PollLog(char *pOut, size_t Capacity, uint32_t *pDropped)
 		m_LogLines.pop_front();
 	}
 	return Used;
-}
-
-size_t CQmRconSession::Players(std::vector<SPlayer> *pOut, bool *pComplete) const
-{
-	const std::lock_guard<std::mutex> Lock(m_Mutex);
-	if(pOut != nullptr)
-	{
-		*pOut = m_Players;
-	}
-	if(pComplete != nullptr)
-	{
-		*pComplete = m_StatusComplete;
-	}
-	return m_Players.size();
 }
 
 void CQmRconSession::Run(std::string Address, uint32_t TimeoutMs)
@@ -822,6 +815,9 @@ void CQmRconSession::FinalizeStatusCapture()
 	{
 		return;
 	}
+	std::sort(m_StatusPlayers.begin(), m_StatusPlayers.end(), [](const SPlayer &Left, const SPlayer &Right) {
+		return Left.m_Id < Right.m_Id;
+	});
 	m_Players = std::move(m_StatusPlayers);
 	m_StatusPlayers.clear();
 	m_StatusActive = false;
@@ -831,24 +827,16 @@ void CQmRconSession::FinalizeStatusCapture()
 
 void CQmRconSession::FinishStatusCaptureIfIdle(int64_t Now)
 {
+	constexpr int64_t STATUS_EMPTY_TIMEOUT_TICKS = STATUS_FIRST_LINE_TICKS;
 	bool Finish = false;
 	{
 		const std::lock_guard<std::mutex> Lock(m_Mutex);
 		if(!m_StatusActive)
 			return;
-		if(m_StatusPlayers.empty() && Now - m_StatusLastLineTime > STATUS_FIRST_LINE_TICKS)
-		{
-			m_StatusActive = false;
-			m_StatusComplete = false;
-			if(m_LogLines.size() >= MAX_LOG_LINES)
-			{
-				m_LogLines.pop_front();
-				m_DroppedLogLines++;
-			}
-			m_LogLines.emplace_back("status: no player response received");
-			m_Revision++;
-		}
-		else if(!m_StatusPlayers.empty() && Now - m_StatusLastLineTime > STATUS_IDLE_TICKS)
+		// `status` prints nothing on an empty server, so an idle capture with
+		// zero parsed players is still a complete (empty) player list.
+		const int64_t Timeout = m_StatusPlayers.empty() ? STATUS_EMPTY_TIMEOUT_TICKS : STATUS_IDLE_TICKS;
+		if(Now - m_StatusLastLineTime > Timeout)
 		{
 			Finish = true;
 		}

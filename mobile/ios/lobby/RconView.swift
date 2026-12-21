@@ -24,6 +24,7 @@ final class RconModel: ObservableObject {
     }
 
     @Published var address: String
+    @Published var username = ""
     @Published var password = ""
     @Published var alias = ""
     @Published var savePassword = true
@@ -34,6 +35,7 @@ final class RconModel: ObservableObject {
     @Published var errorText = ""
     @Published var log: [String] = []
     @Published var players: [Player] = []
+    @Published var playersComplete = false
     @Published var revision: UInt64 = 0
 
     private var handle: UnsafeMutableRawPointer?
@@ -45,10 +47,8 @@ final class RconModel: ObservableObject {
     }
 
     var authenticated: Bool { state == RconState.authenticated }
-    var canConnect: Bool {
-        let value = Self.normalize(address)
-        return !value.isEmpty && value.contains(":")
-    }
+    var addressValid: Bool { !Self.normalize(address).isEmpty }
+    var canConnect: Bool { addressValid && !password.isEmpty }
 
     var stateText: String {
         switch state {
@@ -70,6 +70,10 @@ final class RconModel: ObservableObject {
         guard handle == nil else { return }
         savedServers = RconSavedServerStore.load()
         handle = DDNetRconCreate()
+        if handle == nil {
+            errorText = "RCON 原生接口版本不匹配"
+            return
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.poll() }
         }
@@ -89,38 +93,57 @@ final class RconModel: ObservableObject {
         guard let handle, canConnect else { return }
         address = Self.normalize(address)
         _ = DDNetRconDisconnect(handle)
+        lastState = 0
+        state = RconState.connecting
+        connected = false
         errorText = ""
         savedNotice = ""
         log.removeAll()
         players.removeAll()
-        // 连接时带密码，会话线程在 Ready 后自动鉴权，不再需要单独登录一步。
-        let status = DDNetRconConnect(handle, address, 5000, password)
+        playersComplete = false
+        // 连接时带用户名与密码，会话线程在 Ready 后自动鉴权，不再需要单独登录一步。
+        let status = DDNetRconConnect(handle, address, 5000, username, password)
         if status != 0 { errorText = "连接请求失败（\(status)）" }
     }
 
     func saveCurrentServer() {
         let value = Self.normalize(address)
-        guard !value.isEmpty, value.contains(":") else {
+        guard !value.isEmpty else {
             errorText = "请填写有效的服务器地址"
             return
         }
         let trimmedAlias = alias.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayAlias = trimmedAlias.isEmpty ? value : trimmedAlias
+        let entry = RconSavedServer(alias: displayAlias, address: value, username: username)
         if let index = savedServers.firstIndex(where: { $0.address == value }) {
-            savedServers[index] = RconSavedServer(alias: displayAlias, address: value)
+            savedServers[index] = entry
         } else {
-            savedServers.append(RconSavedServer(alias: displayAlias, address: value))
+            savedServers.append(entry)
         }
         RconSavedServerStore.save(savedServers)
-        RconSavedServerStore.savePassword(password, address: value, persist: savePassword)
-        savedNotice = savePassword ? "已保存服务器（密码存于系统钥匙串）" : "已保存服务器（未保存密码）"
+        if !password.isEmpty {
+            RconSavedServerStore.savePassword(password, address: value, persist: savePassword)
+        } else if !savePassword {
+            RconSavedServerStore.deletePassword(address: value)
+        }
+        savedNotice = savePassword && !password.isEmpty ? "已保存服务器（密码存于系统钥匙串）" : "已保存服务器"
         errorText = ""
     }
 
     func connectSaved(_ server: RconSavedServer) {
+        let savedPassword = RconSavedServerStore.password(address: server.address)
+        guard !savedPassword.isEmpty else {
+            address = server.address
+            alias = server.alias
+            username = server.username
+            password = ""
+            errorText = "该服务器未保存密码，请输入密码后连接"
+            return
+        }
         address = server.address
         alias = server.alias
-        password = RconSavedServerStore.password(address: server.address)
+        username = server.username
+        password = savedPassword
         connect()
     }
 
@@ -145,9 +168,40 @@ final class RconModel: ObservableObject {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         log.append("> \(trimmed)")
-        _ = DDNetRconExecute(handle, trimmed)
+        let status = DDNetRconExecute(handle, trimmed)
+        if status != 0 {
+            errorText = "发送失败：\(Self.statusText(status))"
+        } else {
+            errorText = ""
+        }
         if trimmed.hasPrefix("kick ") || trimmed.hasPrefix("ban ") || trimmed.hasPrefix("muteid ") || trimmed.hasPrefix("unmuteid ") {
             refreshPlayers()
+        }
+    }
+
+    func playerAction(_ player: Player, action: Int32, duration: Int32, reason: String) -> Int32 {
+        guard let handle else { return -1 }
+        let status = DDNetRconPlayerAction(handle, Int32(player.id), player.name, action, duration, reason)
+        if status == 0 {
+            refreshPlayers()
+        } else {
+            errorText = "发送失败：\(Self.statusText(status))"
+        }
+        return status
+    }
+
+    static func statusText(_ status: Int32) -> String {
+        switch status {
+        case 0: return "成功"
+        case 1: return "参数无效"
+        case 2: return "当前版本不支持"
+        case 3: return "未找到目标"
+        case 4: return "命令队列繁忙，请稍后重试"
+        case 5: return "超时"
+        case 6: return "已取消"
+        case 7: return "网络错误"
+        case 8: return "内部错误"
+        default: return "本地调用异常（\(status)）"
         }
     }
 
@@ -168,6 +222,7 @@ final class RconModel: ObservableObject {
         if newState == RconState.authenticated {
             if lastState != newState {
                 errorText = ""
+                password = ""
             }
             loadPlayers()
         } else if newState == RconState.authFailed
@@ -202,6 +257,7 @@ final class RconModel: ObservableObject {
         var count: Int32 = 0
         var complete: Int32 = 0
         guard DDNetRconPlayers(handle, &count, &complete) == 0 else { return }
+        playersComplete = complete != 0
         var result: [Player] = []
         for index in 0..<Int(max(0, count)) {
             var id: Int32 = 0
@@ -220,31 +276,14 @@ final class RconModel: ObservableObject {
     }
 
     static func normalize(_ raw: String) -> String {
-        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return "" }
-        var scheme = ""
-        if let schemeEnd = value.range(of: "://") {
-            scheme = String(value[..<schemeEnd.lowerBound]).lowercased() + "://"
-            value = String(value[schemeEnd.upperBound...])
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        var buffer = [CChar](repeating: 0, count: 256)
+        let status = buffer.withUnsafeMutableBufferPointer { output in
+            trimmed.withCString { DDNetRconNormalizeAddress($0, output.baseAddress, 256) }
         }
-        if let end = value.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) {
-            value = String(value[..<end])
-        }
-        value = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return "" }
-        if !value.contains(":") || value.hasSuffix("]") {
-            value += ":8303"
-        }
-        switch scheme {
-        case "":
-            return normalizeServerAddress(value) ?? ""
-        case "ddnet://", "udp://":
-            return normalizeServerAddress(value) ?? ""
-        case "tw-0.6+udp://", "tw-0.7+udp://":
-            return normalizeServerAddress(scheme + value) ?? ""
-        default:
-            return ""
-        }
+        guard status == 0 else { return "" }
+        return String(cString: buffer)
     }
 }
 
@@ -310,7 +349,9 @@ struct RconView: View {
         .onAppear { model.start() }
         .onDisappear { if stopOnDisappear { model.stop() } }
         .sheet(item: $selected) { player in
-            RconPlayerSheet(player: player) { model.execute($0) }
+            RconPlayerSheet(player: player) { action, duration, reason in
+                model.playerAction(player, action: action, duration: duration, reason: reason)
+            }
         }
     }
 
@@ -328,6 +369,11 @@ struct RconView: View {
                                     Text(server.address)
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
+                                    if !server.username.isEmpty {
+                                        Text("用户名：\(server.username)")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
                             }
                             .buttonStyle(.plain)
@@ -343,6 +389,9 @@ struct RconView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
+                TextField("用户名（官方服务器必填，社区通常留空）", text: $model.username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                 SecureField("RCON 密码", text: $model.password)
                 TextField("别名（可选）", text: $model.alias)
                 Toggle("加密保存密码", isOn: $model.savePassword)
@@ -355,7 +404,7 @@ struct RconView: View {
                     model.address = RconModel.normalize(model.address)
                     model.saveCurrentServer()
                 }
-                .disabled(!model.canConnect)
+                .disabled(!model.addressValid)
                 LabeledContent("状态", value: model.stateText)
                 if !model.savedNotice.isEmpty {
                     Text(model.savedNotice).foregroundStyle(.secondary)
@@ -364,7 +413,7 @@ struct RconView: View {
                     Text(model.errorText).foregroundStyle(.red)
                 }
             } footer: {
-                Text("只填密码，用户名留空；官方服务端会按 admin / mod / helper 的默认 key 校验。保存服务器时密码写入系统钥匙串。")
+                Text("官方 DDNet 服务器需要用户名（admin / mod / helper）；社区服务器通常只填密码、用户名留空。保存服务器时密码写入系统钥匙串。")
             }
         }
     }
@@ -373,6 +422,11 @@ struct RconView: View {
         VStack(spacing: 0) {
             List {
                 Section("玩家（\(model.players.count)）") {
+                    if model.players.isEmpty {
+                        Text(model.playersComplete ? "服务器当前没有在线玩家。" : "正在读取在线玩家…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     ForEach(model.players) { player in
                         Button { selected = player } label: {
                             HStack(spacing: 8) {
@@ -438,30 +492,25 @@ struct RconView: View {
 
 private struct RconPlayerSheet: View {
     let player: RconModel.Player
-    let send: (String) -> Void
+    let perform: (Int32, Int32, String) -> Int32
 
     @Environment(\.dismiss) private var dismiss
     @State private var reason = ""
     @State private var minutes = "10"
     @State private var seconds = "60"
+    @State private var errorText = ""
 
-    private var cleanedReason: String {
-        let replaced = reason
-            .replacingOccurrences(of: "\r", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\t", with: " ")
-        let filtered = replaced.unicodeScalars.filter { scalar in
-            scalar.value >= 0x20 && scalar.value != 0x7F && !(scalar.value >= 0x80 && scalar.value <= 0x9F)
-        }.map { String($0) }.joined()
-        let collapsed = filtered.split(whereSeparator: { $0 == " " }).joined(separator: " ")
-        return String(collapsed.prefix(120))
+    private func run(_ action: Int32, _ duration: Int32 = 0) {
+        let status = perform(action, duration, reason)
+        if status == 0 {
+            dismiss()
+        } else {
+            errorText = "发送失败：\(RconModel.statusText(status))"
+        }
     }
 
-    private func encodedReason(_ fallback: String) -> String {
-        let value = cleanedReason.isEmpty ? fallback : cleanedReason
-        let escaped = value.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        return "\"\(escaped)\""
+    private func parsedDuration(_ text: String) -> Int32? {
+        Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     var body: some View {
@@ -481,31 +530,33 @@ private struct RconPlayerSheet: View {
                     TextField("可选", text: $reason)
                 }
                 Section("操作") {
-                    Button("踢出") {
-                        send("kick \(player.id) \(encodedReason("管理员移出"))")
-                        dismiss()
-                    }
+                    Button("踢出") { run(1) }
                     HStack {
                         TextField("分钟", text: $minutes).keyboardType(.numberPad)
                         Button("封禁") {
-                            send("ban \(player.id) \(minutes) \(encodedReason("违反服务器规则"))")
-                            dismiss()
+                            guard let duration = parsedDuration(minutes) else {
+                                errorText = "封禁时长需为 0–525600 分钟"
+                                return
+                            }
+                            run(2, duration)
                         }
                     }
                     HStack {
                         TextField("秒", text: $seconds).keyboardType(.numberPad)
                         Button("禁言") {
-                            send("muteid \(player.id) \(seconds) \(encodedReason("违反服务器规则"))")
-                            dismiss()
+                            guard let duration = parsedDuration(seconds) else {
+                                errorText = "禁言时长需为 1–86400 秒"
+                                return
+                            }
+                            run(3, duration)
                         }
                     }
-                    Button("解除禁言") {
-                        send("unmuteid \(player.id)")
-                        dismiss()
-                    }
-                    Button("移入观战") {
-                        send("set_team \(player.id) -1")
-                        dismiss()
+                    Button("解除禁言") { run(4) }
+                    Button("移入观战") { run(5) }
+                }
+                if !errorText.isEmpty {
+                    Section {
+                        Text(errorText).foregroundStyle(.red)
                     }
                 }
             }

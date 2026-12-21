@@ -109,6 +109,19 @@ TEST(MobileSpectator, NormalizeServerAddress)
 	EXPECT_FALSE(qm_spectator_api::NormalizeServerAddress("https://example.com", &Out));
 	EXPECT_FALSE(qm_spectator_api::NormalizeServerAddress("", &Out));
 	EXPECT_FALSE(qm_spectator_api::NormalizeServerAddress(nullptr, &Out));
+
+	ASSERT_TRUE(qm_spectator_api::NormalizeRconAddress("Example.COM", &Out));
+	EXPECT_EQ(Out, "Example.COM:8303");
+	ASSERT_TRUE(qm_spectator_api::NormalizeRconAddress("tw-0.7+udp://[::1]:8304/path", &Out));
+	EXPECT_EQ(Out, "[::1]:8304");
+	ASSERT_TRUE(qm_spectator_api::NormalizeRconAddress("ddnet://1.2.3.4", &Out));
+	EXPECT_EQ(Out, "1.2.3.4:8303");
+	ASSERT_TRUE(qm_spectator_api::NormalizeRconAddress("udp://example.com:8303", &Out));
+	EXPECT_EQ(Out, "example.com:8303");
+	EXPECT_FALSE(qm_spectator_api::NormalizeRconAddress("https://example.com:8303", &Out));
+	EXPECT_FALSE(qm_spectator_api::NormalizeRconAddress("example.com:0", &Out));
+	EXPECT_FALSE(qm_spectator_api::NormalizeRconAddress("example.com:70000", &Out));
+	EXPECT_FALSE(qm_spectator_api::NormalizeRconAddress("", &Out));
 }
 
 TEST(MobileSpectator, ParseRconStatusLine)
@@ -1155,12 +1168,25 @@ TEST(MobileSpectator, AbiRconAdminSnapshotAndConnectValidation)
 	EXPECT_EQ(PlayersSnapshot.complete, 0u);
 	EXPECT_EQ(Session.revision, PlayersSnapshot.revision);
 
-	// 参数校验：空地址/坏超时/超长密码被拒，空快照双指针被拒。
-	EXPECT_EQ(qm_spectator_rcon_session_connect(pHandle, "", 5000, "", ""), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
-	EXPECT_EQ(qm_spectator_rcon_session_connect(pHandle, "1.2.3.4:8303", 60001, "", ""), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	// 参数校验：空地址/空密码/坏超时/超长密码被拒，空快照双指针被拒。
+	EXPECT_EQ(qm_spectator_rcon_session_connect(pHandle, "", 5000, "", "secret"), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_rcon_session_connect(pHandle, "1.2.3.4:8303", 5000, "", ""), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_rcon_session_connect(pHandle, "1.2.3.4:8303", 60001, "", "secret"), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
 	EXPECT_EQ(qm_spectator_rcon_session_connect(pHandle, "1.2.3.4:8303", 5000, "", std::string(256, 'x').c_str()), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
 	EXPECT_EQ(qm_spectator_rcon_session_admin_snapshot(pHandle, nullptr, nullptr), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
 	EXPECT_EQ(qm_spectator_rcon_session_admin_snapshot(nullptr, &Session, &PlayersSnapshot), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+
+	// 玩家操作共享 ABI：参数/时长校验；未连接时合法命令返回繁忙。
+	EXPECT_EQ(qm_spectator_rcon_session_player_action(pHandle, -1, "", QM_SPECTATOR_RCON_ACTION_KICK, 0, ""), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_rcon_session_player_action(pHandle, 1, "", 999u, 0, ""), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_rcon_session_player_action(pHandle, 1, "", QM_SPECTATOR_RCON_ACTION_BAN, 525601, ""), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_rcon_session_player_action(pHandle, 1, "", QM_SPECTATOR_RCON_ACTION_MUTE, 0, ""), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
+	EXPECT_EQ(qm_spectator_rcon_session_player_action(pHandle, 1, "", QM_SPECTATOR_RCON_ACTION_KICK, 0, ""), QM_SPECTATOR_STATUS_BUSY);
+
+	char aNormalized[128];
+	EXPECT_EQ(qm_spectator_rcon_normalize_address("tw-0.6+udp://Example.COM", aNormalized, sizeof(aNormalized)), QM_SPECTATOR_STATUS_OK);
+	EXPECT_STREQ(aNormalized, "Example.COM:8303");
+	EXPECT_EQ(qm_spectator_rcon_normalize_address("https://example.com:8303", aNormalized, sizeof(aNormalized)), QM_SPECTATOR_STATUS_INVALID_ARGUMENT);
 
 	qm_spectator_destroy(pHandle);
 }

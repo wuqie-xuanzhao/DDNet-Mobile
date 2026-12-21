@@ -872,6 +872,154 @@ extern "C" QmSpectatorStatus qm_spectator_settings_apply(QmSpectator *p_self, co
 	return QM_SPECTATOR_STATUS_OK;
 }
 
+static std::string SanitizeRconReason(const char *pReason, const char *pDefault)
+{
+	std::string Out;
+	const char *pSource = pReason != nullptr ? pReason : "";
+	const size_t Length = std::strlen(pSource);
+	for(size_t i = 0; i < Length && Out.size() < 120;)
+	{
+		const unsigned char Ch = static_cast<unsigned char>(pSource[i]);
+		if(Ch < 0x80)
+		{
+			if(Ch < 0x20 || Ch == 0x7f)
+			{
+				if(!Out.empty() && Out.back() != ' ')
+					Out.push_back(' ');
+			}
+			else if(Ch != ' ' || (!Out.empty() && Out.back() != ' '))
+			{
+				Out.push_back(static_cast<char>(Ch));
+			}
+			i++;
+			continue;
+		}
+		size_t SequenceLength = 0;
+		uint32_t CodePoint = 0;
+		if((Ch & 0xe0) == 0xc0)
+		{
+			SequenceLength = 2;
+			CodePoint = Ch & 0x1f;
+		}
+		else if((Ch & 0xf0) == 0xe0)
+		{
+			SequenceLength = 3;
+			CodePoint = Ch & 0x0f;
+		}
+		else if((Ch & 0xf8) == 0xf0)
+		{
+			SequenceLength = 4;
+			CodePoint = Ch & 0x07;
+		}
+		else
+		{
+			i++;
+			continue;
+		}
+		if(i + SequenceLength > Length)
+		{
+			break;
+		}
+		bool Valid = true;
+		for(size_t j = 1; j < SequenceLength; j++)
+		{
+			const unsigned char Continuation = static_cast<unsigned char>(pSource[i + j]);
+			if((Continuation & 0xc0) != 0x80)
+			{
+				Valid = false;
+				break;
+			}
+			CodePoint = (CodePoint << 6) | (Continuation & 0x3f);
+		}
+		if(!Valid)
+		{
+			i++;
+			continue;
+		}
+		if(CodePoint >= 0x80 && CodePoint <= 0x9f)
+		{
+			if(!Out.empty() && Out.back() != ' ')
+				Out.push_back(' ');
+		}
+		else
+		{
+			if(Out.size() + SequenceLength > 120)
+				break;
+			Out.append(pSource + i, SequenceLength);
+		}
+		i += SequenceLength;
+	}
+	while(!Out.empty() && Out.back() == ' ')
+		Out.pop_back();
+	if(Out.empty())
+		Out = pDefault != nullptr ? pDefault : "";
+	return Out;
+}
+
+static std::string EncodeRconReason(const std::string &Reason)
+{
+	std::string Encoded = "\"";
+	for(const char Ch : Reason)
+	{
+		if(Ch == '\\' || Ch == '"')
+			Encoded.push_back('\\');
+		Encoded.push_back(Ch);
+	}
+	Encoded.push_back('"');
+	return Encoded;
+}
+
+static bool BuildRconPlayerCommand(int32_t PlayerId, uint32_t Action, uint32_t Duration, const char *pReason, std::string *pOut)
+{
+	if(PlayerId < 0 || pOut == nullptr)
+		return false;
+	const std::string Id = std::to_string(PlayerId);
+	switch(Action)
+	{
+	case QM_SPECTATOR_RCON_ACTION_KICK:
+		*pOut = "kick " + Id + " " + EncodeRconReason(SanitizeRconReason(pReason, "管理员移出"));
+		return true;
+	case QM_SPECTATOR_RCON_ACTION_BAN:
+		if(Duration > 525600)
+			return false;
+		*pOut = "ban " + Id + " " + std::to_string(Duration) + " " + EncodeRconReason(SanitizeRconReason(pReason, "违反服务器规则"));
+		return true;
+	case QM_SPECTATOR_RCON_ACTION_MUTE:
+		if(Duration < 1 || Duration > 86400)
+			return false;
+		*pOut = "muteid " + Id + " " + std::to_string(Duration) + " " + EncodeRconReason(SanitizeRconReason(pReason, "违反服务器规则"));
+		return true;
+	case QM_SPECTATOR_RCON_ACTION_UNMUTE:
+		*pOut = "unmuteid " + Id;
+		return true;
+	case QM_SPECTATOR_RCON_ACTION_MOVE_SPECTATORS:
+		*pOut = "set_team " + Id + " -1";
+		return true;
+	default:
+		return false;
+	}
+}
+
+extern "C" QmSpectatorStatus qm_spectator_rcon_normalize_address(const char *p_input, char *p_out, uint32_t capacity)
+{
+	if(p_out == nullptr || capacity == 0)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	p_out[0] = '\0';
+	if(p_input == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	std::string Normalized;
+	if(!qm_spectator_api::NormalizeRconAddress(p_input, &Normalized) || Normalized.size() >= capacity)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	std::memcpy(p_out, Normalized.c_str(), Normalized.size() + 1);
+	return QM_SPECTATOR_STATUS_OK;
+}
+
 extern "C" QmSpectatorStatus qm_spectator_rcon_session_admin_snapshot(const QmSpectator *p_self, QmSpectatorRconSessionSnapshot *p_session, QmSpectatorRconPlayersSnapshot *p_players)
 {
 	if(p_self == nullptr || (p_session == nullptr && p_players == nullptr))
@@ -928,7 +1076,7 @@ extern "C" QmSpectatorStatus qm_spectator_rcon_session_connect(QmSpectator *p_se
 	}
 	const char *pUsername = p_username != nullptr ? p_username : "";
 	const char *pPassword = p_password != nullptr ? p_password : "";
-	if(std::strlen(pUsername) >= 256 || std::strlen(pPassword) >= 256)
+	if(pPassword[0] == '\0' || std::strlen(pUsername) >= 256 || std::strlen(pPassword) >= 256)
 	{
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
@@ -941,7 +1089,7 @@ extern "C" QmSpectatorStatus qm_spectator_rcon_session_connect(QmSpectator *p_se
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
 	std::string ServerAddress;
-	if(!qm_spectator_api::NormalizeServerAddress(p_address, &ServerAddress))
+	if(!qm_spectator_api::NormalizeRconAddress(p_address, &ServerAddress))
 	{
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
@@ -960,6 +1108,34 @@ extern "C" QmSpectatorStatus qm_spectator_rcon_session_execute(QmSpectator *p_se
 		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
 	}
 	return p_self->Rcon.Execute(p_command, false) ? QM_SPECTATOR_STATUS_OK : QM_SPECTATOR_STATUS_BUSY;
+}
+
+extern "C" QmSpectatorStatus qm_spectator_rcon_session_player_action(QmSpectator *p_self, int32_t player_id, const char *p_expected_name, uint32_t action, uint32_t duration, const char *p_reason)
+{
+	if(p_self == nullptr)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	std::string Command;
+	if(!BuildRconPlayerCommand(player_id, action, duration, p_reason, &Command))
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	const std::string ExpectedName = p_expected_name != nullptr ? p_expected_name : "";
+	if(ExpectedName.size() >= 256)
+	{
+		return QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
+	}
+	switch(p_self->Rcon.ExecutePlayerCommand(player_id, ExpectedName, Command))
+	{
+	case CQmRconSession::EExecuteResult::Ok:
+		return QM_SPECTATOR_STATUS_OK;
+	case CQmRconSession::EExecuteResult::PlayerUnavailable:
+		return QM_SPECTATOR_STATUS_NOT_FOUND;
+	case CQmRconSession::EExecuteResult::Busy:
+	default:
+		return QM_SPECTATOR_STATUS_BUSY;
+	}
 }
 
 extern "C" QmSpectatorStatus qm_spectator_rcon_session_disconnect(QmSpectator *p_self)

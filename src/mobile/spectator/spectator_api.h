@@ -35,6 +35,12 @@ typedef int32_t QmSpectatorStatus;
 #define QM_SPECTATOR_RCON_STATE_FAILED 8u
 #define QM_SPECTATOR_RCON_STATE_TIMEOUT 9u
 
+#define QM_SPECTATOR_RCON_ACTION_KICK 1u
+#define QM_SPECTATOR_RCON_ACTION_BAN 2u
+#define QM_SPECTATOR_RCON_ACTION_MUTE 3u
+#define QM_SPECTATOR_RCON_ACTION_UNMUTE 4u
+#define QM_SPECTATOR_RCON_ACTION_MOVE_SPECTATORS 5u
+
 #define QM_SPECTATOR_SERVER_FLAG_PASSWORD (1u << 0)
 
 #define QM_SPECTATOR_SERVER_CLIENT_FLAG_AFK (1u << 0)
@@ -359,9 +365,14 @@ QmSpectatorStatus qm_spectator_validate_texture(const void *p_data, uint32_t siz
 QmSpectatorStatus qm_spectator_validate_demo(const char *p_path, int32_t *p_out_valid);
 
 /* RconSession */
-/* Connect (with optional credentials) starts the session thread; when a
- * password is given the session authenticates by itself once Ready.
- * Empty username + password means "no credentials supplied yet". */
+/* Normalizes an RCON endpoint (host[:port], tw-0.6/0.7+udp://, ddnet://, udp://)
+ * to bare host:port; omitted port defaults to 8303. Shells must use this
+ * instead of duplicating address parsing. */
+QmSpectatorStatus qm_spectator_rcon_normalize_address(const char *p_input, char *p_out, uint32_t capacity);
+/* Connect starts the session thread. Password is required. Username is optional:
+ * official DDNet servers require admin/mod/helper; community servers generally
+ * authenticate with an empty username. The session authenticates itself once
+ * Ready and refreshes status once per second. */
 QmSpectatorStatus qm_spectator_rcon_session_connect(QmSpectator *p_self, const char *p_address, uint32_t timeout_ms, const char *p_username, const char *p_password);
 /* One consistent read: session snapshot + players + complete, taken
  * under a single lock. Either out-param may be null; at least one must
@@ -369,6 +380,11 @@ QmSpectatorStatus qm_spectator_rcon_session_connect(QmSpectator *p_self, const c
  * the historical players snapshot. */
 QmSpectatorStatus qm_spectator_rcon_session_admin_snapshot(const QmSpectator *p_self, QmSpectatorRconSessionSnapshot *p_session, QmSpectatorRconPlayersSnapshot *p_players);
 QmSpectatorStatus qm_spectator_rcon_session_execute(QmSpectator *p_self, const char *p_command);
+/* Validates the target still exists in the latest status snapshot (when
+ * p_expected_name is non-empty), builds and enqueues the standard DDNet
+ * command for action. duration is ban minutes (0..525600) or mute seconds
+ * (1..86400); p_reason is sanitized/escaped and defaults when empty. */
+QmSpectatorStatus qm_spectator_rcon_session_player_action(QmSpectator *p_self, int32_t player_id, const char *p_expected_name, uint32_t action, uint32_t duration, const char *p_reason);
 QmSpectatorStatus qm_spectator_rcon_session_disconnect(QmSpectator *p_self);
 QmSpectatorStatus qm_spectator_rcon_session_poll_log(QmSpectator *p_self, char *p_out, uint32_t capacity, uint32_t *p_length, uint32_t *p_dropped);
 

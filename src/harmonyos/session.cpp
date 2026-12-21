@@ -1,5 +1,6 @@
 #include "session.h"
 
+#include "rcon_api.h"
 #include "session_settings.h"
 
 #include <base/io.h>
@@ -108,17 +109,18 @@ QmSpectator *HarmonySpectatorHandle()
 {
 	if(gs_pRconSpectator == nullptr)
 	{
+		QmSpectatorVersion Version{};
+		Version.struct_size = sizeof(Version);
+		if(qm_spectator_get_version(&Version) != QM_SPECTATOR_STATUS_OK || Version.abi_version != QM_SPECTATOR_ABI_VERSION)
+		{
+			return nullptr;
+		}
 		if(qm_spectator_create(&gs_pRconSpectator) != QM_SPECTATOR_STATUS_OK)
 		{
 			gs_pRconSpectator = nullptr;
 		}
 	}
 	return gs_pRconSpectator;
-}
-
-static QmSpectator *RconSpectator()
-{
-	return HarmonySpectatorHandle();
 }
 
 bool HarmonyGetStringArgument(napi_env Env, napi_value Value, std::string *pOut, size_t MaxLength)
@@ -159,179 +161,11 @@ static napi_value GetAbiVersion(napi_env Env, napi_callback_info Info)
 	return HarmonyMakeInt32(Env, Status == QM_SPECTATOR_STATUS_OK ? static_cast<int32_t>(Version.abi_version) : 0);
 }
 
-static napi_value RconConnect(napi_env Env, napi_callback_info Info)
-{
-	napi_value aArguments[4];
-	size_t Count = 4;
-	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 4)
-	{
-		napi_throw_type_error(Env, nullptr, "Expected address, timeout, username and password");
-		return nullptr;
-	}
-	std::string Address;
-	std::string Username;
-	std::string Password;
-	int32_t Timeout = 0;
-	if(!HarmonyGetStringArgument(Env, aArguments[0], &Address, 255) || Address.empty() ||
-		napi_get_value_int32(Env, aArguments[1], &Timeout) != napi_ok || Timeout <= 0 || Timeout > 60000 ||
-		!HarmonyGetStringArgument(Env, aArguments[2], &Username, 64) ||
-		!HarmonyGetStringArgument(Env, aArguments[3], &Password, 256))
-	{
-		napi_throw_type_error(Env, nullptr, "Invalid RCON connection parameters");
-		return nullptr;
-	}
-	QmSpectator *pHandle = RconSpectator();
-	if(pHandle == nullptr)
-	{
-		napi_throw_error(Env, nullptr, "RCON session unavailable");
-		return nullptr;
-	}
-	const QmSpectatorStatus Status = qm_spectator_rcon_session_connect(pHandle, Address.c_str(), static_cast<uint32_t>(Timeout), Username.c_str(), Password.c_str());
-	std::memset(Password.data(), 0, Password.size());
-	return HarmonyMakeInt32(Env, static_cast<int32_t>(Status));
-}
-
-static napi_value RconExecute(napi_env Env, napi_callback_info Info)
-{
-	napi_value aArguments[1];
-	size_t Count = 1;
-	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
-	{
-		napi_throw_type_error(Env, nullptr, "Expected a command");
-		return nullptr;
-	}
-	std::string Command;
-	if(!HarmonyGetStringArgument(Env, aArguments[0], &Command, 1024) || Command.empty())
-	{
-		napi_throw_type_error(Env, nullptr, "Invalid RCON command");
-		return nullptr;
-	}
-	QmSpectator *pHandle = RconSpectator();
-	if(pHandle == nullptr)
-	{
-		napi_throw_error(Env, nullptr, "RCON session unavailable");
-		return nullptr;
-	}
-	return HarmonyMakeInt32(Env, static_cast<int32_t>(qm_spectator_rcon_session_execute(pHandle, Command.c_str())));
-}
-
-static napi_value RconDisconnect(napi_env Env, napi_callback_info Info)
-{
-	size_t Count = 0;
-	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
-	{
-		napi_throw_type_error(Env, nullptr, "Expected no arguments");
-		return nullptr;
-	}
-	QmSpectator *pHandle = RconSpectator();
-	if(pHandle == nullptr)
-	{
-		napi_throw_error(Env, nullptr, "RCON session unavailable");
-		return nullptr;
-	}
-	return HarmonyMakeInt32(Env, static_cast<int32_t>(qm_spectator_rcon_session_disconnect(pHandle)));
-}
-
 void HarmonySetStringProperty(napi_env Env, napi_value Object, const char *pName, const char *pValue)
 {
 	napi_value Value;
 	napi_create_string_utf8(Env, pValue, NAPI_AUTO_LENGTH, &Value);
 	napi_set_named_property(Env, Object, pName, Value);
-}
-
-static napi_value RconSnapshot(napi_env Env, napi_callback_info Info)
-{
-	size_t Count = 0;
-	if(napi_get_cb_info(Env, Info, &Count, nullptr, nullptr, nullptr) != napi_ok || Count != 0)
-	{
-		napi_throw_type_error(Env, nullptr, "Expected no arguments");
-		return nullptr;
-	}
-	QmSpectatorRconSessionSnapshot Session{};
-	Session.struct_size = sizeof(Session);
-	std::vector<QmSpectatorRconPlayer> Players(256);
-	QmSpectatorRconPlayersSnapshot PlayersSnapshot{};
-	PlayersSnapshot.struct_size = sizeof(PlayersSnapshot);
-	PlayersSnapshot.players = Players.data();
-	PlayersSnapshot.capacity = static_cast<uint32_t>(Players.size());
-	QmSpectator *pHandle = RconSpectator();
-	const QmSpectatorStatus Status = pHandle != nullptr ?
-						 qm_spectator_rcon_session_admin_snapshot(pHandle, &Session, &PlayersSnapshot) :
-						 QM_SPECTATOR_STATUS_INVALID_ARGUMENT;
-	napi_value Object;
-	napi_create_object(Env, &Object);
-	napi_value Value;
-	napi_create_int32(Env, static_cast<int32_t>(Status), &Value);
-	napi_set_named_property(Env, Object, "status", Value);
-	napi_create_int32(Env, static_cast<int32_t>(Session.state), &Value);
-	napi_set_named_property(Env, Object, "state", Value);
-	napi_get_boolean(Env, Session.connected, &Value);
-	napi_set_named_property(Env, Object, "connected", Value);
-	napi_create_double(Env, static_cast<double>(Session.revision), &Value);
-	napi_set_named_property(Env, Object, "revision", Value);
-	HarmonySetStringProperty(Env, Object, "address", Session.server_address);
-	HarmonySetStringProperty(Env, Object, "lastError", Session.last_error);
-	napi_get_boolean(Env, Status == QM_SPECTATOR_STATUS_OK && PlayersSnapshot.complete != 0, &Value);
-	napi_set_named_property(Env, Object, "playersComplete", Value);
-	napi_value Array;
-	napi_create_array(Env, &Array);
-	if(Status == QM_SPECTATOR_STATUS_OK)
-	{
-		const uint32_t PlayerCount = (std::min)(PlayersSnapshot.player_count, PlayersSnapshot.capacity);
-		uint32_t Index = 0;
-		for(uint32_t i = 0; i < PlayerCount; i++)
-		{
-			const QmSpectatorRconPlayer &Player = Players[i];
-			napi_value PlayerObject;
-			napi_create_object(Env, &PlayerObject);
-			napi_create_int32(Env, Player.id, &Value);
-			napi_set_named_property(Env, PlayerObject, "id", Value);
-			napi_create_uint32(Env, Player.flags, &Value);
-			napi_set_named_property(Env, PlayerObject, "flags", Value);
-			HarmonySetStringProperty(Env, PlayerObject, "name", Player.name);
-			HarmonySetStringProperty(Env, PlayerObject, "address", Player.address);
-			HarmonySetStringProperty(Env, PlayerObject, "client", Player.client);
-			napi_set_element(Env, Array, Index++, PlayerObject);
-		}
-	}
-	napi_set_named_property(Env, Object, "players", Array);
-	return Object;
-}
-
-static napi_value RconPollLog(napi_env Env, napi_callback_info Info)
-{
-	napi_value aArguments[1];
-	size_t Count = 1;
-	if(napi_get_cb_info(Env, Info, &Count, aArguments, nullptr, nullptr) != napi_ok || Count != 1)
-	{
-		napi_throw_type_error(Env, nullptr, "Expected a byte limit");
-		return nullptr;
-	}
-	int32_t MaxBytes = 0;
-	if(napi_get_value_int32(Env, aArguments[0], &MaxBytes) != napi_ok || MaxBytes <= 0)
-	{
-		napi_throw_type_error(Env, nullptr, "Invalid byte limit");
-		return nullptr;
-	}
-	const uint32_t Capacity = static_cast<uint32_t>(MaxBytes > 65536 ? 65536 : MaxBytes);
-	QmSpectator *pHandle = RconSpectator();
-	napi_value Result;
-	if(pHandle == nullptr)
-	{
-		napi_create_string_utf8(Env, "", 0, &Result);
-		return Result;
-	}
-	std::vector<char> Buffer(Capacity + 1);
-	uint32_t Length = 0;
-	const QmSpectatorStatus Status = qm_spectator_rcon_session_poll_log(
-		pHandle, Buffer.data(), Capacity, &Length, nullptr);
-	if(Status != QM_SPECTATOR_STATUS_OK)
-	{
-		Length = 0;
-	}
-	napi_create_string_utf8(Env, Buffer.data(), Length, &Result);
-	std::memset(Buffer.data(), 0, Buffer.size());
-	return Result;
 }
 
 static napi_value PrepareSession(napi_env Env, napi_callback_info Info)
@@ -467,7 +301,7 @@ static napi_value SetCacheDir(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "Invalid cache dir");
 		return nullptr;
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_set_cache_dir(RconSpectator(), Path.c_str()));
+	return HarmonyMakeInt32(Env, qm_spectator_set_cache_dir(HarmonySpectatorHandle(), Path.c_str()));
 }
 
 static napi_value SetPingTargets(napi_env Env, napi_callback_info Info)
@@ -506,7 +340,7 @@ static napi_value SetPingTargets(napi_env Env, napi_callback_info Info)
 	{
 		Pointers.push_back(Addr.c_str());
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_server_browser_set_ping_targets(RconSpectator(), Pointers.data(), static_cast<uint32_t>(Pointers.size())));
+	return HarmonyMakeInt32(Env, qm_spectator_server_browser_set_ping_targets(HarmonySpectatorHandle(), Pointers.data(), static_cast<uint32_t>(Pointers.size())));
 }
 
 static napi_value ClearPings(napi_env Env, napi_callback_info Info)
@@ -517,7 +351,7 @@ static napi_value ClearPings(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "clearPings takes no arguments");
 		return nullptr;
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_server_browser_clear_pings(RconSpectator()));
+	return HarmonyMakeInt32(Env, qm_spectator_server_browser_clear_pings(HarmonySpectatorHandle()));
 }
 
 static napi_value ResortServers(napi_env Env, napi_callback_info Info)
@@ -528,7 +362,7 @@ static napi_value ResortServers(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "resortServers takes no arguments");
 		return nullptr;
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_server_browser_resort(RconSpectator()));
+	return HarmonyMakeInt32(Env, qm_spectator_server_browser_resort(HarmonySpectatorHandle()));
 }
 
 static napi_value LobbyRevision(napi_env Env, napi_callback_info Info)
@@ -542,7 +376,7 @@ static napi_value LobbyRevision(napi_env Env, napi_callback_info Info)
 	uint64_t ServerRev = 0;
 	uint64_t PingRev = 0;
 	uint32_t Loading = 0;
-	qm_spectator_lobby_revision(RconSpectator(), &ServerRev, &PingRev, &Loading);
+	qm_spectator_lobby_revision(HarmonySpectatorHandle(), &ServerRev, &PingRev, &Loading);
 	napi_value Object = nullptr;
 	napi_create_object(Env, &Object);
 	napi_value Value = nullptr;
@@ -572,7 +406,7 @@ struct CLookupPlayerWork
 static napi_value LookupPlayer(napi_env Env, napi_callback_info Info)
 {
 	auto pWork = std::make_unique<CLookupPlayerWork>();
-	pWork->m_pHandle = RconSpectator();
+	pWork->m_pHandle = HarmonySpectatorHandle();
 	napi_value aArguments[1];
 	size_t Count = 1;
 	napi_value Promise, Name;
@@ -644,7 +478,7 @@ struct CFetchFriendProfileWork
 static napi_value FetchFriendProfile(napi_env Env, napi_callback_info Info)
 {
 	auto pWork = std::make_unique<CFetchFriendProfileWork>();
-	pWork->m_pHandle = RconSpectator();
+	pWork->m_pHandle = HarmonySpectatorHandle();
 	napi_value aArguments[1];
 	size_t Count = 1;
 	napi_value Promise, Name;
@@ -979,7 +813,7 @@ static napi_value ServerBrowserRefresh(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "serverBrowserRefresh takes no arguments");
 		return nullptr;
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_server_browser_refresh(RconSpectator()));
+	return HarmonyMakeInt32(Env, qm_spectator_server_browser_refresh(HarmonySpectatorHandle()));
 }
 
 static napi_value ServerBrowserSnapshot(napi_env Env, napi_callback_info Info)
@@ -991,7 +825,7 @@ static napi_value ServerBrowserSnapshot(napi_env Env, napi_callback_info Info)
 		return nullptr;
 	}
 	std::string Json;
-	if(!ReadSpectatorJson(RconSpectator(), qm_spectator_server_browser_snapshot_json, &Json))
+	if(!ReadSpectatorJson(HarmonySpectatorHandle(), qm_spectator_server_browser_snapshot_json, &Json))
 	{
 		napi_throw_error(Env, nullptr, "server browser snapshot unavailable");
 		return nullptr;
@@ -1010,7 +844,7 @@ static napi_value LobbyView(napi_env Env, napi_callback_info Info)
 		return nullptr;
 	}
 	std::string Json;
-	if(!ReadSpectatorJson(RconSpectator(), qm_spectator_lobby_view_json, &Json))
+	if(!ReadSpectatorJson(HarmonySpectatorHandle(), qm_spectator_lobby_view_json, &Json))
 	{
 		napi_throw_error(Env, nullptr, "lobby view unavailable");
 		return nullptr;
@@ -1035,7 +869,7 @@ static napi_value LobbyQuerySet(napi_env Env, napi_callback_info Info)
 		napi_throw_range_error(Env, nullptr, "lobby query is too large");
 		return nullptr;
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_lobby_query_set_json(RconSpectator(), Json.c_str()));
+	return HarmonyMakeInt32(Env, qm_spectator_lobby_query_set_json(HarmonySpectatorHandle(), Json.c_str()));
 }
 
 static napi_value FriendsReplace(napi_env Env, napi_callback_info Info)
@@ -1053,7 +887,7 @@ static napi_value FriendsReplace(napi_env Env, napi_callback_info Info)
 		napi_throw_range_error(Env, nullptr, "friend list is too large");
 		return nullptr;
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_friends_replace(RconSpectator(), Json.c_str()));
+	return HarmonyMakeInt32(Env, qm_spectator_friends_replace(HarmonySpectatorHandle(), Json.c_str()));
 }
 
 static napi_value SetUserRoot(napi_env Env, napi_callback_info Info)
@@ -1071,7 +905,7 @@ static napi_value SetUserRoot(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "Invalid user root");
 		return nullptr;
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_set_user_root(RconSpectator(), Path.c_str()));
+	return HarmonyMakeInt32(Env, qm_spectator_set_user_root(HarmonySpectatorHandle(), Path.c_str()));
 }
 
 static napi_value ResourceRefresh(napi_env Env, napi_callback_info Info)
@@ -1082,7 +916,7 @@ static napi_value ResourceRefresh(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "resourceRefresh takes no arguments");
 		return nullptr;
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_resource_refresh(RconSpectator()));
+	return HarmonyMakeInt32(Env, qm_spectator_resource_refresh(HarmonySpectatorHandle()));
 }
 
 static napi_value ResourceCatalog(napi_env Env, napi_callback_info Info)
@@ -1094,7 +928,7 @@ static napi_value ResourceCatalog(napi_env Env, napi_callback_info Info)
 		return nullptr;
 	}
 	std::string Json;
-	if(!ReadSpectatorJson(RconSpectator(), qm_spectator_resource_catalog_json, &Json))
+	if(!ReadSpectatorJson(HarmonySpectatorHandle(), qm_spectator_resource_catalog_json, &Json))
 	{
 		napi_throw_error(Env, nullptr, "resource catalog unavailable");
 		return nullptr;
@@ -1113,7 +947,7 @@ static napi_value ResourceLibrary(napi_env Env, napi_callback_info Info)
 		return nullptr;
 	}
 	std::string Json;
-	if(!ReadSpectatorJson(RconSpectator(), qm_spectator_resource_library_json, &Json))
+	if(!ReadSpectatorJson(HarmonySpectatorHandle(), qm_spectator_resource_library_json, &Json))
 	{
 		napi_throw_error(Env, nullptr, "resource library unavailable");
 		return nullptr;
@@ -1138,7 +972,7 @@ static napi_value ResourceDownload(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "Invalid resource hash");
 		return nullptr;
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_resource_download(RconSpectator(), Hash.c_str()));
+	return HarmonyMakeInt32(Env, qm_spectator_resource_download(HarmonySpectatorHandle(), Hash.c_str()));
 }
 
 static napi_value ResourceApply(napi_env Env, napi_callback_info Info)
@@ -1157,7 +991,7 @@ static napi_value ResourceApply(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "Invalid resource apply arguments");
 		return nullptr;
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_resource_apply(RconSpectator(), Slot, Id.c_str()));
+	return HarmonyMakeInt32(Env, qm_spectator_resource_apply(HarmonySpectatorHandle(), Slot, Id.c_str()));
 }
 
 static napi_value ResourceClearActive(napi_env Env, napi_callback_info Info)
@@ -1175,7 +1009,7 @@ static napi_value ResourceClearActive(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "Invalid resource slot");
 		return nullptr;
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_resource_clear_active(RconSpectator(), Slot));
+	return HarmonyMakeInt32(Env, qm_spectator_resource_clear_active(HarmonySpectatorHandle(), Slot));
 }
 
 static napi_value ResourceClearPointer(napi_env Env, napi_callback_info Info)
@@ -1193,7 +1027,7 @@ static napi_value ResourceClearPointer(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "Invalid resource slot");
 		return nullptr;
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_resource_clear_pointer(RconSpectator(), Slot));
+	return HarmonyMakeInt32(Env, qm_spectator_resource_clear_pointer(HarmonySpectatorHandle(), Slot));
 }
 
 static napi_value ResourceDelete(napi_env Env, napi_callback_info Info)
@@ -1212,7 +1046,7 @@ static napi_value ResourceDelete(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "Invalid resource delete arguments");
 		return nullptr;
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_resource_delete(RconSpectator(), Slot, Id.c_str()));
+	return HarmonyMakeInt32(Env, qm_spectator_resource_delete(HarmonySpectatorHandle(), Slot, Id.c_str()));
 }
 
 static napi_value ResourceImport(napi_env Env, napi_callback_info Info)
@@ -1232,7 +1066,7 @@ static napi_value ResourceImport(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "Invalid resource import arguments");
 		return nullptr;
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_resource_import(RconSpectator(), Slot, Path.c_str(), Name.c_str()));
+	return HarmonyMakeInt32(Env, qm_spectator_resource_import(HarmonySpectatorHandle(), Slot, Path.c_str(), Name.c_str()));
 }
 
 static napi_value SoundPackImport(napi_env Env, napi_callback_info Info)
@@ -1250,7 +1084,7 @@ static napi_value SoundPackImport(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "Invalid sound pack path");
 		return nullptr;
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_sound_pack_import(RconSpectator(), Path.c_str()));
+	return HarmonyMakeInt32(Env, qm_spectator_sound_pack_import(HarmonySpectatorHandle(), Path.c_str()));
 }
 
 static napi_value SoundPackClear(napi_env Env, napi_callback_info Info)
@@ -1261,7 +1095,7 @@ static napi_value SoundPackClear(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "soundPackClear takes no arguments");
 		return nullptr;
 	}
-	return HarmonyMakeInt32(Env, qm_spectator_sound_pack_clear(RconSpectator()));
+	return HarmonyMakeInt32(Env, qm_spectator_sound_pack_clear(HarmonySpectatorHandle()));
 }
 
 static napi_value SoundPackActive(napi_env Env, napi_callback_info Info)
@@ -1273,7 +1107,7 @@ static napi_value SoundPackActive(napi_env Env, napi_callback_info Info)
 		return nullptr;
 	}
 	int32_t Active = 0;
-	const QmSpectatorStatus Status = qm_spectator_sound_pack_active(RconSpectator(), &Active);
+	const QmSpectatorStatus Status = qm_spectator_sound_pack_active(HarmonySpectatorHandle(), &Active);
 	return HarmonyMakeInt32(Env, Status == QM_SPECTATOR_STATUS_OK ? Active : 0);
 }
 
@@ -1293,7 +1127,7 @@ static napi_value ResourcePreviewPath(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "Invalid preview arguments");
 		return nullptr;
 	}
-	QmSpectator *pHandle = RconSpectator();
+	QmSpectator *pHandle = HarmonySpectatorHandle();
 	if(pHandle == nullptr)
 	{
 		napi_throw_error(Env, nullptr, "resource preview unavailable");
@@ -1336,7 +1170,7 @@ static napi_value ResourceLocalPath(napi_env Env, napi_callback_info Info)
 		napi_throw_type_error(Env, nullptr, "Invalid local path arguments");
 		return nullptr;
 	}
-	QmSpectator *pHandle = RconSpectator();
+	QmSpectator *pHandle = HarmonySpectatorHandle();
 	if(pHandle == nullptr)
 	{
 		napi_throw_error(Env, nullptr, "resource local path unavailable");
@@ -1421,9 +1255,13 @@ static napi_value RegisterSession(napi_env Env, napi_value Exports)
 		{"soundPackActive", nullptr, SoundPackActive, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconConnect", nullptr, RconConnect, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconExecute", nullptr, RconExecute, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"rconNormalizeAddress", nullptr, RconNormalizeAddress, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"rconPlayerAction", nullptr, RconPlayerAction, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconDisconnect", nullptr, RconDisconnect, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconSnapshot", nullptr, RconSnapshot, nullptr, nullptr, nullptr, napi_default, nullptr},
 		{"rconPollLog", nullptr, RconPollLog, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"rconStartLiveShare", nullptr, RconStartLiveShare, nullptr, nullptr, nullptr, napi_default, nullptr},
+		{"rconAttachLiveShare", nullptr, RconAttachLiveShare, nullptr, nullptr, nullptr, napi_default, nullptr},
 	};
 	napi_define_properties(Env, Exports, std::size(aDescriptors), aDescriptors);
 	return Exports;

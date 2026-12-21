@@ -12,7 +12,7 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class SavedAdminServer(val alias: String, val address: String, val encrypted: String?)
+internal data class SavedAdminServer(val alias: String, val address: String, val encrypted: String?, val username: String = "")
 
 internal class SavedAdminServers(context: Context) {
 	private val preferences = context.getSharedPreferences("saved_admin_servers", Context.MODE_PRIVATE)
@@ -23,14 +23,14 @@ internal class SavedAdminServers(context: Context) {
 			val item = array.optJSONObject(index) ?: return@mapNotNull null
 			val address = normalizeServerAddress(item.optString("address")) ?: return@mapNotNull null
 			SavedAdminServer(item.optString("alias").ifBlank { address.substringAfter("://") }, address,
-				item.optString("encrypted").takeIf(String::isNotEmpty))
+				item.optString("encrypted").takeIf(String::isNotEmpty), item.optString("username"))
 		}
 	}
 
 	fun save(servers: List<SavedAdminServer>) {
 		val array = JSONArray()
 		servers.forEach { server ->
-			array.put(JSONObject().put("alias", server.alias).put("address", server.address).put("encrypted", server.encrypted))
+			array.put(JSONObject().put("alias", server.alias).put("address", server.address).put("encrypted", server.encrypted).put("username", server.username))
 		}
 		check(preferences.edit().putString("servers", array.toString()).commit()) { "无法保存管理服务器" }
 	}
