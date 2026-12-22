@@ -116,13 +116,13 @@ Release signing reads `DDNET_KEYSTORE`, `DDNET_KEYSTORE_PASSWORD` and `DDNET_KEY
 
 ### HarmonyOS (Windows)
 
-Requires the DevEco Studio SDK, JDK 21 and the fetched `ddnet-libs` submodule. Point `DEVECO_SDK_HOME` at the `sdk` directory under your DevEco Studio installation and `JAVA_HOME` at JDK 21; set `HVIGORW` to `hvigorw.bat` only when hvigor is not under the default DevEco Studio directory.
+Requires the DevEco Studio SDK, JDK 21 and the fetched `ddnet-libs` submodule. Point `DEVECO_SDK_HOME` at the `sdk` directory under your DevEco Studio installation and `JAVA_HOME` at JDK 21; the script looks for `tools/hvigor/bin/hvigorw.bat` under the parent of `DEVECO_SDK_HOME`. If your installation layout differs, set `HVIGORW` to `hvigorw.bat`.
 
 ```powershell
 $env:DEVECO_SDK_HOME = '<DevEco Studio>/sdk'
 $env:JAVA_HOME = '<JDK 21>'
-# Only when hvigor is not under the default DevEco Studio directory:
-# $env:HVIGORW = '<DevEco Studio>/tools/hvigor/bin/hvigorw.bat'
+# Only when hvigor is not under the standard DevEco Studio layout:
+# $env:HVIGORW = '<hvigorw.bat>'
 .\scripts\harmony\build_hap_ps.ps1 -BuildMode debug
 ```
 

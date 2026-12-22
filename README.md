@@ -116,13 +116,13 @@ Release 签名通过 `DDNET_KEYSTORE`、`DDNET_KEYSTORE_PASSWORD`、`DDNET_KEY_A
 
 ### HarmonyOS（Windows）
 
-需要 DevEco Studio SDK、JDK 21 与已拉取的 `ddnet-libs` 子模块。将 `DEVECO_SDK_HOME` 指向 DevEco Studio 安装目录下的 `sdk`，`JAVA_HOME` 指向 JDK 21；若 `hvigorw` 不在 DevEco Studio 默认目录，再设置 `HVIGORW` 指向 `hvigorw.bat`。
+需要 DevEco Studio SDK、JDK 21 与已拉取的 `ddnet-libs` 子模块。将 `DEVECO_SDK_HOME` 指向 DevEco Studio 安装目录下的 `sdk`，`JAVA_HOME` 指向 JDK 21；脚本会从 `DEVECO_SDK_HOME` 的上一级目录查找 `tools/hvigor/bin/hvigorw.bat`。如果安装布局不同，再设置 `HVIGORW` 指向 `hvigorw.bat`。
 
 ```powershell
 $env:DEVECO_SDK_HOME = '<DevEco Studio>/sdk'
 $env:JAVA_HOME = '<JDK 21>'
-# 仅在 hvigor 不在 DevEco Studio 默认目录时需要：
-# $env:HVIGORW = '<DevEco Studio>/tools/hvigor/bin/hvigorw.bat'
+# 仅在 hvigor 不在 DevEco Studio 标准安装布局时需要：
+# $env:HVIGORW = '<hvigorw.bat>'
 .\scripts\harmony\build_hap_ps.ps1 -BuildMode debug
 ```
 

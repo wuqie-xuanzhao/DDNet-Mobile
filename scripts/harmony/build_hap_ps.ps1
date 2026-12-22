@@ -14,9 +14,24 @@ Set-Location $root
 . (Join-Path $root 'scripts/mobile-version.ps1')
 . (Join-Path $PSScriptRoot 'HarmonySigning.ps1')
 
-$devecoHome = if($env:DEVECO_SDK_HOME) { $env:DEVECO_SDK_HOME } else { 'D:\DevEco Studio\sdk' }
-$javaHome = if($env:JAVA_HOME) { $env:JAVA_HOME } else { 'D:\DevEco Studio\jbr' }
-$hvigor = if($env:HVIGORW) { $env:HVIGORW } else { 'D:\DevEco Studio\tools\hvigor\bin\hvigorw.bat' }
+$devecoHome = $env:DEVECO_SDK_HOME
+if([string]::IsNullOrWhiteSpace($devecoHome)) {
+	throw 'DEVECO_SDK_HOME is not set. Point it to <DevEco Studio>/sdk.'
+}
+$devecoRoot = Split-Path -Parent ($devecoHome.TrimEnd('\', '/'))
+$javaHome = $env:JAVA_HOME
+if([string]::IsNullOrWhiteSpace($javaHome)) {
+	$bundledJbr = Join-Path $devecoRoot 'jbr'
+	if(Test-Path -LiteralPath (Join-Path $bundledJbr 'bin/java.exe')) {
+		$javaHome = $bundledJbr
+	} else {
+		throw "JAVA_HOME is not set and bundled JBR not found at $bundledJbr. Set JAVA_HOME to JDK 21."
+	}
+}
+$hvigor = $env:HVIGORW
+if([string]::IsNullOrWhiteSpace($hvigor)) {
+	$hvigor = Join-Path $devecoRoot 'tools/hvigor/bin/hvigorw.bat'
+}
 $toolchain = Join-Path $devecoHome 'default/openharmony/native/build/cmake/ohos.toolchain.cmake'
 $lobby = Join-Path $root 'mobile/harmonyos/lobby'
 $profilePath = Join-Path $lobby 'build-profile.json5'
@@ -28,7 +43,7 @@ if(-not (Test-Path -LiteralPath $toolchain)) {
 	throw "OpenHarmony CMake toolchain not found: $toolchain. Set DEVECO_SDK_HOME."
 }
 if(-not (Test-Path -LiteralPath $hvigor)) {
-	throw "hvigorw not found: $hvigor. Set HVIGORW."
+	throw "hvigorw not found: $hvigor. Install DevEco Studio in the standard layout (sdk beside tools), or set HVIGORW to the hvigorw.bat path."
 }
 
 $harmonyPrebuilt = Join-Path $root 'mobile/harmonyos/prebuilt/arm64-v8a.tar.gz'
