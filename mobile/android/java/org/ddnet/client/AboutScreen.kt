@@ -39,7 +39,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.graphics.drawable.toBitmap
@@ -217,7 +216,6 @@ internal fun AboutScreen(
 	var autoProxy by remember { mutableStateOf(preferences.getBoolean(KEY_AUTO_PROXY, true)) }
 	var manualProxy by remember { mutableStateOf(preferences.getString(KEY_MANUAL_PROXY, "").orEmpty()) }
 	var manualProxyDraft by remember { mutableStateOf(manualProxy) }
-	var proxySummary by remember { mutableStateOf("正在检测系统代理…") }
 	var channel by remember { mutableStateOf(preferences.getString("channel", CHANNEL_STABLE).orEmpty().ifBlank { CHANNEL_STABLE }) }
 	var mirrorDialogChannel by rememberSaveable { mutableStateOf<UpdateMirrorChannel?>(null) }
 	var mirrorDraft by rememberSaveable { mutableStateOf("") }
@@ -231,11 +229,6 @@ internal fun AboutScreen(
 	var thirdPartyOpen by remember { mutableStateOf(false) }
 	var changelog by remember { mutableStateOf<List<ReleaseNote>?>(null) }
 	var changelogError by remember { mutableStateOf("") }
-	LaunchedEffect(autoProxy, manualProxy) {
-		proxySummary = withContext(Dispatchers.IO) {
-			proxyDescription(context.applicationContext, autoProxy)
-		}
-	}
 	var changelogReloadToken by remember { mutableIntStateOf(0) }
 	LaunchedEffect(aboutPage == AboutPage.CHANGELOG, changelogReloadToken) {
 		if(aboutPage == AboutPage.CHANGELOG && (changelog == null || changelogReloadToken > 0)) {
@@ -401,7 +394,6 @@ internal fun AboutScreen(
 						SectionCard("代理设置") {
 							SettingSwitch(
 								title = "自动识别系统代理",
-								subtitle = proxySummary,
 								checked = autoProxy,
 							) { enabled ->
 								autoProxy = enabled
@@ -413,12 +405,7 @@ internal fun AboutScreen(
 								onValueChange = { manualProxyDraft = it.take(160) },
 								label = { Text("手动代理") },
 								placeholder = { Text("host:port，例如 127.0.0.1:7890") },
-								supportingText = {
-									Text(
-										if(!manualValid) "格式应为 host:port，端口 1–65535"
-										else "自动识别失败或关闭自动识别时使用",
-									)
-								},
+								supportingText = if(!manualValid) ({ Text("格式应为 host:port，端口 1–65535") }) else null,
 								isError = !manualValid,
 								singleLine = true,
 								modifier = Modifier.fillMaxWidth(),
@@ -793,29 +780,6 @@ internal fun resolveSystemProxy(context: Context?, targetUrl: String, autoProxy:
 		if(system.type() != Proxy.Type.DIRECT) return system
 	}
 	return manualProxyFromContext(context) ?: Proxy.NO_PROXY
-}
-
-private fun proxyDescription(context: Context, autoProxy: Boolean): String {
-	if(autoProxy) {
-		val proxy = detectSystemProxy(context, REPO_URL)
-		val addr = proxy.address() as? InetSocketAddress
-		if(addr != null && proxy.type() != Proxy.Type.DIRECT) {
-			return "已识别系统代理 ${addr.hostString}:${addr.port}"
-		}
-		if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-			val pac = runCatching {
-				val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-				cm?.defaultProxy?.pacFileUrl
-			}.getOrNull()
-			if(pac != null && pac != Uri.EMPTY) return "已配置系统 PAC 代理"
-		}
-		val manual = manualProxyFromContext(context)?.address() as? InetSocketAddress
-		if(manual != null) return "未检测到系统代理，手动代理 ${manual.hostString}:${manual.port}"
-		return "未检测到系统代理（直连）"
-	}
-	val manual = manualProxyFromContext(context)?.address() as? InetSocketAddress
-	if(manual != null) return "已关闭自动识别，手动代理 ${manual.hostString}:${manual.port}"
-	return "已关闭（强制直连）"
 }
 
 private fun releaseConnection(raw: String, context: Context? = null, autoProxy: Boolean = true): HttpURLConnection {

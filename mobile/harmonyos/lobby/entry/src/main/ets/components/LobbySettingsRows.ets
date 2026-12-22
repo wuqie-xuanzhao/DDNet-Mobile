@@ -1,4 +1,4 @@
-import { accentHexFor, lobbyFont, lobbyFontSemibold, TOKEN_BADGE_SIZE, TOKEN_CHEVRON_SIZE, TOKEN_CHIP_PAD_X, TOKEN_PAGE_PAD, TOKEN_PAGE_TITLE_SIZE, TOKEN_ROW_PAD_X, TOKEN_ROW_PAD_Y, TOKEN_ROW_PAD_Y_DOUBLE, TOKEN_ROW_PAD_Y_SINGLE, TOKEN_ROW_SUBTITLE_SIZE, TOKEN_ROW_TITLE_SIZE, TOKEN_SECTION_SIZE, TOKEN_TOUCH_TARGET } from '../LobbyTheme';
+import { accentHexFor, lobbyFont, lobbyFontSemibold, TOKEN_BADGE_SIZE, TOKEN_CHEVRON_SIZE, TOKEN_CHIP_PAD_X, TOKEN_PAGE_PAD, TOKEN_PAGE_TITLE_SIZE, TOKEN_ROW_PAD_X, TOKEN_ROW_PAD_Y, TOKEN_ROW_PAD_Y_SINGLE, TOKEN_ROW_TITLE_SIZE, TOKEN_SECTION_SIZE, TOKEN_TOUCH_TARGET } from '../LobbyTheme';
 
 // 选择行（单选列表项）：选中态由 @Prop checked 驱动刷新，整行点击走 onSelect。
 // 不用原生 Radio（模式切换重建后其内部态与受控值脱节且吞点击）。
@@ -41,7 +41,6 @@ export struct LobbyChoiceRow {
 export struct LobbyAccentRow {
   @StorageProp('lobbyUseMisans') useMisans: boolean = true;
   @Prop label: string = '';
-  @Prop desc: string = '';
   @Prop hex: string = '';
   @Prop selected: boolean = false;
   onSelect: () => void = () => {
@@ -60,10 +59,6 @@ export struct LobbyAccentRow {
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.selected ? Color.White : $r('sys.color.ohos_id_color_text_primary'))
-        Text(this.desc)
-          .fontFamily((this.useMisans ? 'MiSans' : ''))
-          .fontSize(12)
-          .fontColor(this.selected ? Color.White : $r('sys.color.ohos_id_color_text_secondary'))
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
@@ -83,14 +78,13 @@ export struct LobbyAccentRow {
   }
 }
 
-// 系统设置风条目行：彩色圆形图标徽章 + 标题 + 右侧值/箭头。
+// 系统设置风条目行：彩色圆形图标徽章 + 标题 + 右侧箭头。
 // 双栏时选中行显示对勾与强调底色，窄屏显示箭头表示可进入二级页。
 @Component
 export struct LobbyBadgeRow {
   @StorageProp('lobbyAccent') accentIndex: number = 0;
   @StorageProp('lobbyUseMisans') useMisans: boolean = true;
   @Prop title: string = '';
-  @Prop value: string = '';
   @Prop symbol: Resource = $r('sys.symbol.gearshape');
   @Prop badgeColor: string = '#0A59F7';
   @Prop selected: boolean = false;
@@ -110,25 +104,14 @@ export struct LobbyBadgeRow {
       .justifyContent(FlexAlign.Center)
       .borderRadius(TOKEN_BADGE_SIZE / 2)
       .backgroundColor(this.badgeColor)
-      Column({ space: 2 }) {
-        Text(this.title)
-          .fontFamily(lobbyFontSemibold(this.useMisans))
-          .fontSize(TOKEN_ROW_TITLE_SIZE)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('sys.color.ohos_id_color_text_primary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        if (this.value.length > 0) {
-          Text(this.value)
-            .fontFamily(lobbyFont(this.useMisans))
-            .fontSize(TOKEN_ROW_SUBTITLE_SIZE)
-            .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
+      Text(this.title)
+        .fontFamily(lobbyFontSemibold(this.useMisans))
+        .fontSize(TOKEN_ROW_TITLE_SIZE)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('sys.color.ohos_id_color_text_primary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
       if (this.selected) {
         SymbolGlyph($r('sys.symbol.checkmark'))
           .fontSize(18)
@@ -142,8 +125,7 @@ export struct LobbyBadgeRow {
     .width('100%')
     .padding({
       left: TOKEN_ROW_PAD_X, right: TOKEN_ROW_PAD_X,
-      top: this.value.length > 0 ? TOKEN_ROW_PAD_Y_DOUBLE : TOKEN_ROW_PAD_Y_SINGLE,
-      bottom: this.value.length > 0 ? TOKEN_ROW_PAD_Y_DOUBLE : TOKEN_ROW_PAD_Y_SINGLE
+      top: TOKEN_ROW_PAD_Y_SINGLE, bottom: TOKEN_ROW_PAD_Y_SINGLE
     })
     .backgroundColor(this.selected ? $r('sys.color.ohos_id_color_component_normal') : Color.Transparent)
     .borderRadius(12)

@@ -6,31 +6,11 @@ import { util } from '@kit.ArkTS';
 import { fileIo } from '@kit.CoreFileKit';
 import { collectLogFiles, copyLogText, loadLogContent } from './LogExport';
 import { loadLobbyProxyConfig, parseLobbyManualProxy, saveLobbyProxyConfig } from '../LobbyProxy';
+import { MdBlock, MdRelease, MdSeg, parseMarkdownBlocks, parseMarkdownInline } from './LobbyMarkdown';
 
 interface StorageRow {
   label: string;
   bytes: number;
-}
-
-interface MdSeg {
-  text: string;
-  bold: boolean;
-  italic: boolean;
-  code: boolean;
-  link: string;
-}
-
-interface MdBlock {
-  kind: string;
-  lines: string[];
-  header: string[];
-  rows: string[][];
-}
-
-interface MdRelease {
-  tag: string;
-  date: string;
-  blocks: MdBlock[];
 }
 
 @Component
@@ -54,7 +34,6 @@ export struct LobbyStorageAboutPage {
   @State private autoProxy: boolean = true;
   @State private manualProxy: string = '';
   @State private manualProxyDraft: string = '';
-  @State private proxySummary: string = '正在检测系统代理…';
   @State private changelogText: string = '';
   @State private changelogReleases: MdRelease[] = [];
   @State private newRelease: MdRelease | null = null;
@@ -87,7 +66,7 @@ export struct LobbyStorageAboutPage {
       this.newRelease = {
         tag: payload['tag'] ?? '',
         date: payload['date'] ?? '',
-        blocks: this.parseMarkdownBlocks(body.length > 0 ? body : '发现新版本')
+        blocks: parseMarkdownBlocks(body.length > 0 ? body : '发现新版本')
       };
       this.newReleaseUrl = payload['url'] ?? '';
     } catch {
@@ -118,12 +97,10 @@ export struct LobbyStorageAboutPage {
     this.autoProxy = config.autoProxy;
     this.manualProxy = config.manualProxy;
     this.manualProxyDraft = config.manualProxy;
-    void this.updateProxySummary();
   }
 
   private saveProxyState(): void {
     saveLobbyProxyConfig(this.hostContext(), { autoProxy: this.autoProxy, manualProxy: this.manualProxy });
-    void this.updateProxySummary();
   }
 
   private proxyModeLabel(): string {
@@ -146,26 +123,6 @@ export struct LobbyStorageAboutPage {
     } catch {
     }
     return null;
-  }
-
-  private async updateProxySummary(): Promise<void> {
-    const manual = parseLobbyManualProxy(this.manualProxy);
-    if (this.autoProxy) {
-      const system = await this.detectSystemProxy();
-      if (system !== null) {
-        this.proxySummary = `已识别系统代理 ${system.host}:${system.port}`;
-      } else if (manual !== null) {
-        this.proxySummary = `未检测到系统代理，手动代理 ${manual.host}:${manual.port}`;
-      } else {
-        this.proxySummary = '未检测到系统代理（直连）';
-      }
-      return;
-    }
-    if (manual !== null) {
-      this.proxySummary = `已关闭自动识别，手动代理 ${manual.host}:${manual.port}`;
-    } else {
-      this.proxySummary = '已关闭（强制直连）';
-    }
   }
 
   private async proxyAttempts(): Promise<(boolean | connection.HttpProxy)[]> {
@@ -529,159 +486,6 @@ export struct LobbyStorageAboutPage {
     }
   }
 
-  private parseInline(line: string): MdSeg[] {
-    const segments: MdSeg[] = [];
-    const pushPlain = (value: string): void => {
-      if (value.length > 0) {
-        segments.push({ text: value, bold: false, italic: false, code: false, link: '' });
-      }
-    };
-    let i = 0;
-    while (i < line.length) {
-      const rest = line.substring(i);
-      let matched = false;
-      const patterns: string[] = ['**', '*', '`', '~~', '['];
-      for (const marker of patterns) {
-        if (!rest.startsWith(marker)) {
-          continue;
-        }
-        if (marker === '**' || marker === '*') {
-          const close = rest.indexOf(marker, marker.length);
-          if (close > marker.length) {
-            segments.push({
-              text: rest.substring(marker.length, close),
-              bold: marker === '**', italic: marker === '*', code: false, link: ''
-            });
-            i += close + marker.length;
-            matched = true;
-          }
-        } else if (marker === '`') {
-          const close = rest.indexOf('`', 1);
-          if (close > 1) {
-            segments.push({ text: rest.substring(1, close), bold: false, italic: false, code: true, link: '' });
-            i += close + 1;
-            matched = true;
-          }
-        } else if (marker === '~~') {
-          const close = rest.indexOf('~~', 2);
-          if (close > 2) {
-            segments.push({ text: rest.substring(2, close), bold: false, italic: true, code: false, link: '' });
-            i += close + 2;
-            matched = true;
-          }
-        } else if (marker === '[') {
-          const closeBracket = rest.indexOf(']');
-          if (closeBracket > 1 && rest[closeBracket + 1] === '(') {
-            const closeParen = rest.indexOf(')', closeBracket + 2);
-            if (closeParen > closeBracket + 2) {
-              segments.push({
-                text: rest.substring(1, closeBracket), bold: false, italic: false, code: false,
-                link: rest.substring(closeBracket + 2, closeParen)
-              });
-              i += closeParen + 1;
-              matched = true;
-            }
-          }
-        }
-        if (matched) {
-          break;
-        }
-      }
-      if (!matched) {
-        // Consume one plain character (merge runs by extending the last plain segment).
-        const ch = line[i];
-        const last = segments.length > 0 ? segments[segments.length - 1] : undefined;
-        if (last !== undefined && !last.bold && !last.italic && !last.code && last.link.length === 0) {
-          last.text += ch;
-        } else {
-          pushPlain(ch);
-        }
-        i++;
-      }
-    }
-    return segments;
-  }
-
-  private splitTableRow(line: string): string[] {
-    const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
-    const cells: string[] = [];
-    let current = '';
-    for (let i = 0; i < trimmed.length; i++) {
-      const ch = trimmed[i];
-      if (ch === '\\' && i + 1 < trimmed.length && trimmed[i + 1] === '|') {
-        current += '|';
-        i++;
-      } else if (ch === '|') {
-        cells.push(current.trim());
-        current = '';
-      } else {
-        current += ch;
-      }
-    }
-    cells.push(current.trim());
-    return cells;
-  }
-
-  private isTableSeparator(line: string): boolean {
-    return /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(line.trim());
-  }
-
-  private parseMarkdownBlocks(body: string): MdBlock[] {
-    const lines = body.replace(/\r\n/g, '\n').split('\n');
-    const blocks: MdBlock[] = [];
-    let buffer: string[] = [];
-    const flush = (): void => {
-      while (buffer.length > 0 && buffer[0].trim().length === 0) {
-        buffer.shift();
-      }
-      while (buffer.length > 0 && buffer[buffer.length - 1].trim().length === 0) {
-        buffer.pop();
-      }
-      if (buffer.length > 0) {
-        blocks.push({ kind: 'text', lines: buffer.slice(), header: [], rows: [] });
-      }
-      buffer = [];
-    };
-    let i = 0;
-    while (i < lines.length) {
-      const trimmed = lines[i].trim();
-      if (trimmed.startsWith('```')) {
-        flush();
-        const codeLines: string[] = [];
-        i++;
-        while (i < lines.length && !lines[i].trim().startsWith('```')) {
-          codeLines.push(lines[i]);
-          i++;
-        }
-        blocks.push({ kind: 'code', lines: codeLines, header: [], rows: [] });
-        if (i < lines.length) {
-          i++;
-        }
-        continue;
-      }
-      if (i + 1 < lines.length && trimmed.includes('|') && this.isTableSeparator(lines[i + 1])) {
-        const header = this.splitTableRow(lines[i]);
-        flush();
-        const rows: string[][] = [];
-        i += 2;
-        while (i < lines.length && lines[i].includes('|') && lines[i].trim().length > 0) {
-          const cells = this.splitTableRow(lines[i]);
-          while (cells.length < header.length) {
-            cells.push('');
-          }
-          rows.push(cells.slice(0, header.length));
-          i++;
-        }
-        blocks.push({ kind: 'table', lines: [], header, rows });
-        continue;
-      }
-      buffer.push(lines[i]);
-      i++;
-    }
-    flush();
-    return blocks;
-  }
-
   private async loadChangelog(): Promise<void> {
     if (this.changelogLoading) {
       return;
@@ -706,7 +510,7 @@ export struct LobbyStorageAboutPage {
         releases.push({
           tag,
           date,
-          blocks: this.parseMarkdownBlocks(body.length > 0 ? body : '暂无更新说明')
+          blocks: parseMarkdownBlocks(body.length > 0 ? body : '暂无更新说明')
         });
       }
       this.changelogReleases = releases;
@@ -951,18 +755,11 @@ export struct LobbyStorageAboutPage {
           this.backHeader('系统代理')
           Column({ space: 12 }) {
             Row({ space: 12 }) {
-              Column({ space: 4 }) {
-                Text('自动识别系统代理')
-                  .fontFamily(lobbyFont(this.useMisans))
-                  .fontSize(16)
-                  .fontColor($r('sys.color.ohos_id_color_text_primary'))
-                Text(this.proxySummary)
-                  .fontFamily(lobbyFont(this.useMisans))
-                  .fontSize(12)
-                  .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
+              Text('自动识别系统代理')
+                .fontFamily(lobbyFont(this.useMisans))
+                .fontSize(16)
+                .fontColor($r('sys.color.ohos_id_color_text_primary'))
+                .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.autoProxy })
                 .selectedColor(accentHexFor(this.accentIndex))
                 .onChange((value: boolean) => {
@@ -986,10 +783,12 @@ export struct LobbyStorageAboutPage {
                 .onChange((value: string) => {
                   this.manualProxyDraft = value.length > 160 ? value.substring(0, 160) : value;
                 })
-              Text(this.proxyDraftValid() ? '自动识别失败或关闭自动识别时使用' : '格式应为 host:port，端口 1–65535')
-                .fontFamily(lobbyFont(this.useMisans))
-                .fontSize(12)
-                .fontColor(this.proxyDraftValid() ? $r('sys.color.ohos_id_color_text_secondary') : $r('sys.color.ohos_id_color_alert'))
+              if (!this.proxyDraftValid()) {
+                Text('格式应为 host:port，端口 1–65535')
+                  .fontFamily(lobbyFont(this.useMisans))
+                  .fontSize(12)
+                  .fontColor($r('sys.color.ohos_id_color_alert'))
+              }
               Row({ space: 8 }) {
                 if (this.manualProxyDraft.length > 0) {
                   Button('清除')
@@ -1178,7 +977,7 @@ export struct LobbyStorageAboutPage {
 
   @Builder
   private inlineSpans(line: string) {
-    ForEach(this.parseInline(line), (seg: MdSeg) => {
+    ForEach(parseMarkdownInline(line), (seg: MdSeg) => {
       Span(seg.text)
         .fontWeight(seg.bold ? FontWeight.Bold : FontWeight.Regular)
         .decoration({ type: seg.link.length > 0 ? TextDecorationType.Underline : TextDecorationType.None })

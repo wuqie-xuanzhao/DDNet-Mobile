@@ -249,7 +249,9 @@ func fetchFriendProfile(_ name: String) async -> FriendProfileFetch? {
 @MainActor
 func supportedFrameRates() -> [Int] {
     let maximum = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.maximumFramesPerSecond }.max() ?? 60
-    return Set([30, 60, maximum].filter { $0 <= maximum }).sorted(by: >)
+    var rates = Set([30, 60, 90, 120, 144, 165, 240].filter { $0 <= maximum })
+    rates.insert(maximum)
+    return rates.sorted(by: >)
 }
 
 private struct LobbyStartRequest {

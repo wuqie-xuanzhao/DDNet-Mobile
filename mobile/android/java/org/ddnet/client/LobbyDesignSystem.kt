@@ -736,7 +736,6 @@ internal fun Modifier.pointRippleClickable(
 @Composable
 internal fun SettingSwitch(
 	title: String,
-	subtitle: String,
 	checked: Boolean,
 	enabled: Boolean = true,
 	onCheckedChange: (Boolean) -> Unit,
@@ -756,20 +755,12 @@ internal fun SettingSwitch(
 		verticalAlignment = Alignment.CenterVertically,
 		horizontalArrangement = Arrangement.spacedBy(12.dp),
 	) {
-		Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-			Text(
-				text = title,
-				style = MaterialTheme.typography.bodyLarge,
-				color = if(enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-			)
-			if(subtitle.isNotEmpty()) {
-				Text(
-					text = subtitle,
-					style = MaterialTheme.typography.bodySmall,
-					color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if(enabled) 1f else 0.55f),
-				)
-			}
-		}
+		Text(
+			text = title,
+			style = MaterialTheme.typography.bodyLarge,
+			color = if(enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+			modifier = Modifier.weight(1f),
+		)
 		Switch(checked = checked, onCheckedChange = null, enabled = enabled)
 	}
 }
@@ -783,7 +774,6 @@ internal fun SettingDivider() {
 internal fun LabeledSliderRow(
 	title: String,
 	valueText: String,
-	subtitle: String = "",
 	value: Float,
 	valueRange: ClosedFloatingPointRange<Float>,
 	steps: Int = 0,
@@ -809,13 +799,6 @@ internal fun LabeledSliderRow(
 					style = MaterialTheme.typography.labelMedium,
 				)
 			}
-		}
-		if(subtitle.isNotBlank()) {
-			Text(
-				text = subtitle,
-				style = MaterialTheme.typography.bodySmall,
-				color = MaterialTheme.colorScheme.onSurfaceVariant,
-			)
 		}
 		Slider(
 			value = value,
@@ -871,20 +854,10 @@ internal fun SettingChoices(
 	title: String,
 	values: List<String>,
 	selected: Int,
-	subtitle: String = "",
 	onSelect: (Int) -> Unit,
 ) {
 	Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-		Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-			Text(title, style = MaterialTheme.typography.bodyLarge)
-			if(subtitle.isNotEmpty()) {
-				Text(
-					text = subtitle,
-					style = MaterialTheme.typography.bodySmall,
-					color = MaterialTheme.colorScheme.onSurfaceVariant,
-				)
-			}
-		}
+		Text(title, style = MaterialTheme.typography.bodyLarge)
 		if(values.size in 2..4) {
 			SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
 				values.forEachIndexed { index, value ->

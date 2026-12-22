@@ -62,8 +62,8 @@ static int LegacyFrameRate()
 {
 	const NSInteger Maximum = [UIScreen mainScreen].maximumFramesPerSecond;
 	const NSInteger Saved = [[NSUserDefaults standardUserDefaults] integerForKey:@"frameRate"];
-	if(Saved == 30 || Saved == 60 || Saved == Maximum)
-		return static_cast<int>(Saved);
+	if(Saved >= 30)
+		return static_cast<int>(Saved > Maximum ? Maximum : Saved);
 	return Maximum > 0 ? static_cast<int>(Maximum) : 60;
 }
 

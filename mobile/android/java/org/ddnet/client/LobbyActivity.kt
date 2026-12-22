@@ -14,6 +14,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,10 +23,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -71,6 +74,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
@@ -643,34 +651,25 @@ LaunchedEffect(snapshot) {
 		containerColor = MaterialTheme.colorScheme.surface,
 		snackbarHost = { SnackbarHost(snackbars) },
 		bottomBar = {
-			Column {
-				if(settings.debugMode) {
-					frameMetrics?.let { metrics ->
-						Text(metrics.report, Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-							style = MaterialTheme.typography.labelSmall,
-							color = MaterialTheme.colorScheme.onSurfaceVariant)
-					}
-				}
-				NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-					LobbyTab.entries.forEach { tab ->
-						NavigationBarItem(
-							selected = currentTab == tab,
-							onClick = {
-								if(currentTab != tab) focusManager.clearFocus()
-								tabName = tab.name
-							},
-							icon = {
-								if(tab == LobbyTab.Settings && availableUpdate != null) {
-									BadgedBox(badge = { Badge() }) {
-										Icon(tab.icon, contentDescription = null)
-									}
-								} else {
+			NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+				LobbyTab.entries.forEach { tab ->
+					NavigationBarItem(
+						selected = currentTab == tab,
+						onClick = {
+							if(currentTab != tab) focusManager.clearFocus()
+							tabName = tab.name
+						},
+						icon = {
+							if(tab == LobbyTab.Settings && availableUpdate != null) {
+								BadgedBox(badge = { Badge() }) {
 									Icon(tab.icon, contentDescription = null)
 								}
-							},
-							label = { Text(tab.label, maxLines = 1) },
-						)
-					}
+							} else {
+								Icon(tab.icon, contentDescription = null)
+							}
+						},
+						label = { Text(tab.label, maxLines = 1) },
+					)
 				}
 			}
 		},
@@ -680,6 +679,7 @@ LaunchedEffect(snapshot) {
 		val keyboardExtra = (imeBottom - innerPadding.calculateBottomPadding()).coerceAtLeast(0.dp)
 		// 保活已访问过的 Tab（避免切回服务器/设置页时整页重建掉帧）；切页动画仅做 GPU graphicsLayer 渐变与微位移，
 		// 非当前/非退出中的 Tab 不参与测量与绘制。
+		Box(Modifier.fillMaxSize()) {
 		WarmTabHost(
 			currentTab = currentTab,
 			modifier = Modifier
@@ -843,11 +843,63 @@ LaunchedEffect(snapshot) {
 			}
 			}
 		}
+		// 性能悬浮层：只覆盖显示，不占用布局空间，避免影响界面测量。
+		if(settings.debugMode) {
+			frameMetrics?.let { metrics ->
+				Surface(
+					shape = CircleShape,
+					color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
+					contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+					modifier = Modifier
+						.align(Alignment.TopEnd)
+						.padding(top = innerPadding.calculateTopPadding() + 8.dp, end = 12.dp),
+				) {
+					Row(
+						modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+						verticalAlignment = Alignment.CenterVertically,
+						horizontalArrangement = Arrangement.spacedBy(8.dp),
+					) {
+						Text(
+							text = metrics.report,
+							style = MaterialTheme.typography.labelSmall,
+							maxLines = 1,
+						)
+						FpsCurve(
+							samples = metrics.history,
+							color = MaterialTheme.colorScheme.primary,
+							modifier = Modifier.width(84.dp).height(20.dp),
+						)
+					}
+				}
+			}
+		}
+		}
 		}
 	}
 }
 
 private val TabTransitionEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+
+// 原始逐帧 FPS 折线，不做平滑，直接反映高低波动。
+@Composable
+private fun FpsCurve(samples: List<Float>, color: Color, modifier: Modifier = Modifier) {
+	Canvas(modifier) {
+		if(samples.size < 2) return@Canvas
+		val maxFps = maxOf(60f, samples.maxOrNull() ?: 60f)
+		val stepX = size.width / (samples.size - 1)
+		val path = Path()
+		samples.forEachIndexed { index, fps ->
+			val x = index * stepX
+			val y = size.height * (1f - (fps / maxFps).coerceIn(0f, 1f))
+			if(index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+		}
+		drawPath(
+			path = path,
+			color = color,
+			style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+		)
+	}
+}
 
 @Composable
 private fun WarmTabHost(

@@ -37,7 +37,7 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 		}
 	};
 	private final Handler handler = new Handler(Looper.getMainLooper());
-	private float maxRefreshRate = 0f;
+	private float[] refreshRates = null;
 	private float lastVotedRate = -1f;
 	private Surface lastVotedSurface = null;
 	private float lastWindowPreferredRate = -1f;
@@ -98,29 +98,58 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 		handler.post(refreshRateVote);
 	}
 
-	private float maxSupportedRefreshRate() {
-		if(maxRefreshRate <= 0f) {
+	// 读取设备所有显示模式的实际刷新率（60/90/120/144/165/...），避免写死档位。
+	private float[] supportedRefreshRates() {
+		if(refreshRates == null) {
 			Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 				? getDisplay()
 				: getWindowManager().getDefaultDisplay();
+			java.util.TreeSet<Float> rates = new java.util.TreeSet<>();
 			if(display != null) {
 				for(Display.Mode mode : display.getSupportedModes()) {
-					maxRefreshRate = Math.max(maxRefreshRate, mode.getRefreshRate());
+					if(mode.getRefreshRate() > 0f) rates.add(mode.getRefreshRate());
 				}
 			}
+			refreshRates = new float[rates.size()];
+			int index = 0;
+			for(float value : rates) refreshRates[index++] = value;
 		}
-		return maxRefreshRate;
+		return refreshRates;
+	}
+
+	private float maxSupportedRefreshRate() {
+		float[] rates = supportedRefreshRates();
+		return rates.length > 0 ? rates[rates.length - 1] : 0f;
+	}
+
+	// 把期望帧率吸附到设备支持的显示模式；高于最高档时取最高档。
+	private float nearestSupportedRefreshRate(float desired) {
+		float[] rates = supportedRefreshRates();
+		if(rates.length == 0) return desired;
+		float best = rates[0];
+		float bestDiff = Math.abs(best - desired);
+		for(float value : rates) {
+			float diff = Math.abs(value - desired);
+			if(diff < bestDiff - 0.001f) {
+				best = value;
+				bestDiff = diff;
+			}
+		}
+		return best;
 	}
 
 	private void updateRefreshRateVote() {
 		if(mSurface == null || isFinishing() || isDestroyed()) return;
-		float rate = 0f;
+		float desired = 0f;
 		int renderFps = nativeRenderFps();
 		if(renderFps > 0) {
-			rate = renderFps;
+			desired = renderFps;
 		} else if((nativeQuickSettings() & (1 << 5)) != 0) {
-			rate = maxSupportedRefreshRate();
+			desired = maxSupportedRefreshRate();
 		}
+		float rate = desired > 0f ? nearestSupportedRefreshRate(desired) : 0f;
+		// 部分 OEM 只认 Window.preferredRefreshRate 投票，Surface.setFrameRate 单独调用仍停在 60Hz。
+		updateWindowPreferredRefreshRate(rate);
 		try {
 			Surface surface = mSurface.getHolder().getSurface();
 			if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
@@ -296,7 +325,6 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 			if(isFinishing() || isDestroyed() || endingSession || spectatorOverlay != null || mLayout == null) {
 				return;
 			}
-			updateWindowPreferredRefreshRate(maxSupportedRefreshRate());
 			spectatorOverlay = new SpectatorOverlay(this, mLayout, this::closeSpectatorOverlay);
 		});
 	}
@@ -313,7 +341,6 @@ public class ClientActivity extends SDLActivity implements ActivityResultRegistr
 		if(spectatorOverlay == null) return;
 		spectatorOverlay.close();
 		spectatorOverlay = null;
-		updateWindowPreferredRefreshRate(0f);
 		if(mSurface != null) mSurface.requestFocus();
 	}
 

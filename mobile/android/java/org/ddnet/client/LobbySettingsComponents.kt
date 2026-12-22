@@ -90,7 +90,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -101,7 +100,6 @@ import kotlinx.coroutines.withContext
 private data class SettingsEntryMeta(
 	val title: String,
 	val icon: ImageVector,
-	val summary: String,
 	val badge: String? = null,
 )
 
@@ -258,31 +256,9 @@ private fun SettingsListBody(
 	}
 	val categoryListState = rememberSaveable(category, saver = LazyListState.Saver) { LazyListState() }
 	if(category == null) {
-		val playerSummary = buildString {
-			append(settings.playerName.ifBlank { "默认玩家名" })
-			if(settings.playerClan.isNotBlank()) append(" · [${settings.playerClan}]")
-		}
-		val themeSummary = buildString {
-			append(settings.themeMode.label)
-			if(settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) append(" · 动态取色")
-			else if(settings.accentColor != null) append(" · 自定义强调色")
-		}
-		val languageSummary = languages.firstOrNull { it.file == settings.language }?.label
-			?: if(settings.language == "system") "跟随系统" else "加载中…"
-		val fpsValue = settings.gameOptions.gameValue(GamePreference.RenderFps)
-		val fpsSummary = buildString {
-			append(if(fpsValue == 0) "不限帧" else "$fpsValue FPS")
-			append(" · ${settings.backend}")
-			if(settings.vsync) append(" · VSync")
-		}
-		val volumeSummary = "主音量 ${settings.gameOptions.gameValue(GamePreference.MainVolume)}%"
-		val autoDemo = settings.gameOptions.gameValue(GamePreference.AutoDemo) != 0
-		val demoLimit = settings.gameOptions.gameValue(GamePreference.AutoDemoLimit)
-		val demoSummary = if(autoDemo) "自动录制 · " + if(demoLimit == 0) "不限保留数量" else "最多保留 $demoLimit 个" else "已关闭自动录制"
-
 		SwipeBackContainer(enabled = active, resetAfterCommit = true, onBack = onRootSwipeBack) {
 			Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-				ScreenHeader("设置", "偏好、观战性能与资源")
+				ScreenHeader("设置")
 			LazyColumn(
 				state = rootListState,
 				contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
@@ -293,10 +269,10 @@ private fun SettingsListBody(
 				item {
 					SettingsGroup(
 						listOf(
-							SettingsEntryMeta("玩家", Icons.Filled.Person, playerSummary),
-							SettingsEntryMeta("外观", Icons.Filled.Edit, themeSummary),
-							SettingsEntryMeta("语言", Icons.Filled.Search, languageSummary),
-							SettingsEntryMeta("他人皮肤", Icons.Filled.Face, settings.skinSource.label),
+							SettingsEntryMeta("玩家", Icons.Filled.Person),
+							SettingsEntryMeta("外观", Icons.Filled.Edit),
+							SettingsEntryMeta("语言", Icons.Filled.Search),
+							SettingsEntryMeta("皮肤", Icons.Filled.Face),
 						),
 					) { onSelectCategory(it) }
 				}
@@ -304,10 +280,10 @@ private fun SettingsListBody(
 				item {
 					SettingsGroup(
 						listOf(
-							SettingsEntryMeta("观战", Icons.Filled.PlayArrow, if(settings.hideHud) "已隐藏触控 HUD" else "显示触控 HUD"),
-							SettingsEntryMeta("观战帧率", Icons.Filled.Settings, fpsSummary),
-							SettingsEntryMeta("声音", Icons.Filled.Notifications, volumeSummary),
-							SettingsEntryMeta("回放", Icons.Filled.Refresh, demoSummary),
+							SettingsEntryMeta("观战面板", Icons.Filled.PlayArrow),
+							SettingsEntryMeta("图像", Icons.Filled.Settings),
+							SettingsEntryMeta("声音", Icons.Filled.Notifications),
+							SettingsEntryMeta("回放", Icons.Filled.Refresh),
 						),
 					) { onSelectCategory(it) }
 				}
@@ -315,12 +291,11 @@ private fun SettingsListBody(
 				item {
 					SettingsGroup(
 						listOf(
-							SettingsEntryMeta("资源与工坊", Icons.Filled.Build, "贴图工坊、自定义 PNG 与音效包"),
-							SettingsEntryMeta("存储与缓存", Icons.Filled.Delete, "查看存储占用、清理缓存与诊断日志"),
+							SettingsEntryMeta("资源与工坊", Icons.Filled.Build),
+							SettingsEntryMeta("存储与缓存", Icons.Filled.Delete),
 							SettingsEntryMeta(
 								title = "关于",
 								icon = Icons.Filled.Info,
-								summary = "版本检查、更新与开源许可证",
 								badge = availableUpdateVersion?.let { "可更新 $it" },
 							),
 						),
@@ -347,37 +322,34 @@ private fun SettingsListBody(
 				verticalArrangement = Arrangement.spacedBy(12.dp),
 				modifier = Modifier.weight(1f),
 			) {
-				if(category == "观战") {
+				if(category == "观战面板") {
 					item {
 						SectionCard("画面元素") {
 							SettingSwitch(
 								title = "进服自动切自由视角",
-								subtitle = "进入服务器或跟随好友时自动切到自由视角；关闭后保留普通旁观状态",
 								checked = settings.autoSpectate,
 								onCheckedChange = { onSettingsChange(settings.copy(autoSpectate = it)) },
 							)
 							SettingDivider()
 							SettingSwitch(
 								title = "隐藏观战触控 HUD",
-								subtitle = "隐藏观战快捷按钮，保留菜单和视角状态",
 								checked = settings.hideHud,
 								onCheckedChange = { onSettingsChange(settings.copy(hideHud = it)) },
 							)
-							val spectatorOptionSubtitles = listOf(
-								GamePreference.ShowMotd to "关闭后进入服务器不再弹出 MOTD 信息",
-								GamePreference.Nameplates to "在角色上方显示玩家昵称",
-								GamePreference.Clan to "在铭牌旁显示玩家所属战队",
-								GamePreference.HookGuide to "显示钩索瞄准方向辅助线",
-								GamePreference.Chat to "在左下角显示游戏内聊天消息",
-								GamePreference.KillFeed to "在右上角显示击杀与终点完成播报",
-								GamePreference.ShowScoreHud to "在观战画面右下角显示排名与用时",
-								GamePreference.HighDetail to "启用高细节地图装饰图层渲染",
+							val spectatorOptions = listOf(
+								GamePreference.ShowMotd,
+								GamePreference.Nameplates,
+								GamePreference.Clan,
+								GamePreference.HookGuide,
+								GamePreference.Chat,
+								GamePreference.KillFeed,
+								GamePreference.ShowScoreHud,
+								GamePreference.HighDetail,
 							)
-							for((option, subtitle) in spectatorOptionSubtitles) {
+							for(option in spectatorOptions) {
 								SettingDivider()
 								SettingSwitch(
 									title = option.label,
-									subtitle = subtitle,
 									checked = settings.gameOptions.gameValue(option) != 0,
 								) { change(option, if(it) 1 else 0) }
 							}
@@ -387,7 +359,6 @@ private fun SettingsListBody(
 						SectionCard("队伍与自由视角") {
 							SettingChoices(
 								title = GamePreference.OtherTeams.label,
-								subtitle = "控制如何显示其他 DDRace 队伍中的玩家",
 								values = listOf("隐藏", "显示", "半透明"),
 								selected = settings.gameOptions.gameValue(GamePreference.OtherTeams),
 							) { change(GamePreference.OtherTeams, it) }
@@ -440,12 +411,11 @@ private fun SettingsListBody(
 					}
 				}
 
-				if(category == "他人皮肤") item {
+				if(category == "皮肤") item {
 					val urlValid = settings.skinUrl.isBlank() || settings.skinUrl.trim().startsWith("https://", ignoreCase = true)
-					SectionCard("他人皮肤来源") {
+					SectionCard("皮肤来源") {
 						SettingChoices(
 							title = "下载来源",
-							subtitle = "只控制其他玩家皮肤的下载来源，不改变你自己的皮肤",
 							values = SkinSourceMode.entries.map { it.label },
 							selected = SkinSourceMode.entries.indexOf(settings.skinSource),
 						) { index ->
@@ -483,7 +453,6 @@ private fun SettingsListBody(
 						SettingDivider()
 						SettingSwitch(
 							title = "跟随系统取色",
-							subtitle = if(supportsDynamic) "Android 12+ 使用壁纸动态配色" else "当前系统版本不支持动态取色（需 Android 12+）",
 							checked = supportsDynamic && settings.dynamicColor,
 							enabled = supportsDynamic,
 							onCheckedChange = { if(supportsDynamic) onSettingsChange(settings.copy(dynamicColor = it)) },
@@ -491,13 +460,11 @@ private fun SettingsListBody(
 						SettingDivider()
 						SettingSwitch(
 							title = "OLED 纯黑",
-							subtitle = "深色模式下使用纯黑背景，降低屏幕功耗",
 							checked = settings.oledDark,
 						) { onSettingsChange(settings.copy(oledDark = it)) }
 						SettingDivider()
 						SettingSwitch(
 							title = "MiSans 字体",
-							subtitle = "优先使用系统 MiSans 字体，无此字体时回退默认字体",
 							checked = settings.useMisans,
 						) { onSettingsChange(settings.copy(useMisans = it)) }
 						SettingDivider()
@@ -526,7 +493,7 @@ private fun SettingsListBody(
 					}
 				}
 
-				if(category == "观战帧率") item {
+				if(category == "图像") item {
 					SectionCard("屏幕刷新与渲染") {
 						RenderFpsSetting(settings.gameOptions.gameValue(GamePreference.RenderFps)) {
 							change(GamePreference.RenderFps, it)
@@ -534,7 +501,6 @@ private fun SettingsListBody(
 						SettingDivider()
 						SettingSwitch(
 							title = "垂直同步",
-							subtitle = "开垂直同步时按屏幕最高刷新率运行；关闭可降低输入延迟，但可能撕裂",
 							checked = settings.vsync,
 							onCheckedChange = { onSettingsChange(settings.copy(vsync = it)) },
 						)
@@ -545,13 +511,11 @@ private fun SettingsListBody(
 						SettingDivider()
 						SettingSwitch(
 							title = GamePreference.Fps.label,
-							subtitle = "在观战画面左上角显示实时 FPS",
 							checked = settings.gameOptions.gameValue(GamePreference.Fps) != 0,
 						) { change(GamePreference.Fps, if(it) 1 else 0) }
 						SettingDivider()
 						SettingSwitch(
 							title = "调试模式",
-							subtitle = "在大厅底部显示实时 FPS、P95 帧耗时与超预算帧",
 							checked = settings.debugMode,
 							onCheckedChange = { onSettingsChange(settings.copy(debugMode = it)) },
 						)
@@ -559,7 +523,6 @@ private fun SettingsListBody(
 						val backends = listOf("GLES", "Vulkan")
 						SettingChoices(
 							title = "图形后端",
-							subtitle = "更换后端将在下次进入观战时生效",
 							values = backends,
 							selected = backends.indexOf(settings.backend),
 						) {
@@ -596,7 +559,6 @@ private fun SettingsListBody(
 							val autoDemoOn = settings.gameOptions.gameValue(GamePreference.AutoDemo) != 0
 							SettingSwitch(
 								title = GamePreference.AutoDemo.label,
-								subtitle = "进入服务器观战时自动在后台录制回放",
 								checked = autoDemoOn,
 								onCheckedChange = { change(GamePreference.AutoDemo, if(it) 1 else 0) },
 							)
@@ -624,7 +586,6 @@ internal fun DemoLimitSetting(value: Int, enabled: Boolean, onChange: (Int) -> U
 	val presets = listOf(0, 20, 50, 100)
 	SettingChoices(
 		title = "保留回放数",
-		subtitle = "超出上限时自动清理最早的自动录制",
 		values = listOf("无限", "20 个", "50 个", "100 个"),
 		selected = presets.indexOf(value),
 	) { if(enabled) onChange(presets[it]) }
@@ -632,7 +593,6 @@ internal fun DemoLimitSetting(value: Int, enabled: Boolean, onChange: (Int) -> U
 	LabeledSliderRow(
 		title = "精细调整",
 		valueText = if(preview.roundToInt() == 0) "无限" else "${preview.roundToInt()} 个",
-		subtitle = "拖到最左为无限保留，最右为 1000 个",
 		value = preview,
 		valueRange = 0f..1000f,
 		enabled = enabled,
@@ -812,7 +772,6 @@ internal fun DragSmoothSetting(value: Int, onChange: (Int) -> Unit) {
 	LabeledSliderRow(
 		title = "自由视角拖拽平滑",
 		valueText = "${smooth.roundToInt()}%",
-		subtitle = "0% 立即跟手；数值越大拖动越顺滑，松手后带惯性滑行。",
 		value = smooth,
 		valueRange = 0f..100f,
 		onValueChange = { smooth = it },
@@ -827,7 +786,6 @@ internal fun DragSpeedSetting(value: Int, onChange: (Int) -> Unit) {
 	LabeledSliderRow(
 		title = "自由视角拖动速度",
 		valueText = "$rounded% (${String.format(java.util.Locale.US, "%.1fx", rounded / 100f)})",
-		subtitle = "单指拖动取景时的移动倍率，100% 为 1:1 跟手。",
 		value = speed,
 		valueRange = 50f..300f,
 		steps = 24,
@@ -938,13 +896,6 @@ private fun SettingsGroupRow(entry: SettingsEntryMeta, onClick: () -> Unit) {
 			ListItem(
 				colors = transparentListItemColors(),
 			headlineContent = { Text(entry.title) },
-			supportingContent = {
-				Text(
-					text = entry.summary,
-					maxLines = 1,
-					overflow = TextOverflow.Ellipsis,
-				)
-			},
 			leadingContent = {
 				Surface(
 					shape = CircleShape,

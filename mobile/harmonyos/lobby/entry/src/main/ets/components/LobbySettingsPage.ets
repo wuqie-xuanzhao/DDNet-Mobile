@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { accentHexFor, ACCENT_PRESETS, AccentPreset, accentSelectedIndex, lobbyFont, lobbyFontSemibold, lobbyPageSpring, oledDarkEnabled, setAccentIndex, setOledDark, setUseMisans, TOKEN_CARD_RADIUS, TOKEN_CHEVRON_SIZE, TOKEN_PAGE_SLIDE_X, TOKEN_ROW_PAD_Y_DOUBLE, TOKEN_SCROLL_GAP, TOKEN_ROW_PAD_Y_SINGLE, TOKEN_ROW_PAD_Y_SWITCH, TOKEN_TITLE_SIZE } from '../LobbyTheme';
+import { accentHexFor, ACCENT_PRESETS, AccentPreset, accentSelectedIndex, lobbyFont, lobbyFontSemibold, lobbyPageSpring, oledDarkEnabled, setAccentIndex, setOledDark, setUseMisans, TOKEN_CARD_RADIUS, TOKEN_CHEVRON_SIZE, TOKEN_PAGE_SLIDE_X, TOKEN_ROW_PAD_Y_SINGLE, TOKEN_SCROLL_GAP, TOKEN_ROW_PAD_Y_SWITCH, TOKEN_TITLE_SIZE } from '../LobbyTheme';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import session from 'libmain.so';
 import { GameLanguageOption } from '../LobbyData';
@@ -72,16 +72,6 @@ export struct LobbySettingsPage {
   @State private paneDetail: string = 'player';
   @State private newReleaseJson: string = '';
 
-  private frameRateStatus(): string {
-    if (this.currentRefreshRate <= 0) {
-      return '无法读取当前屏幕刷新率';
-    }
-    if (this.frameRate === this.currentRefreshRate) {
-      return `当前屏幕刷新率 ${this.currentRefreshRate} Hz`;
-    }
-    return `请求 ${this.frameRate} Hz；当前屏幕刷新率 ${this.currentRefreshRate} Hz，系统省电策略下可能自动降帧`;
-  }
-
   private playerSummary(): string {
     const name = this.playerName.length > 0 ? this.playerName : '默认玩家名';
     return this.playerClan.length > 0 ? `${name} · [${this.playerClan}]` : name;
@@ -145,7 +135,7 @@ export struct LobbySettingsPage {
   }
 
   private matchSkin(): boolean {
-    return this.settingsMatches('他人皮肤 皮肤来源 下载 官方 社区 自定义 ddstats');
+    return this.settingsMatches('皮肤 皮肤来源 下载 官方 社区 自定义 ddstats');
   }
 
   private matchAppearance(): boolean {
@@ -157,7 +147,7 @@ export struct LobbySettingsPage {
   }
 
   private matchSpectate(): boolean {
-    return this.settingsMatches('观战 帧率 刷新率 vsync 画面 音量 fps 自动录制 回放');
+    return this.settingsMatches('观战面板 观战 帧率 刷新率 vsync 画面 音量 fps 自动录制 回放');
   }
 
   private matchWorkshop(): boolean {
@@ -180,33 +170,10 @@ export struct LobbySettingsPage {
     return this.isWide ? 10000 : this.contentMaxWidth;
   }
 
-  private badgeSummary(target: string): string {
-    if (target === 'skin') {
-      return ['官方', '社区', '不下载', '自定义 URL', 'DDStats'][this.skinSource] ?? '官方';
-    }
-    if (target === 'appearance') {
-      return ['跟随系统', '浅色', '深色'][this.appearance] ?? '跟随系统';
-    }
-    if (target === 'language') {
-      return this.languageLabel;
-    }
-    if (target === 'spectate') {
-      return `${this.frameRate} Hz${this.vsync ? ' · VSync' : ''}`;
-    }
-    if (target === 'workshop') {
-      return '贴图工坊、本地导入与当前应用';
-    }
-    if (target === 'storage') {
-      return '查看占用、清理缓存与诊断日志';
-    }
-    return '版本与开源信息';
-  }
-
   @Builder
   private badgeRow(title: string, target: string, symbol: Resource, badgeColor: string) {
     LobbyBadgeRow({
       title: title,
-      value: this.badgeSummary(target),
       symbol: symbol,
       badgeColor: badgeColor,
       selected: this.isWide && this.paneDetail === target,
@@ -233,12 +200,6 @@ export struct LobbySettingsPage {
           .fontFamily(lobbyFontSemibold(this.useMisans))
           .fontSize(16)
           .fontColor($r('sys.color.ohos_id_color_text_primary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(this.playerClan.length > 0 ? `战队 [${this.playerClan}]` : '设置玩家名与战队')
-          .fontFamily(lobbyFont(this.useMisans))
-          .fontSize(12)
-          .fontColor($r('sys.color.ohos_id_color_text_secondary'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
@@ -467,7 +428,7 @@ export struct LobbySettingsPage {
             ListItem() {
               Column({ space: 0 }) {
                 if (this.matchSkin()) {
-                  this.badgeRow('他人皮肤', 'skin', $r('sys.symbol.picture'), '#FF9F0A')
+                  this.badgeRow('皮肤', 'skin', $r('sys.symbol.picture'), '#FF9F0A')
                   if (this.matchAppearance()) {
                     Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 60, right: 16 })
                   }
@@ -493,7 +454,7 @@ export struct LobbySettingsPage {
             ListItem() {
               Column({ space: 0 }) {
                 if (this.matchSpectate()) {
-                  this.badgeRow('观战', 'spectate', $r('sys.symbol.play_circle'), '#30D158')
+                  this.badgeRow('观战面板', 'spectate', $r('sys.symbol.play_circle'), '#30D158')
                   if (this.matchWorkshop()) {
                     Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 60, right: 16 })
                   }
@@ -610,7 +571,7 @@ export struct LobbySettingsPage {
     Scroll() {
       Row() {
         Column({ space: 8 }) {
-        this.backHeader('他人皮肤')
+        this.backHeader('皮肤')
         this.sectionHeader('下载来源')
         Column({ space: 0 }) {
         ForEach(['官方', '社区', '不下载', '自定义 URL', 'DDStats'], (label: string, index: number) => {
@@ -706,14 +667,14 @@ export struct LobbySettingsPage {
         .borderRadius(16)
         this.sectionHeader('主题强调色')
         Column({ space: 6 }) {
-          LobbyAccentRow({ label: '莫奈取色', desc: '跟随系统强调色（默认蓝）', hex: '#0A59F7', selected: this.accentIndex === 0, onSelect: () => {
+          LobbyAccentRow({ label: '莫奈取色', hex: '#0A59F7', selected: this.accentIndex === 0, onSelect: () => {
             this.accentIndex = 0;
             setAccentIndex(0);
             this.onSettingChanged('accent', 0);
           }
           })
           ForEach(ACCENT_PRESETS, (preset: AccentPreset, index: number) => {
-            LobbyAccentRow({ label: preset.label, desc: preset.desc, hex: preset.hex, selected: this.accentIndex === index + 1, onSelect: () => {
+            LobbyAccentRow({ label: preset.label, hex: preset.hex, selected: this.accentIndex === index + 1, onSelect: () => {
               this.accentIndex = index + 1;
               setAccentIndex(index + 1);
               this.onSettingChanged('accent', index + 1);
@@ -779,19 +740,9 @@ export struct LobbySettingsPage {
     Scroll() {
       Row() {
         Column({ space: 12 }) {
-        this.backHeader('观战')
+        this.backHeader('观战面板')
         Column({ space: 0 }) {
-        Column({ space: 2 }) {
-          this.valueRowCore('观战与回放帧率', 'frameRate', 0)
-          Text(this.frameRateStatus())
-            .fontFamily((this.useMisans ? 'MiSans' : ''))
-            .fontSize(12)
-            .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-            .width('100%')
-            .padding({ left: 16, right: 16 })
-        }
-        .width('100%')
-        .padding({ top: TOKEN_ROW_PAD_Y_DOUBLE, bottom: TOKEN_ROW_PAD_Y_DOUBLE })
+        this.valueRow('观战与回放帧率', 'frameRate')
         Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
         this.switchRow('进服自动切自由视角', this.autoSpectate, (value: boolean) => {
           this.autoSpectate = value;
