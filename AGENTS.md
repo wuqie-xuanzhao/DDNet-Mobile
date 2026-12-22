@@ -2,7 +2,7 @@
 
 ## 项目定位
 
-- DDNet 手机观战端：竖屏大厅 + 横屏观战；当前默认版本 0.4.1，0.4 系列三端统一正式版目标覆盖 Android、HarmonyOS NEXT 与 iOS，三端共享 C++ 移动观战层与 C ABI v6，各自保留原生 UI 与平台分发方式。
+- DDNet 手机观战端：竖屏大厅 + 横屏观战；当前默认版本 0.4.2，0.4 系列三端统一正式版目标覆盖 Android、HarmonyOS NEXT 与 iOS，三端共享 C++ 移动观战层与 C ABI v6，各自保留原生 UI 与平台分发方式。
 - 只改客户端，不改服务端协议；不打包、不启动服务端与编辑器，不引入 FFmpeg。
 - 官方 DDNet 服务器必须可直接连接；不要求服务端安装任何适配。
 - 三端大厅均提供服务器、好友、回放、管理和设置。社区筛选位于服务器页。观战菜单提供继续、服务器信息、RCON、设置和退出；聊天使用引擎输入框。
@@ -62,7 +62,7 @@
 ```
 
 - 产物：`build-android\DDNet-mobile-arm64-v8a-debug.apk`；`-Abi armeabi-v7a` 产出独立的 32 位包，`-Abi arm` 产出 32+64 位通用包（`DDNet-mobile-debug.apk`），`all` 依次构建 `x86_64`、`armeabi-v7a`、`arm64-v8a`。
-- Release 产物不带 `-release` 后缀：`DDNet-mobile.apk`（通用）、`DDNet-mobile-arm64-v8a.apk`、`DDNet-mobile-armeabi-v7a.apk`；release 名称里不拼版本号。默认版本 `0.4.1`，可由 `DDNET_VERSION_NAME` 或 tag 覆盖；`versionCode` 由语义版本派生，可由 `DDNET_VERSION_CODE` 覆盖（见 `scripts/mobile-version.ps1` / `.sh`）。
+- Release 产物不带 `-release` 后缀：`DDNet-mobile.apk`（通用）、`DDNet-mobile-arm64-v8a.apk`、`DDNet-mobile-armeabi-v7a.apk`；release 名称里不拼版本号。默认版本 `0.4.2`，可由 `DDNET_VERSION_NAME` 或 tag 覆盖；`versionCode` 由语义版本派生，可由 `DDNET_VERSION_CODE` 覆盖（见 `scripts/mobile-version.ps1` / `.sh`）。
 - 每个 APK 只包含自己的 ABI（脚本通过 `DDNET_ABI_FILTERS` 过滤 Compose AAR 里的原生库），armv7 包不能装到 arm64 设备上。
 - Release 签名需要 `DDNET_KEYSTORE` / `DDNET_KEYSTORE_PASSWORD` / `DDNET_KEY_ALIAS`（可选 `DDNET_KEY_PASSWORD`）；缺失时脚本直接报错，不回退 debug 签名。
 - 不要设置 `GRADLE_HOME` 指向 8.x；脚本默认使用自带的 9.3.1。
@@ -168,7 +168,7 @@ iOS：
 - `mobile/ios/lobby/LobbyApp.swift` / `LobbyPages.swift`：SwiftUI 大厅、服务器 / 好友 / 回放 / 设置 / 工坊、存储清理、关于与代理、原生 Ping。
 - `mobile/ios/lobby/RconView.swift` / `RconSavedServers.swift`：RCON 管理台、命令提示与 Keychain 密码存取。
 - `mobile/ios/lobby/SpectatorOverlay.swift` / `TeeAvatar.swift` / `LobbyWorkshopLive.swift`：横屏菜单与快捷设置、0.6 Tee 头像、工坊实时更新。
-- `mobile/ios/resources/Info.plist.in`：方向、状态栏、文件共享、移动版本号（默认 `0.4.1`）等配置。
+- `mobile/ios/resources/Info.plist.in`：方向、状态栏、文件共享、移动版本号（默认 `0.4.2`）等配置。
 
 构建与清单：
 
@@ -230,7 +230,7 @@ iOS：
 
 ## 移动端 0.4 系列路线图（三端对齐，TODO）
 
-> 产品：DDNet Mobile 0.4 系列（当前默认版本 `0.4.1`，三端统一正式版目标），作者 DYL。原生规范：Android Material 3、HarmonyOS Design、iOS Apple HIG。
+> 产品：DDNet Mobile 0.4 系列（当前默认版本 `0.4.2`，三端统一正式版目标），作者 DYL。原生规范：Android Material 3、HarmonyOS Design、iOS Apple HIG。
 >
 > 三端对齐基线：五页大厅（服务器/好友/回放/管理/设置）、C ABI v6 共享业务与解码、在线玩家搜索、地址归一化、工坊目录筛选排序与校验下载、本地资源库、三端自动录制/Demo 导入、三端 RCON（用户名 + 密码一步鉴权、命令提示、玩家自动刷新）与常用服务器安全存储（Android Keystore / HarmonyOS Asset Store / iOS Keychain）、三端皮肤来源 / 分数 HUD / 更新代理、三端检查 GitHub Releases。
 > 参考客户端：`E:\Coding\DDNet\QmClient`（公开仓库 `https://github.com/wxj881027/QmClient`）。更新参考 Kazumi。资源商店 ddrace.cn（有公开 API）。
@@ -246,7 +246,7 @@ iOS：
 - [x] 三端 RCON 流程对齐：用户名 + 密码一步连接鉴权、十条命令提示与中英文说明、玩家操作、日志滚动 / 清空、常用服务器一键登录与「查看实时画面」复用会话。
 - [x] 三端常用管理服务器保存与系统安全存储密码；HarmonyOS 使用 Asset Store（`RconSavedStore.ets`），iOS 使用 Keychain（`RconSavedServers.swift`），Android 使用 AndroidKeyStore（`SavedAdminServers.kt`）。
 - [x] 三端检查 GitHub Releases；Android 应用内下载校验安装，HarmonyOS/iOS 打开发布页；系统 / 手动代理应用于更新检查与更新日志。
-- [x] 版本默认统一为 `0.4.1`：Android/HarmonyOS 构建脚本、HarmonyOS `app.json5` 与 iOS `CFBundleShortVersionString`（CMake `DDNET_MOBILE_VERSION`）使用同一默认值，tag 构建覆盖为 tag 版本；`versionCode` 由语义版本派生（`1_000_000_000` 迁移基数，预发布序号 `0..499`、正式版 `500`），保留 `DDNET_VERSION_CODE` 覆盖。
+- [x] 版本默认统一为 `0.4.2`：Android/HarmonyOS 构建脚本、HarmonyOS `app.json5` 与 iOS `CFBundleShortVersionString`（CMake `DDNET_MOBILE_VERSION`）使用同一默认值，tag 构建覆盖为 tag 版本；`versionCode` 由语义版本派生（`1_000_000_000` 迁移基数，预发布序号 `0..499`、正式版 `500`），保留 `DDNET_VERSION_CODE` 覆盖。
 
 ### Android 真机反馈后续
 
