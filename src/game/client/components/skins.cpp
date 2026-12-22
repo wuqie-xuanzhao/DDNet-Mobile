@@ -4,7 +4,9 @@
 #include "skins.h"
 
 #include <base/dbg.h>
+#include <base/fs.h>
 #include <base/hash.h>
+#include <base/io.h>
 #include <base/log.h>
 #include <base/math.h>
 #include <base/str.h>
@@ -22,9 +24,58 @@
 #include <game/client/gameclient.h>
 #include <game/localization.h>
 
+#include <algorithm>
 #include <optional>
+#include <vector>
 
 using namespace std::chrono_literals;
+
+namespace
+{
+	// 5000 2K textures sized from the low-entropy cloud sample
+	// data/mapres/bg_cloud1.png (2048x1024 PNG, 58124 bytes): ~277.2 MiB total.
+	constexpr int64_t SKIN_DOWNLOAD_CACHE_MAX_BYTES = 5000LL * 58124;
+	constexpr const char *SKIN_DOWNLOAD_CACHE_DIR = "downloadedskins";
+
+	struct SDownloadedSkinCacheEntry
+	{
+		std::string m_Path;
+		time_t m_TimeModified;
+		int64_t m_Size;
+	};
+
+	struct SDownloadedSkinCacheScan
+	{
+		IStorage *m_pStorage;
+		std::vector<SDownloadedSkinCacheEntry> m_vEntries;
+	};
+
+	int DownloadedSkinCacheScan(const CFsFileInfo *pInfo, int IsDir, int DirType, void *pUser)
+	{
+		(void)DirType;
+		if(IsDir != 0 || str_endswith_nocase(pInfo->m_pName, ".png") == nullptr)
+		{
+			return 0;
+		}
+
+		auto *pData = static_cast<SDownloadedSkinCacheScan *>(pUser);
+		char aPath[IO_MAX_PATH_LENGTH];
+		str_format(aPath, sizeof(aPath), "%s/%s", SKIN_DOWNLOAD_CACHE_DIR, pInfo->m_pName);
+		IOHANDLE File = pData->m_pStorage->OpenFile(aPath, IOFLAG_READ, IStorage::TYPE_SAVE);
+		if(!File)
+		{
+			return 0;
+		}
+		const int64_t Size = io_length(File);
+		io_close(File);
+		if(Size < 0)
+		{
+			return 0;
+		}
+		pData->m_vEntries.push_back({aPath, pInfo->m_TimeModified, Size});
+		return 0;
+	}
+}
 
 CSkins::CAbstractSkinLoadJob::CAbstractSkinLoadJob(CSkins *pSkins, const char *pName) :
 	m_pSkins(pSkins)
@@ -499,6 +550,7 @@ void CSkins::OnConsoleInit()
 void CSkins::OnInit()
 {
 	RefreshEventSkins();
+	PruneDownloadedSkins();
 
 	// load skins
 	Refresh([this]() {
@@ -978,6 +1030,71 @@ CSkins::CSkinDownloadJob::CSkinDownloadJob(CSkins *pSkins, const char *pName) :
 {
 }
 
+CSkins::CDownloadedSkinLease::CDownloadedSkinLease(CSkins *pSkins, const char *pPath) :
+	m_pSkins(pSkins),
+	m_Path(pPath)
+{
+	const CLockScope LockScope(m_pSkins->m_DownloadedSkinsLock);
+	m_pSkins->m_ActiveDownloadedSkins.insert(m_Path);
+}
+
+CSkins::CDownloadedSkinLease::~CDownloadedSkinLease()
+{
+	const CLockScope LockScope(m_pSkins->m_DownloadedSkinsLock);
+	m_pSkins->m_ActiveDownloadedSkins.erase(m_Path);
+}
+
+void CSkins::TouchDownloadedSkin(const char *pPath)
+{
+	char aAbsolute[IO_MAX_PATH_LENGTH];
+	Storage()->GetCompletePath(IStorage::TYPE_SAVE, pPath, aAbsolute, sizeof(aAbsolute));
+	if(aAbsolute[0] != '\0')
+	{
+		(void)fs_file_touch(aAbsolute);
+	}
+}
+
+void CSkins::PruneDownloadedSkins()
+{
+	const CLockScope LockScope(m_DownloadedSkinsLock);
+	SDownloadedSkinCacheScan Scan;
+	Scan.m_pStorage = Storage();
+	Storage()->ListDirectoryInfo(IStorage::TYPE_SAVE, SKIN_DOWNLOAD_CACHE_DIR, DownloadedSkinCacheScan, &Scan);
+
+	int64_t TotalBytes = 0;
+	for(const auto &Entry : Scan.m_vEntries)
+	{
+		TotalBytes += Entry.m_Size;
+	}
+	if(TotalBytes <= SKIN_DOWNLOAD_CACHE_MAX_BYTES)
+	{
+		return;
+	}
+
+	std::sort(Scan.m_vEntries.begin(), Scan.m_vEntries.end(), [](const SDownloadedSkinCacheEntry &A, const SDownloadedSkinCacheEntry &B) {
+		if(A.m_TimeModified != B.m_TimeModified)
+		{
+			return A.m_TimeModified < B.m_TimeModified;
+		}
+		return A.m_Path < B.m_Path;
+	});
+	for(const auto &Entry : Scan.m_vEntries)
+	{
+		if(TotalBytes <= SKIN_DOWNLOAD_CACHE_MAX_BYTES)
+		{
+			break;
+		}
+		if(m_ActiveDownloadedSkins.contains(Entry.m_Path))
+		{
+			continue;
+		}
+		if(Storage()->RemoveFile(Entry.m_Path.c_str(), IStorage::TYPE_SAVE))
+		{
+			TotalBytes -= Entry.m_Size;
+		}
+	}
+}
+
 bool CSkins::CSkinDownloadJob::Abort()
 {
 	if(!CAbstractSkinLoadJob::Abort())
@@ -1026,6 +1143,8 @@ void CSkins::CSkinDownloadJob::DownloadFrom(const char *pBaseUrl)
 	str_format(aPathReal, sizeof(aPathReal), "downloadedskins/%s.png", m_aName);
 #endif
 
+	CDownloadedSkinLease CacheLease(m_pSkins, aPathReal);
+
 	const CTimeout Timeout{10000, 0, 8192, 10};
 	const size_t MaxResponseSize = 10 * 1024 * 1024; // 10 MiB
 
@@ -1055,6 +1174,7 @@ void CSkins::CSkinDownloadJob::DownloadFrom(const char *pBaseUrl)
 					return;
 				}
 				m_pSkins->LoadSkinData(m_aName, m_Data);
+				m_pSkins->TouchDownloadedSkin(aPathReal);
 			}
 			free(pPngData);
 		}
@@ -1076,6 +1196,7 @@ void CSkins::CSkinDownloadJob::DownloadFrom(const char *pBaseUrl)
 		pGet->OnValidation(Success);
 		if(Success)
 		{
+			m_pSkins->TouchDownloadedSkin(aPathReal);
 			return; // Local skin is up-to-date and was loaded successfully
 		}
 
@@ -1124,6 +1245,11 @@ void CSkins::CSkinDownloadJob::DownloadFrom(const char *pBaseUrl)
 		log_error("skins", "Failed to load PNG of skin '%s' downloaded from '%s' (size %" PRIzu ")", m_aName, aUrl, ResultSize);
 	}
 	pGet->OnValidation(Success);
+	if(Success)
+	{
+		m_pSkins->TouchDownloadedSkin(aPathReal);
+		m_pSkins->PruneDownloadedSkins();
+	}
 }
 
 void CSkins::ConAddFavoriteSkin(IConsole::IResult *pResult, void *pUserData)

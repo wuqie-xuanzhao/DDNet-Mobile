@@ -6,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include <ctime>
+
 TEST(Filesystem, Filename)
 {
 	EXPECT_STREQ(fs_filename(""), "");
@@ -393,4 +395,26 @@ TEST(Filesystem, RenameOpenFileDeleteTarget)
 	EXPECT_FALSE(io_close(FileRead));
 
 	EXPECT_FALSE(fs_remove(aNewFilename));
+}
+
+TEST(Filesystem, FileTouch)
+{
+	char aFilename[IO_MAX_PATH_LENGTH];
+	CTestInfo Info;
+	Info.Filename(aFilename, sizeof(aFilename), ".touch.tmp");
+
+	EXPECT_NE(fs_file_touch(aFilename), 0);
+
+	IOHANDLE FileWrite = io_open(aFilename, IOFLAG_WRITE);
+	ASSERT_TRUE(FileWrite);
+	EXPECT_FALSE(io_close(FileWrite));
+
+	EXPECT_EQ(fs_file_touch(aFilename), 0);
+	time_t Created = 0;
+	time_t Modified = 0;
+	EXPECT_EQ(fs_file_time(aFilename, &Created, &Modified), 0);
+	EXPECT_LE(Modified, std::time(nullptr));
+	EXPECT_GE(Modified, std::time(nullptr) - 5);
+
+	EXPECT_FALSE(fs_remove(aFilename));
 }

@@ -294,6 +294,26 @@ private:
 		std::shared_ptr<IHttpRequest> m_pGetRequest GUARDED_BY(m_Lock);
 	};
 
+	class CDownloadedSkinLease
+	{
+	public:
+		CDownloadedSkinLease(CSkins *pSkins, const char *pPath);
+		~CDownloadedSkinLease();
+
+		CDownloadedSkinLease(const CDownloadedSkinLease &) = delete;
+		CDownloadedSkinLease &operator=(const CDownloadedSkinLease &) = delete;
+
+	private:
+		CSkins *m_pSkins;
+		std::string m_Path;
+	};
+
+	void TouchDownloadedSkin(const char *pPath);
+	void PruneDownloadedSkins();
+
+	CLock m_DownloadedSkinsLock;
+	std::set<std::string> m_ActiveDownloadedSkins GUARDED_BY(m_DownloadedSkinsLock);
+
 	std::unordered_map<std::string_view, std::unique_ptr<CSkinContainer>> m_Skins;
 	std::optional<std::chrono::nanoseconds> m_ContainerUpdateTime;
 	/**

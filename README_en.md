@@ -97,7 +97,7 @@ The roadmap tracks three-platform feature implementation only.
 - [x] Landscape: canvas avoids system bars, cutouts and the bottom gesture bar; drag camera, pinch zoom, scrollable chat, quick settings panel (FPS / mute / chat / zen / hide HUD / VSync / crosshair / score HUD), WakeLock for spectating and demos.
 - [x] Updates: all three check GitHub Releases and support system proxy and manual proxy address; Android downloads the whole APK in-app, verifies SHA-256 and opens the system installer, while HarmonyOS/iOS open the release page for the package.
 - [x] Architecture cleanup: moved server list, community totals, player details, friend matching, online player search, address normalization, workshop catalog and local resource library into shared C ABI v6 and removed duplicated shell logic.
-- [ ] Skin download cache cap with LRU eviction.
+- [x] Skin download cache cap with LRU eviction: the engine download directory and all three lobby avatar caches hold 5000 2K textures (sized from the low-entropy cloud sample `data/mapres/bg_cloud1.png`: 2048×1024, 58,124 B, ~277 MiB total) and evict least recently used files.
 
 See the mobile 0.4-series roadmap in `AGENTS.md` for the detailed TODO list, external APIs and reference implementations.
 

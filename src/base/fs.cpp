@@ -16,6 +16,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utime.h>
 
 #include <cctype> // tolower
 #include <cstdio> // rename
@@ -647,4 +648,27 @@ int fs_file_time(const char *name, time_t *created, time_t *modified)
 #endif
 
 	return 0;
+}
+
+int fs_file_touch(const char *name)
+{
+#if defined(CONF_FAMILY_WINDOWS)
+	const std::wstring wide_name = windows_utf8_to_wide(name);
+	HANDLE handle = CreateFileW(wide_name.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if(handle == INVALID_HANDLE_VALUE)
+		return 1;
+
+	FILETIME modified;
+	GetSystemTimeAsFileTime(&modified);
+	const bool success = SetFileTime(handle, nullptr, nullptr, &modified) != 0;
+	CloseHandle(handle);
+	return success ? 0 : 1;
+#elif defined(CONF_FAMILY_UNIX)
+	struct utimbuf times;
+	times.actime = std::time(nullptr);
+	times.modtime = times.actime;
+	return utime(name, &times) == 0 ? 0 : 1;
+#else
+#error not implemented
+#endif
 }

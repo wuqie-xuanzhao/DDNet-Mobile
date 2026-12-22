@@ -467,6 +467,7 @@ object SkinRepository {
 	private const val SKIN_ASSET_DIR = "asset_integrity_files/data/skins/"
 	private const val USER_SKIN_DIR = "user/skins"
 	private const val MAX_IMPORT_BYTES = 2 * 1024 * 1024
+	private const val MAX_REMOTE_CACHE_BYTES = 5000L * 58124
 	private const val SKIN_WIDTH = 256
 	private const val SKIN_HEIGHT = 128
 	private const val MAX_SKIN_NAME_LENGTH = 64
@@ -718,7 +719,7 @@ object SkinRepository {
 							dir.listFiles()?.filter { entry -> entry.extension == "png" }?.sortedByDescending { entry -> entry.lastModified() }
 								?.forEach { entry ->
 									size += entry.length()
-									if(size > 32L * 1024 * 1024) entry.delete()
+									if(size > MAX_REMOTE_CACHE_BYTES) entry.delete()
 								}
 						}
 					}

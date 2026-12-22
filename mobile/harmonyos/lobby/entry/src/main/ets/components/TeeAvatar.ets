@@ -11,6 +11,8 @@ const REMOTE_SKIN_BASE = 'https://skins.ddnet.org/skin/';
 const DDSTATS_SKIN_BASE = 'https://skins.ddstats.tw/';
 const REMOTE_SKIN_LIMIT = 2 * 1024 * 1024;
 const REMOTE_CACHE_LIMIT = 24;
+const REMOTE_CACHE_DIRECTORY = 'skins';
+const REMOTE_CACHE_LIMIT_BYTES = 5000 * 58124;
 const TEE_CANVAS_SIZE = 64;
 const TEE_ORIGIN_X = 32;
 const TEE_ORIGIN_Y = 37.865;
@@ -21,6 +23,12 @@ const remoteSkinCache: Map<string, ArrayBuffer> = new Map<string, ArrayBuffer>()
 interface SkinSourceData {
   path: string;
   buffer: ArrayBuffer;
+}
+
+interface RemoteSkinCacheEntry {
+  path: string;
+  size: number;
+  mtime: number;
 }
 
 function sanitizeSkinName(value: string): string {
@@ -48,8 +56,7 @@ function sanitizeSkinName(value: string): string {
   return trimmed.length > 0 ? trimmed : 'default';
 }
 
-function readSandboxSkin(directory: string, name: string): SkinSourceData | undefined {
-  const path = `${directory}/${name}.png`;
+function readSkinFile(path: string): SkinSourceData | undefined {
   try {
     if (!fileIo.accessSync(path)) {
       return undefined;
@@ -74,6 +81,103 @@ function readSandboxSkin(directory: string, name: string): SkinSourceData | unde
   }
 }
 
+function readSandboxSkin(directory: string, name: string): SkinSourceData | undefined {
+  return readSkinFile(`${directory}/${name}.png`);
+}
+
+function remoteSkinCachePath(context: common.UIAbilityContext, name: string, baseUrl: string): string {
+  const prefix = baseUrl === DDSTATS_SKIN_BASE ? 'ddstats' : 'official';
+  return `${context.cacheDir}/${REMOTE_CACHE_DIRECTORY}/${prefix}-${name}.png`;
+}
+
+function readCachedRemoteSkin(context: common.UIAbilityContext, name: string, baseUrl: string): SkinSourceData | undefined {
+  const path = remoteSkinCachePath(context, name, baseUrl);
+  const cached = readSkinFile(path);
+  if (!cached) {
+    return undefined;
+  }
+  try {
+    fileIo.utimes(path, Date.now());
+  } catch {
+  }
+  return cached;
+}
+
+function rememberRemoteSkin(cacheKey: string, buffer: ArrayBuffer): void {
+  if (remoteSkinCache.has(cacheKey)) {
+    remoteSkinCache.delete(cacheKey);
+  } else if (remoteSkinCache.size >= REMOTE_CACHE_LIMIT) {
+    for (const oldestKey of remoteSkinCache.keys()) {
+      remoteSkinCache.delete(oldestKey);
+      break;
+    }
+  }
+  remoteSkinCache.set(cacheKey, buffer);
+}
+
+function pruneRemoteSkinCache(directory: string, keepPath: string): void {
+  try {
+    const entries: RemoteSkinCacheEntry[] = [];
+    for (const fileName of fileIo.listFileSync(directory)) {
+      if (!fileName.toLowerCase().endsWith('.png')) {
+        continue;
+      }
+      const path = `${directory}/${fileName}`;
+      try {
+        const stat = fileIo.statSync(path);
+        if (stat.isFile()) {
+          entries.push({ path, size: stat.size, mtime: stat.mtime });
+        }
+      } catch {
+      }
+    }
+    entries.sort((left: RemoteSkinCacheEntry, right: RemoteSkinCacheEntry): number => {
+      if (left.mtime !== right.mtime) {
+        return left.mtime - right.mtime;
+      }
+      return left.path < right.path ? -1 : left.path > right.path ? 1 : 0;
+    });
+    let total = entries.reduce((sum: number, entry: RemoteSkinCacheEntry): number => sum + entry.size, 0);
+    for (const entry of entries) {
+      if (total <= REMOTE_CACHE_LIMIT_BYTES) {
+        break;
+      }
+      if (entry.path === keepPath) {
+        continue;
+      }
+      try {
+        fileIo.unlinkSync(entry.path);
+        total -= entry.size;
+      } catch {
+      }
+    }
+  } catch {
+  }
+}
+
+function writeCachedRemoteSkin(context: common.UIAbilityContext, name: string, baseUrl: string, buffer: ArrayBuffer): void {
+  const directory = `${context.cacheDir}/${REMOTE_CACHE_DIRECTORY}`;
+  const path = remoteSkinCachePath(context, name, baseUrl);
+  try {
+    if (!fileIo.accessSync(directory)) {
+      fileIo.mkdirSync(directory, true);
+    }
+    const temporary = `${path}.tmp`;
+    const file = fileIo.openSync(temporary, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+    try {
+      fileIo.writeSync(file.fd, buffer);
+    } finally {
+      fileIo.closeSync(file);
+    }
+    if (fileIo.accessSync(path)) {
+      fileIo.unlinkSync(path);
+    }
+    fileIo.renameSync(temporary, path);
+    pruneRemoteSkinCache(directory, path);
+  } catch {
+  }
+}
+
 function readRawSkin(resources: resourceManager.ResourceManager, name: string): SkinSourceData | undefined {
   const path = `${RAW_SKIN_DIRECTORY}/${name}.png`;
   try {
@@ -84,11 +188,17 @@ function readRawSkin(resources: resourceManager.ResourceManager, name: string): 
   }
 }
 
-async function readRemoteSkin(name: string, baseUrl: string = REMOTE_SKIN_BASE): Promise<SkinSourceData | undefined> {
+async function readRemoteSkin(context: common.UIAbilityContext, name: string, baseUrl: string = REMOTE_SKIN_BASE): Promise<SkinSourceData | undefined> {
   const cacheKey = `${baseUrl}|${name}`;
   const cached = remoteSkinCache.get(cacheKey);
   if (cached) {
+    rememberRemoteSkin(cacheKey, cached);
     return { path: `remote:${cacheKey}`, buffer: cached };
+  }
+  const diskCached = readCachedRemoteSkin(context, name, baseUrl);
+  if (diskCached) {
+    rememberRemoteSkin(cacheKey, diskCached.buffer);
+    return diskCached;
   }
   const client = http.createHttp();
   try {
@@ -105,10 +215,8 @@ async function readRemoteSkin(name: string, baseUrl: string = REMOTE_SKIN_BASE):
     if (!buffer || buffer.byteLength === 0 || buffer.byteLength > REMOTE_SKIN_LIMIT) {
       return undefined;
     }
-    if (remoteSkinCache.size >= REMOTE_CACHE_LIMIT) {
-      remoteSkinCache.clear();
-    }
-    remoteSkinCache.set(cacheKey, buffer);
+    writeCachedRemoteSkin(context, name, baseUrl, buffer);
+    rememberRemoteSkin(cacheKey, buffer);
     return { path: `remote:${cacheKey}`, buffer };
   } catch {
     return undefined;
@@ -130,12 +238,12 @@ async function skinCandidates(context: common.UIAbilityContext, name: string, of
   }
   if (name !== 'default') {
     if (offlineProfile) {
-      const ddstatsSkin = await readRemoteSkin(name, DDSTATS_SKIN_BASE);
+      const ddstatsSkin = await readRemoteSkin(context, name, DDSTATS_SKIN_BASE);
       if (ddstatsSkin) {
         candidates.push(ddstatsSkin);
       }
     }
-    const remoteSkin = await readRemoteSkin(name, REMOTE_SKIN_BASE);
+    const remoteSkin = await readRemoteSkin(context, name);
     if (remoteSkin) {
       candidates.push(remoteSkin);
     }

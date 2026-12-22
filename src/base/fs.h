@@ -292,4 +292,17 @@ void fs_normalize_path(char *path);
  */
 [[nodiscard]] int fs_file_time(const char *name, time_t *created, time_t *modified);
 
+/**
+ * Updates the last modification time of a file to the current time.
+ *
+ * @ingroup Filesystem
+ *
+ * @param name Path of a file.
+ *
+ * @return `0` on success. non-zero on failure.
+ *
+ * @remark The strings are treated as null-terminated strings.
+ */
+[[nodiscard]] int fs_file_touch(const char *name);
+
 #endif

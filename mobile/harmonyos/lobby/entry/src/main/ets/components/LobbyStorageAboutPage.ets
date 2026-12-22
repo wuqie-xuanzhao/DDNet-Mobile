@@ -236,7 +236,7 @@ export struct LobbyStorageAboutPage {
         return [`${files}/engine/user/downloadedmaps`];
       }
       if (label === '皮肤') {
-        return [`${files}/engine/user/downloadedskins`, `${files}/cache/skins`];
+        return [`${files}/engine/user/downloadedskins`, `${context.cacheDir}/skins`];
       }
       if (label === '工坊预览和目录') {
         return [`${files}/lobby-cache/workshop`];
