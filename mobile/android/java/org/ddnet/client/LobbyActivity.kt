@@ -15,6 +15,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,6 +75,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -843,16 +845,15 @@ LaunchedEffect(snapshot) {
 			}
 			}
 		}
-		// 性能悬浮层：只覆盖显示，不占用布局空间，避免影响界面测量。
+		// 性能悬浮层：只覆盖显示，不占用布局空间，也不拦截底层点击（不能用 Surface，它会消费触摸）。
 		if(settings.debugMode) {
 			frameMetrics?.let { metrics ->
-				Surface(
-					shape = CircleShape,
-					color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
-					contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+				Box(
 					modifier = Modifier
 						.align(Alignment.TopEnd)
-						.padding(top = innerPadding.calculateTopPadding() + 8.dp, end = 12.dp),
+						.padding(top = innerPadding.calculateTopPadding() + 8.dp, end = 12.dp)
+						.clip(CircleShape)
+						.background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f)),
 				) {
 					Row(
 						modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -862,6 +863,7 @@ LaunchedEffect(snapshot) {
 						Text(
 							text = metrics.report,
 							style = MaterialTheme.typography.labelSmall,
+							color = MaterialTheme.colorScheme.onSurfaceVariant,
 							maxLines = 1,
 						)
 						FpsCurve(

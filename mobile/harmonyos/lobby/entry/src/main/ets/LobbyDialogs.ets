@@ -1,20 +1,27 @@
 import { deleteDemoFile } from './DemoFiles';
 
-export function confirmDeleteDemo(path: string, onDeleted: () => void, notify: (message: string) => void): void {
-  const name = path.substring(path.lastIndexOf('/') + 1);
+export function confirmDeleteDemos(paths: string[], onDeleted: () => void, notify: (message: string) => void): void {
+  if (paths.length === 0) {
+    return;
+  }
   AlertDialog.show({
-    title: '删除回放？',
-    message: `将删除「${name}」，此操作无法恢复。`,
+    title: '删除所选回放？',
+    message: `将删除选中的 ${paths.length} 个回放，此操作无法恢复。`,
     primaryButton: {
       value: '删除',
       fontColor: '#FF3B30',
       action: () => {
-        if (deleteDemoFile(path)) {
-          onDeleted();
-          notify('已删除回放');
-        } else {
-          notify('无法删除回放');
+        let deleted = 0;
+        let failed = false;
+        for (const path of paths) {
+          if (deleteDemoFile(path)) {
+            deleted++;
+          } else {
+            failed = true;
+          }
         }
+        onDeleted();
+        notify(failed ? `已删除 ${deleted} 个，部分无法删除` : `已删除 ${deleted} 个回放`);
       }
     },
     secondaryButton: {

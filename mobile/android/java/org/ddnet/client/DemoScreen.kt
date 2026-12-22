@@ -2,6 +2,7 @@ package org.ddnet.client
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -20,11 +21,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -70,6 +73,8 @@ private enum class DemoFolder(val path: String, val label: String) {
 	Replays("replays", "精彩回放"),
 }
 
+private enum class DemoSelectionAction { EXPORT, DELETE }
+
 @Composable
 fun DemoScreen(
 	externalImportError: String?,
@@ -82,9 +87,11 @@ fun DemoScreen(
 	var files by remember { mutableStateOf<Map<DemoFolder, List<File>>?>(null) }
 	var readError by remember { mutableStateOf<String?>(null) }
 	var message by rememberSaveable { mutableStateOf(externalImportError.orEmpty()) }
-	var exporting by rememberSaveable { mutableStateOf<String?>(null) }
 	var working by remember { mutableStateOf(false) }
-	var deleteTarget by remember { mutableStateOf<File?>(null) }
+	var selecting by remember { mutableStateOf(false) }
+	var selectionAction by remember { mutableStateOf(DemoSelectionAction.EXPORT) }
+	var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+	var confirmDelete by remember { mutableStateOf(false) }
 
 	suspend fun refresh() {
 		readError = null
@@ -120,28 +127,64 @@ fun DemoScreen(
 		}
 	}
 
-	val importDemo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-		if(uri != null) transfer {
-			withContext(Dispatchers.IO) { importDemoFile(context, uri) }
-			refresh()
-			message = ""
-			onNotice("已导入回放")
-		}
-	}
-	val exportDemo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-		val relativePath = exporting
-		exporting = null
-		if(uri != null && relativePath != null) transfer {
+	val importDemo = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+		if(uris.isNotEmpty()) transfer {
+			var imported = 0
+			val failures = mutableListOf<String>()
 			withContext(Dispatchers.IO) {
-				val demo = demoFolder(context)?.resolve(relativePath) ?: error("无法访问回放目录")
-				demo.inputStream().use { input ->
-					val output = context.contentResolver.openOutputStream(uri, "wt") ?: error("无法写入文件")
-					output.use { input.copyTo(it) }
+				for(uri in uris) {
+					try {
+						importDemoFile(context, uri)
+						imported++
+					} catch(exception: CancellationException) {
+						throw exception
+					} catch(exception: Exception) {
+						failures += exception.message ?: "导入失败"
+					}
 				}
 			}
-			message = ""
-			onNotice("已导出回放")
+			refresh()
+			if(failures.isEmpty()) {
+				message = ""
+				onNotice("已导入 $imported 个回放")
+			} else {
+				message = "已导入 $imported 个，${failures.size} 个失败：${failures.first()}"
+				if(imported > 0) onNotice("已导入 $imported 个回放")
+			}
 		}
+	}
+	val exportTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+		val keys = selected.toList()
+		if(treeUri != null && keys.isNotEmpty()) transfer {
+			val exported = withContext(Dispatchers.IO) {
+				val root = demoFolder(context) ?: error("无法访问回放目录")
+				val resolver = context.contentResolver
+				val parentId = DocumentsContract.getTreeDocumentId(treeUri)
+				val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
+				var count = 0
+				for(key in keys) {
+					val source = root.resolve(key) ?: continue
+					if(!source.isFile) continue
+					val target = DocumentsContract.createDocument(resolver, parentUri, "application/octet-stream", source.name)
+						?: error("无法在所选目录创建 ${source.name}")
+					source.inputStream().use { input ->
+						val output = resolver.openOutputStream(target, "wt") ?: error("无法写入 ${source.name}")
+						output.use { input.copyTo(it) }
+					}
+					count++
+				}
+				count
+			}
+			message = ""
+			selecting = false
+			selected = emptySet()
+			onNotice("已导出 $exported 个回放")
+		}
+	}
+	fun confirmSelection() {
+		if(selected.isEmpty() || working) return
+		if(selectionAction == DemoSelectionAction.DELETE) confirmDelete = true
+		else exportTree.launch(null)
 	}
 
 	LaunchedEffect(active) {
@@ -151,11 +194,43 @@ fun DemoScreen(
 		val currentFiles = files
 		val totalCount = currentFiles?.values?.sumOf { it.size }
 		val totalBytes = currentFiles?.values?.flatten()?.sumOf { it.length() } ?: 0L
-		ScreenHeader("回放", totalCount?.let { count ->
-			if(totalBytes > 0) "$count 个回放 · 占用 ${Formatter.formatShortFileSize(context, totalBytes)}" else "$count 个回放"
-		}) {
-			IconButton(onClick = { importDemo.launch(arrayOf("*/*")) }, enabled = !working) {
-				Icon(Icons.Filled.Add, contentDescription = "导入 Demo")
+		ScreenHeader(
+			if(selecting) {
+				if(selectionAction == DemoSelectionAction.DELETE) "选择要删除的回放" else "选择要导出的回放"
+			} else "回放",
+			if(selecting) "已选 ${selected.size} 项" else totalCount?.let { count ->
+				if(totalBytes > 0) "$count 个回放 · 占用 ${Formatter.formatShortFileSize(context, totalBytes)}" else "$count 个回放"
+			},
+		) {
+			if(selecting) {
+				IconButton(onClick = { confirmSelection() }, enabled = selected.isNotEmpty() && !working) {
+					Icon(
+						if(selectionAction == DemoSelectionAction.DELETE) Icons.Filled.Delete else Icons.Filled.Share,
+						contentDescription = if(selectionAction == DemoSelectionAction.DELETE) "确认删除" else "确认导出",
+					)
+				}
+				IconButton(
+					onClick = { selecting = false; selected = emptySet() },
+					enabled = !working,
+				) {
+					Icon(Icons.Filled.Close, contentDescription = "取消选择")
+				}
+			} else {
+				IconButton(
+					onClick = { selectionAction = DemoSelectionAction.EXPORT; selecting = true; selected = emptySet() },
+					enabled = !working && (totalCount ?: 0) > 0,
+				) {
+					Icon(Icons.Filled.Share, contentDescription = "导出回放")
+				}
+				IconButton(
+					onClick = { selectionAction = DemoSelectionAction.DELETE; selecting = true; selected = emptySet() },
+					enabled = !working && (totalCount ?: 0) > 0,
+				) {
+					Icon(Icons.Filled.Delete, contentDescription = "删除回放")
+				}
+				IconButton(onClick = { importDemo.launch(arrayOf("*/*")) }, enabled = !working) {
+					Icon(Icons.Filled.Add, contentDescription = "导入 Demo")
+				}
 			}
 		}
 		if(working) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -167,23 +242,34 @@ fun DemoScreen(
 				modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
 			)
 		}
-		deleteTarget?.let { target ->
+		if(confirmDelete) {
+			val keys = selected.toList()
 			AlertDialog(
-				onDismissRequest = { deleteTarget = null },
-				title = { Text("删除回放？") },
-				text = { Text("将删除「${target.nameWithoutExtension}」，此操作无法恢复。") },
+				onDismissRequest = { confirmDelete = false },
+				title = { Text("删除所选回放？") },
+				text = { Text("将删除选中的 ${keys.size} 个回放，此操作无法恢复。") },
 				confirmButton = {
 					Button(onClick = {
-						deleteTarget = null
+						confirmDelete = false
 						transfer {
-							withContext(Dispatchers.IO) { target.delete() }
+							val deleted = withContext(Dispatchers.IO) {
+								val root = demoFolder(context) ?: error("无法访问回放目录")
+								var count = 0
+								for(key in keys) {
+									val file = root.resolve(key) ?: continue
+									if(file.isFile && file.delete()) count++
+								}
+								count
+							}
 							refresh()
 							message = ""
-							onNotice("已删除回放")
+							selecting = false
+							selected = emptySet()
+							onNotice("已删除 $deleted 个回放")
 						}
 					}) { Text("确认删除") }
 				},
-				dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } },
+				dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
 			)
 		}
 		val failure = readError
@@ -222,6 +308,8 @@ fun DemoScreen(
 					LobbySectionHeader(folder.label, recordings.size)
 				}
 				items(recordings, key = { it.path }) { file ->
+					val fileKey = if(folder.path.isEmpty()) file.name else "${folder.path}/${file.name}"
+					val isSelected = fileKey in selected
 					val sizeText = remember(file.path, file.length()) {
 						Formatter.formatShortFileSize(context, file.length())
 					}
@@ -230,23 +318,33 @@ fun DemoScreen(
 					}
 					Surface(
 						shape = MaterialTheme.shapes.medium,
-						color = MaterialTheme.colorScheme.surfaceContainerLow,
+						color = if(selecting && isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
 						modifier = Modifier.fillMaxWidth(),
 					) {
 						Row(
-							modifier = Modifier.fillMaxWidth().clickable(enabled = !working) { onPlay(file) }.padding(horizontal = 12.dp, vertical = 10.dp),
+							modifier = Modifier.fillMaxWidth().clickable(enabled = !working) {
+								if(selecting) {
+									selected = if(isSelected) selected - fileKey else selected + fileKey
+								} else {
+									onPlay(file)
+								}
+							}.padding(horizontal = 12.dp, vertical = 10.dp),
 							verticalAlignment = Alignment.CenterVertically,
 							horizontalArrangement = Arrangement.spacedBy(4.dp),
 						) {
-							FilledIconButton(
-								onClick = { onPlay(file) },
-								enabled = !working,
-								colors = IconButtonDefaults.filledIconButtonColors(
-									containerColor = MaterialTheme.colorScheme.primaryContainer,
-									contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-								),
-							) {
-								Icon(Icons.Filled.PlayArrow, contentDescription = "播放")
+							if(selecting) {
+								Checkbox(checked = isSelected, onCheckedChange = null)
+							} else {
+								FilledIconButton(
+									onClick = { onPlay(file) },
+									enabled = !working,
+									colors = IconButtonDefaults.filledIconButtonColors(
+										containerColor = MaterialTheme.colorScheme.primaryContainer,
+										contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+									),
+								) {
+									Icon(Icons.Filled.PlayArrow, contentDescription = "播放")
+								}
 							}
 							Column(
 								modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
@@ -254,21 +352,6 @@ fun DemoScreen(
 							) {
 								Text(file.nameWithoutExtension, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
 								Text("$sizeText · $timeText", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-							}
-							IconButton(
-								onClick = {
-									exporting = if(folder.path.isEmpty()) file.name else "${folder.path}/${file.name}"
-									exportDemo.launch(file.name)
-								},
-								enabled = !working,
-							) {
-								Icon(Icons.Filled.Share, contentDescription = "导出")
-							}
-							IconButton(
-								onClick = { deleteTarget = file },
-								enabled = !working,
-							) {
-								Icon(Icons.Filled.Delete, contentDescription = "删除")
 							}
 						}
 					}

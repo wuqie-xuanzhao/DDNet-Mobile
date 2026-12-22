@@ -143,6 +143,22 @@ struct ServerFilterSheet: View {
 
 @MainActor
 
+private struct DemoImportError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+private struct LobbyActivityView: UIViewControllerRepresentable {
+    let items: [URL]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
 struct DemoLibrary: View {
     private enum Folder: String, CaseIterable {
         case recordings = "手动录制与导入"
@@ -150,13 +166,49 @@ struct DemoLibrary: View {
         case replays = "精彩回放"
     }
 
+    private enum SelectionAction { case export, delete }
+
     @EnvironmentObject private var session: LobbySession
     @State private var files: [Folder: [URL]] = [:]
     @State private var importing = false
     @State private var error: String?
-    @State private var pendingDelete: URL?
+    @State private var selecting = false
+    @State private var selectionAction: SelectionAction = .export
+    @State private var selected: Set<URL> = []
+    @State private var exportItems: [URL] = []
+    @State private var pendingDelete: [URL] = []
     @State private var confirmClearAuto = false
     private let demoType = UTType(filenameExtension: "demo") ?? .data
+
+    private var allFiles: [URL] {
+        Folder.allCases.flatMap { files[$0] ?? [] }
+    }
+
+    private func startSelection(_ action: SelectionAction) {
+        selectionAction = action
+        selected = []
+        selecting = true
+    }
+
+    private func cancelSelection() {
+        selecting = false
+        selected = []
+    }
+
+    private func toggleSelection(_ file: URL) {
+        if selected.contains(file) { selected.remove(file) } else { selected.insert(file) }
+    }
+
+    private func confirmSelection() {
+        guard !selected.isEmpty, !importing else { return }
+        let picked = Array(selected)
+        if selectionAction == .delete {
+            pendingDelete = picked
+        } else {
+            exportItems = picked
+        }
+        cancelSelection()
+    }
 
     var body: some View {
         List {
@@ -170,12 +222,15 @@ struct DemoLibrary: View {
                             .disabled((files[.automatic] ?? []).isEmpty)
                         }
                         ForEach(recordings, id: \.self) { file in
-                            Button(file.deletingPathExtension().lastPathComponent, systemImage: "play.circle") {
-                                session.start(demo: file)
-                            }
-                            .contextMenu {
-                                ShareLink(item: file) { Label("导出回放", systemImage: "square.and.arrow.up") }
-                                Button("删除回放", role: .destructive) { pendingDelete = file }
+                            Button {
+                                if selecting { toggleSelection(file) } else { session.start(demo: file) }
+                            } label: {
+                                HStack {
+                                    Image(systemName: selecting
+                                        ? (selected.contains(file) ? "checkmark.circle.fill" : "circle")
+                                        : "play.circle")
+                                    Text(file.deletingPathExtension().lastPathComponent)
+                                }
                             }
                         }
                     }
@@ -185,47 +240,47 @@ struct DemoLibrary: View {
         .overlay {
             if files.values.allSatisfy(\.isEmpty) { ContentUnavailableView("暂无回放", systemImage: "film") }
         }
-        .navigationTitle("回放")
+        .navigationTitle(selecting
+            ? (selectionAction == .delete ? "选择要删除的回放" : "选择要导出的回放")
+            : "回放")
         .toolbar {
-            Button("导入回放", systemImage: "square.and.arrow.down") { importing = true }
-                .labelStyle(.iconOnly)
+            ToolbarItemGroup(placement: .primaryAction) {
+                if selecting {
+                    Button(selectionAction == .delete ? "确认删除" : "确认导出",
+                           systemImage: selectionAction == .delete ? "trash" : "square.and.arrow.up") {
+                        confirmSelection()
+                    }
+                    .labelStyle(.iconOnly)
+                    .disabled(selected.isEmpty || importing)
+                    Button("取消选择", systemImage: "xmark") { cancelSelection() }
+                        .labelStyle(.iconOnly)
+                        .disabled(importing)
+                } else {
+                    Button("导出回放", systemImage: "square.and.arrow.up") { startSelection(.export) }
+                        .labelStyle(.iconOnly)
+                        .disabled(allFiles.isEmpty || importing)
+                    Button("删除回放", systemImage: "trash") { startSelection(.delete) }
+                        .labelStyle(.iconOnly)
+                        .disabled(allFiles.isEmpty || importing)
+                    Button("导入回放", systemImage: "square.and.arrow.down") { importing = true }
+                        .labelStyle(.iconOnly)
+                        .disabled(importing)
+                }
+            }
         }
         .task(id: session.demoRevision) { refresh() }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [demoType]) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: [demoType], allowsMultipleSelection: true) { result in
             do {
-                let source = try result.get()
-                if let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                   size > 512 * 1024 * 1024 {
-                    error = "回放文件超过 512 MiB。"
-                    return
-                }
-                let accessing = source.startAccessingSecurityScopedResource()
-                defer { if accessing { source.stopAccessingSecurityScopedResource() } }
-                let handle = try FileHandle(forReadingFrom: source)
-                defer { try? handle.close() }
-                guard source.pathExtension.lowercased() == "demo",
-                      try handle.read(upToCount: 7) == Data([84, 87, 68, 69, 77, 79, 0]) else {
-                    error = "请选择有效的 DDNet Demo 文件。"
-                    return
-                }
-                let folder = try directory()
-                let stem = source.deletingPathExtension().lastPathComponent
-                var target = folder.appendingPathComponent(source.lastPathComponent)
-                var suffix = 2
-                while FileManager.default.fileExists(atPath: target.path) {
-                    target = folder.appendingPathComponent("\(stem) (\(suffix)).demo")
-                    suffix += 1
-                }
-                try FileManager.default.copyItem(at: source, to: target)
-                if DDNetLobbyValidateDemo(target.path) == 0 {
-                    try? FileManager.default.removeItem(at: target)
-                    error = "回放文件不完整或版本不受支持。"
-                    return
-                }
-                refresh()
+                importDemos(try result.get())
             } catch {
                 self.error = error.localizedDescription
             }
+        }
+        .sheet(isPresented: Binding(
+            get: { !exportItems.isEmpty },
+            set: { if !$0 { exportItems = [] } }
+        )) {
+            LobbyActivityView(items: exportItems)
         }
         .alert("无法导入回放", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好", role: .cancel) {}
@@ -241,20 +296,67 @@ struct DemoLibrary: View {
         } message: {
             Text("将删除全部自动录制的 Demo 文件，此操作无法恢复。手动录制与精彩回放不受影响。")
         }
-        .alert("删除回放？", isPresented: Binding(
-            get: { pendingDelete != nil },
-            set: { if !$0 { pendingDelete = nil } }
+        .alert("删除所选回放？", isPresented: Binding(
+            get: { !pendingDelete.isEmpty },
+            set: { if !$0 { pendingDelete = [] } }
         )) {
             Button("删除", role: .destructive) {
-                if let target = pendingDelete {
+                for target in pendingDelete {
                     try? FileManager.default.removeItem(at: target)
-                    refresh()
                 }
-                pendingDelete = nil
+                pendingDelete = []
+                refresh()
             }
-            Button("取消", role: .cancel) { pendingDelete = nil }
+            Button("取消", role: .cancel) { pendingDelete = [] }
         } message: {
-            Text("将删除「\(pendingDelete?.deletingPathExtension().lastPathComponent ?? "")」，此操作无法恢复。")
+            Text("将删除选中的 \(pendingDelete.count) 个回放，此操作无法恢复。")
+        }
+    }
+
+    private func importDemos(_ urls: [URL]) {
+        var imported = 0
+        var firstError: String?
+        for source in urls {
+            do {
+                try importDemo(source)
+                imported += 1
+            } catch {
+                if firstError == nil { firstError = error.localizedDescription }
+            }
+        }
+        if imported > 0 { refresh() }
+        if let firstError {
+            self.error = imported > 0
+                ? "已导入 \(imported) 个，\(urls.count - imported) 个失败：\(firstError)"
+                : firstError
+        }
+    }
+
+    private func importDemo(_ source: URL) throws {
+        if let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+           size > 512 * 1024 * 1024 {
+            throw DemoImportError("回放文件超过 512 MiB。")
+        }
+        let accessing = source.startAccessingSecurityScopedResource()
+        defer { if accessing { source.stopAccessingSecurityScopedResource() } }
+        let handle = try FileHandle(forReadingFrom: source)
+        defer { try? handle.close() }
+        guard source.pathExtension.lowercased() == "demo",
+              try handle.read(upToCount: 7) == Data([84, 87, 68, 69, 77, 79, 0]) else {
+            throw DemoImportError("请选择有效的 DDNet Demo 文件。")
+        }
+        let folder = try directory()
+        let stem = source.deletingPathExtension().lastPathComponent
+        var target = folder.appendingPathComponent(source.lastPathComponent)
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: target.path) {
+            target = folder.appendingPathComponent("\(stem) (\(suffix)).demo")
+            suffix += 1
+        }
+        try FileManager.default.copyItem(at: source, to: target)
+        if DDNetLobbyValidateDemo(target.path) == 0 {
+            try? FileManager.default.removeItem(at: target)
+            throw DemoImportError("回放文件不完整或版本不受支持。")
         }
     }
 

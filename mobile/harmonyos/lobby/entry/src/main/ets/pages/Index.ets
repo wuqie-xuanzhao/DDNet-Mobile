@@ -13,8 +13,8 @@ import { startGameWithParameters, takePendingGameRetry } from '../GameRetry';
 import { bookmarkKey, buildSettingsSnapshot, DisplayChangeListener, fitGameUtf8, migrateLegacyHistory,
   normalizeServerAddress, parseBookmarks, parseStoredProfiles, registerDisplayRefresh, resolveFrameRate,
   roundRefreshRate, ServerBookmark, unregisterDisplayRefresh } from '../LobbyLogic';
-import { collectDemos, demoDirectoryFor, exportDemoFile, importDemoFile } from '../DemoFiles';
-import { confirmClearAutoDemos, confirmClearFriends, confirmDeleteDemo } from '../LobbyDialogs';
+import { collectDemos, demoDirectoryFor, exportDemoFiles, importDemoFiles } from '../DemoFiles';
+import { confirmClearAutoDemos, confirmClearFriends, confirmDeleteDemos } from '../LobbyDialogs';
 import { LobbyFriendPage } from '../components/LobbyFriendPage';
 import { EMPTY_FRIEND_SEARCH_SNAPSHOT, FriendPlayerController, FriendPlayerSearchSnapshot } from '../FriendPlayerSearch';
 import { LobbyTabBar, LobbyTabBarItem } from '../components/LobbyTabBar';
@@ -1012,12 +1012,12 @@ struct Index {
     this.replayDemos = collections.replays;
   }
 
-  private async exportDemo(path: string): Promise<void> {
+  private async exportDemo(paths: string[]): Promise<void> {
     if (this.importing) {
       return;
     }
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    await exportDemoFile(context, path, (message: string) => this.notify(message),
+    await exportDemoFiles(context, paths, (message: string) => this.notify(message),
       (busy: boolean) => {
         this.importing = busy;
       });
@@ -1028,7 +1028,7 @@ struct Index {
       return;
     }
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    await importDemoFile(context, (message: string) => this.notify(message),
+    await importDemoFiles(context, (message: string) => this.notify(message),
       (busy: boolean) => {
         this.importing = busy;
       }, () => this.refreshDemos());
@@ -1380,11 +1380,11 @@ struct Index {
       onImport: () => {
         void this.importDemo();
       },
-      onExport: (demo: string) => {
-        void this.exportDemo(demo);
+      onExport: (demos: string[]) => {
+        void this.exportDemo(demos);
       },
-      onDelete: (demo: string) => {
-        confirmDeleteDemo(demo, () => {
+      onDelete: (demos: string[]) => {
+        confirmDeleteDemos(demos, () => {
           this.refreshDemos();
         }, (message: string) => {
           this.notify(message);
