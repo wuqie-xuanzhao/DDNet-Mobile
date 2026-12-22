@@ -11,4 +11,17 @@
 	<string name="server_notification_channel_description">Yerel DDNet-Sunucu çalışırken kontrol etmek için bildirim.</string>
 	<string name="server_error_external_files_inaccessible">DDNet-Sunucu çalıştırılırken hata oluştu: harici dosyalar dizinine erişilemedi.</string>
 	<string name="server_error_exit_code">DDNet-Sunucu \'%1$d\' hata kodu ile durduruldu.</string>
+	<string name="rcon_command_hint_default">Aşağıdaki bir komuta dokunun veya filtrelemek için bir önek yazın</string>
+	<string name="rcon_command_placeholder">RCON komutu, örn. status</string>
+	<string name="rcon_command_clear">Komutu temizle</string>
+	<string name="rcon_hint_status">status [oyuncu] · sunucuyu ve çevrimiçi oyuncuları listeler</string>
+	<string name="rcon_hint_say">say &lt;mesaj&gt; · sunucuya sohbet mesajı gönderir</string>
+	<string name="rcon_hint_kick">kick &lt;id veya isim&gt; [sebep] · bir oyuncuyu atar</string>
+	<string name="rcon_hint_ban">ban &lt;ip veya id&gt; [dakika] [sebep] · bir oyuncuyu yasaklar, 0 = kalıcı</string>
+	<string name="rcon_hint_muteid">muteid &lt;oyuncu id&gt; &lt;saniye&gt; [sebep] · bir oyuncunun sesini id ile susturur</string>
+	<string name="rcon_hint_unmuteid">unmuteid &lt;oyuncu id&gt; · bir oyuncunun susturmasını kaldırır</string>
+	<string name="rcon_hint_set_team">set_team &lt;oyuncu id&gt; &lt;takım&gt; [gecikme dakika] · bir oyuncunun takımını ayarlar</string>
+	<string name="rcon_hint_reload">reload · mevcut haritayı yeniden yükler</string>
+	<string name="rcon_hint_map">map [harita adı] · haritayı değiştirir</string>
+	<string name="rcon_hint_restart">restart [saniye] · sunucuyu yeniden başlatır, 0 iptal eder</string>
 </resources>

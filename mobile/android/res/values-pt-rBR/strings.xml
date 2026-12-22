@@ -11,4 +11,17 @@
 	<string name="server_notification_channel_description">Notificação para controlar o DDNet-Server local enquanto está em execução.</string>
 	<string name="server_error_external_files_inaccessible">Erro ao iniciar DDNet-Server: não foi possível acessar o diretório de arquivos externos.</string>
 	<string name="server_error_exit_code">DDNet-Server encerrou com código de erro \'%1$d\'.</string>
+	<string name="rcon_command_hint_default">Toque em um comando abaixo ou digite um prefixo para filtrar</string>
+	<string name="rcon_command_placeholder">Comando RCON, ex. status</string>
+	<string name="rcon_command_clear">Limpar comando</string>
+	<string name="rcon_hint_status">status [jogador] · lista o servidor e os jogadores online</string>
+	<string name="rcon_hint_say">say &lt;mensagem&gt; · envia uma mensagem no chat do servidor</string>
+	<string name="rcon_hint_kick">kick &lt;id ou nome&gt; [motivo] · expulsa um jogador</string>
+	<string name="rcon_hint_ban">ban &lt;ip ou id&gt; [minutos] [motivo] · bane um jogador, 0 = permanente</string>
+	<string name="rcon_hint_muteid">muteid &lt;id do jogador&gt; &lt;segundos&gt; [motivo] · silencia um jogador pelo id</string>
+	<string name="rcon_hint_unmuteid">unmuteid &lt;id do jogador&gt; · remove o silenciamento do jogador</string>
+	<string name="rcon_hint_set_team">set_team &lt;id do jogador&gt; &lt;equipe&gt; [minutos de atraso] · define a equipe do jogador</string>
+	<string name="rcon_hint_reload">reload · recarrega o mapa atual</string>
+	<string name="rcon_hint_map">map [nome do mapa] · troca o mapa</string>
+	<string name="rcon_hint_restart">restart [segundos] · reinicia o servidor, 0 cancela</string>
 </resources>

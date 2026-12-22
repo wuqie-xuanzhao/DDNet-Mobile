@@ -153,6 +153,19 @@ jobs:
       - name: Build HAP
         shell: pwsh
         run: |
+          if (-not $env:DEVECO_SDK_HOME) {
+            foreach ($candidate in @('D:\DevEco Studio\sdk', 'C:\Program Files\Huawei\DevEco Studio\sdk')) {
+              $toolchain = Join-Path $candidate 'default/openharmony/native/build/cmake/ohos.toolchain.cmake'
+              if (Test-Path -LiteralPath $toolchain) {
+                $env:DEVECO_SDK_HOME = $candidate
+                "DEVECO_SDK_HOME=$candidate" | Out-File -FilePath $env:GITHUB_ENV -Append
+                break
+              }
+            }
+          }
+          if (-not $env:DEVECO_SDK_HOME) {
+            throw 'DEVECO_SDK_HOME is not set on the HarmonyOS runner.'
+          }
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME.StartsWith('v')) {
             $versionName = $env:GITHUB_REF_NAME.Substring(1)
             $env:DDNET_VERSION_NAME = $versionName
