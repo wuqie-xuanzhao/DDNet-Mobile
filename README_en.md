@@ -2,7 +2,7 @@
 
 [中文](README.md)
 
-DDNet Mobile is a mobile spectator client for DDraceNetwork. It does not implement gameplay; it focuses on server browsing, spectating, demo playback and RCON administration.
+DDNet Mobile is a mobile spectator client for DDraceNetwork. It does not implement gameplay; it focuses on server and friend browsing, spectating, demo playback, RCON administration, resources and settings.
 
 The project ships **three native UIs** with one shared C++ core and C ABI: Material 3 on Android, HarmonyOS Design on HarmonyOS, and Apple HIG on iOS.
 
@@ -11,7 +11,7 @@ The project ships **three native UIs** with one shared C++ core and C ABI: Mater
 - Watch official DDNet servers from a phone without a desktop client.
 - Keep the server protocol unchanged; official servers work as-is.
 - No gameplay, editor, desktop menus or video rendering.
-- 0.4 is the unified three-platform release target: Android, HarmonyOS and iOS share C ABI v6 while keeping native UI and platform distribution.
+- The current default version is `0.4.1`, targeting Android, HarmonyOS and iOS together; all three share C ABI v6 while keeping native UI and platform distribution.
 
 ## Architecture
 
@@ -34,8 +34,8 @@ The project ships **three native UIs** with one shared C++ core and C ABI: Mater
 └──────────────────────────────────────────────┘
 ```
 
-- **Shared C ABI**: `src/mobile/spectator/spectator_api.h` (v6) with ServerBrowser, Friends, SpectateSession, Settings and RconSession. Master fetching, community totals, player details, online friend matching, player search, address normalization, workshop catalog filtering/sorting and snapshot JSON are all produced in C++; the shells only decode and render.
-- **Native shells**: rendering, navigation, input forwarding, platform lifecycle and snapshot decoding only; no direct `master1` fetch or local friend matching.
+- **Shared C ABI**: `src/mobile/spectator/spectator_api.h` (v6) with ServerBrowser, Friends, SpectateSession, Settings, ResourceWorkshop and RconSession. Master fetching, community totals, player details, online friend matching, player search, address normalization, workshop catalog filtering/sorting and verified downloads, the local resource library and snapshot JSON are all produced in C++; the shells only decode and render.
+- **Native shells**: rendering, navigation, input forwarding, platform lifecycle, platform storage / proxy and snapshot decoding only; no direct `master1` fetch or local friend matching.
 - **Mobile trimming**: menus and the map editor are excluded from mobile builds and replaced by `src/mobile/client_stubs/`.
 
 ### Platforms
@@ -62,32 +62,44 @@ scripts/                build and acceptance scripts
 
 ## Features
 
-- Portrait lobby with Servers, Friends, Demos, Admin and Settings (community filter lives on the server page).
-- Servers: master list, search, ping, community/online-only/ping sorting, favourites, recent sessions, online player search and address normalization.
-- Spectating: landscape rendering, drag/pinch camera, scoreboard, votes, entity layer, chat, native ESC menu.
-- Demos: auto-record folder, manual import, control bar (pause, seek, speed, close).
-- RCON: `IP:Port` + console password, player list, kick/ban/mute/move-to-spectators, commands and log, reconnect; all three platforms save admin servers with passwords in Android Keystore, HarmonyOS Asset Store and iOS Keychain.
-- Settings: grouped pages for identity, appearance, language, display refresh rate, render FPS cap, VSync, skins, spectator visuals and recording.
-- Updates: all three check GitHub Releases; Android downloads and verifies the APK in-app and hands it to the system installer, while HarmonyOS/iOS open the release page (platform distribution constraints).
+- Portrait lobby with Servers, Friends, Demos, Admin and Settings (community filter lives on the server page), rendered with Material 3, HarmonyOS Design and Apple HIG respectively.
+- Servers: master list, search, ping, community / online-only / population-only / population and latency sorting (population and latency by default), country / mode filters, favourites and recent sessions, manual `IP:Port` entry, online player search, address normalization and 15-second join timeout with retry.
+- Friends: online player search, exact ID lookup in DDNet and DDStats, frameless 0.6 Tee avatars, pinned / online / offline grouping, duplicate names across servers, one-tap follow, copy ID and remove.
+- Spectating: landscape rendering, drag/pinch camera, scoreboard and score HUD (rank and time) toggle, votes, entity layer, chat, native ESC menu, WakeLock for spectating and demos.
+- Demos: auto-record switch and retention limit (20 by default), manual `.demo` import, control bar (pause, seek, speed, ±5 seconds, player view, close), Android export and system `.demo` file association.
+- Settings: identity (player name / clan), appearance and language, display (render FPS cap, VSync, Vulkan/GLES backend, FPS, score HUD), other-player skin source (official / community / off / custom URL / DDStats), spectator visuals, audio and assets, storage cleanup and update proxy; Android additionally offers lobby debug mode (live FPS, p95 frame time and over-budget frames at the bottom of the lobby).
+- Resources and Workshop: active texture preview, online Workshop catalog filtering/sorting, slots (game / DDNet entities / entity background / HUD / particles / emoticons / extras), validated PNG and SHA-256 downloads, local texture and WavPack sound pack import, restore defaults, in-session reload, master/ambient/effect/UI volume, and per-category storage cleanup for maps, skins, Workshop cache and auto-recordings.
+- Landscape quick settings: FPS, mute, chat visibility, zen mode (menu stays available), hide HUD, VSync, crosshair and score HUD apply immediately.
+- Updates: all three check GitHub Releases; system proxy auto-detection / disable and manual `host:port` are supported for update checks and changelog requests; Android supports mirrors, in-app APK download, SHA-256 verification and the system installer, while HarmonyOS/iOS open the release page (platform distribution constraints); update status is shown inline.
+
+### Admin Console (RCON)
+
+- Connection: a dedicated portrait RCON console on each platform. Addresses are normalized by the shared C ABI (`host[:port]`, `tw-0.6/0.7+udp://`, `ddnet://`, `udp://`; port defaults to 8303). Username is optional, password is required; official DDNet servers need an admin username such as `admin` / `mod` / `helper`, while community servers usually leave it empty. Connect and authentication happen in one step with connecting / joining / authenticating / authenticated / auth failed / timeout / disconnected states, plus cancel, disconnect and retry.
+- Saved servers: alias, address, username and optional password. Passwords are stored in Android Keystore (AES-GCM), HarmonyOS Asset Store and iOS Keychain respectively. Saved-password entries support one-tap login; after an auth failure the password can be corrected manually; the password field is cleared after successful authentication and only persisted when the user chooses to save it.
+- Online players: refreshed automatically every second after login, with manual refresh. Shows player ID, name, address, client and idle flag; in live landscape sessions, team data is merged by player ID and name from the same server snapshot. Selecting a player supports kick, ban (0 = permanent), mute, unmute and move to spectators with optional reason and duration.
+- Command console: raw RCON commands plus quick hints and Chinese/English descriptions for `status`, `say`, `kick`, `ban`, `muteid`, `unmuteid`, `set_team`, `reload`, `map` and `restart`; typing a prefix filters the hints. The layout is IME-safe with the input and send button always reachable.
+- Server output: logs auto-scroll and can be cleared (latest 500 lines on Android / iOS, 300 on HarmonyOS); Android supports optional show/hide of `status` output, error-line highlighting, split / players / log views and a two-pane landscape layout; HarmonyOS highlights error lines; iOS shows the log below the player list.
+- Live view: "View live" opens landscape spectating and reuses the lobby's authenticated RCON connection from the admin overlay without re-entering the password. HarmonyOS passes the session through a main-process loopback token; the password is neither written to disk nor placed in a Want parameter.
+- The admin console does not provide chat; use the in-game chat when needed.
 
 ## Roadmap
 
-Checked items have implementations aligned across all three shells. Builds, signing, compatibility and device acceptance have separate checks.
+The roadmap tracks three-platform feature implementation only.
 
 - [x] Information architecture: Servers, Friends, Demos, Admin and Settings. Community filters live under Servers, and tapping a server joins directly.
-- [x] Servers: manual `IP:Port` entry, favourites and recent sessions, 15-second join timeout with retry or back to lobby.
-- [x] Friends: online player search, exact ID lookup in DDNet and DDStats, frameless 0.6 Tee avatars, follow, pin, and copy ID.
-- [x] Demos: auto-record and retention settings, `.demo` import, ±5-second controls and a player view selector on all three platforms; system `.demo` file association is Android-only (iOS/HarmonyOS use the in-app file picker).
-- [x] Admin: portrait RCON, saved servers with OS secure-storage passwords, player actions and logs, and "view live" reusing the lobby authentication on all three platforms. Headless-only chat remains undecided because RCON has no chat history.
-- [x] Settings: M3 colors, full language list, Vulkan/GLES, FPS, skin source, spectator visuals, volume, storage cleanup.
-- [x] Assets: Android previews the active texture, filters DDNet entity textures, checks Workshop PNG downloads, imports local textures and sound packs, and reloads resources in-session; HarmonyOS/iOS support workshop catalog filtering/sorting and local resource import.
-- [x] Landscape: drag camera, pinch zoom, scrollable chat, quick panel (FPS/mute/chat/zen), WakeLock for spectating and demos.
-- [ ] Full landscape SafeArea: final device checks for cutouts and the bottom gesture bar.
-- [x] Updates: all three check GitHub Releases; Android downloads the whole APK in-app, verifies SHA-256 and opens the system installer, while HarmonyOS/iOS open the release page for the package.
-- [ ] 0.4 release acceptance: signed Android APK, unsigned HarmonyOS/iOS packages for user-side signing, real-device upgrade install and key-path checks.
-- [x] Architecture cleanup: moved server list, community totals, player details, friend matching, online player search, address normalization and workshop catalog query into shared C ABI v6 and removed duplicated shell logic.
+- [x] Three-platform baseline: six C ABI v6 function groups, five-tab native lobbies, unified default version `0.4.1` and semantic `versionCode` (with migration base and `DDNET_VERSION_CODE` override).
+- [x] Servers: manual `IP:Port` entry, favourites and recent sessions, population and latency sorting by default, 15-second join timeout with retry or back to lobby.
+- [x] Friends: online player search, exact ID lookup in DDNet and DDStats, frameless 0.6 Tee avatars, follow, pin / online / offline grouping, and copy ID.
+- [x] Demos: auto-record and retention settings, `.demo` import, ±5-second controls and a player view selector on all three platforms; system `.demo` file association and export are Android-only (iOS/HarmonyOS use the in-app file picker).
+- [x] Admin: portrait RCON on all three platforms with username + password one-step authentication, saved servers and OS secure-storage passwords, one-tap login, auto-refreshing players with kick/ban/mute/unmute/move-to-spectators, command hints with Chinese/English descriptions, auto-scrolling clearable logs, error highlighting, and "view live" reusing the lobby authentication.
+- [x] Settings: three-platform grouped settings for identity, appearance and language, display and graphics backend, score HUD, skin source (official / community / off / custom URL / DDStats), spectator visuals, audio and assets, storage cleanup and update proxy; Android additionally offers lobby debug mode.
+- [x] Resources and Workshop: three-platform active texture preview, Workshop catalog filtering/sorting, validated PNG downloads with SHA-256 verification, local texture and WavPack sound pack import, restore defaults, in-session reload and storage cleanup.
+- [x] Landscape: canvas avoids system bars, cutouts and the bottom gesture bar; drag camera, pinch zoom, scrollable chat, quick settings panel (FPS / mute / chat / zen / hide HUD / VSync / crosshair / score HUD), WakeLock for spectating and demos.
+- [x] Updates: all three check GitHub Releases and support system proxy and manual proxy address; Android downloads the whole APK in-app, verifies SHA-256 and opens the system installer, while HarmonyOS/iOS open the release page for the package.
+- [x] Architecture cleanup: moved server list, community totals, player details, friend matching, online player search, address normalization, workshop catalog and local resource library into shared C ABI v6 and removed duplicated shell logic.
+- [ ] Skin download cache cap with LRU eviction.
 
-See the "Mobile 0.4 roadmap" section in `AGENTS.md` for the detailed TODO list, external APIs and reference implementations.
+See the mobile 0.4-series roadmap in `AGENTS.md` for the detailed TODO list, external APIs and reference implementations.
 
 ## Build
 
@@ -104,9 +116,13 @@ Release signing reads `DDNET_KEYSTORE`, `DDNET_KEYSTORE_PASSWORD` and `DDNET_KEY
 
 ### HarmonyOS (Windows)
 
+Requires the DevEco Studio SDK, JDK 21 and the fetched `ddnet-libs` submodule. Point `DEVECO_SDK_HOME` at the `sdk` directory under your DevEco Studio installation and `JAVA_HOME` at JDK 21; set `HVIGORW` to `hvigorw.bat` only when hvigor is not under the default DevEco Studio directory.
+
 ```powershell
-$env:DEVECO_SDK_HOME='D:\DevEco Studio\sdk'
-$env:JAVA_HOME='D:\DevEco Studio\jbr'
+$env:DEVECO_SDK_HOME = '<DevEco Studio>/sdk'
+$env:JAVA_HOME = '<JDK 21>'
+# Only when hvigor is not under the default DevEco Studio directory:
+# $env:HVIGORW = '<DevEco Studio>/tools/hvigor/bin/hvigorw.bat'
 .\scripts\harmony\build_hap_ps.ps1 -BuildMode debug
 ```
 
