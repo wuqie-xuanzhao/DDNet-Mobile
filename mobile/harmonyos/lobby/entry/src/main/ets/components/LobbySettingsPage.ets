@@ -667,7 +667,7 @@ export struct LobbySettingsPage {
         .borderRadius(16)
         this.sectionHeader('主题强调色')
         Column({ space: 6 }) {
-          LobbyAccentRow({ label: '莫奈取色', hex: '#0A59F7', selected: this.accentIndex === 0, onSelect: () => {
+          LobbyAccentRow({ label: '跟随系统', hex: '#0A59F7', selected: this.accentIndex === 0, onSelect: () => {
             this.accentIndex = 0;
             setAccentIndex(0);
             this.onSettingChanged('accent', 0);

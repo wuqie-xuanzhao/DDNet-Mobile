@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct ServerFilterSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.lobbyAccent) private var lobbyAccent
     let communities: [CommunitySummary]
     let countryOptions: [CountryOption]
     let modeOptions: [String]
@@ -48,7 +49,7 @@ struct ServerFilterSheet: View {
         let pinned = pinnedKeys.contains(key)
         Button { onTogglePin(key) } label: {
             Image(systemName: pinned ? "star.fill" : "star")
-                .foregroundStyle(pinned ? Color.accentColor : Color.secondary)
+                .foregroundStyle(pinned ? lobbyAccent : Color.secondary)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(pinned ? "取消顶栏常驻" : "顶栏常驻")
@@ -427,6 +428,7 @@ struct FriendList: View {
     }
 
     @EnvironmentObject private var session: LobbySession
+    @Environment(\.lobbyAccent) private var lobbyAccent
     let servers: [Server]
     let directoryLoaded: Bool
     @AppStorage("pingCacheRevision") private var pingCacheRevision = 0
@@ -793,6 +795,7 @@ struct FriendList: View {
 
 struct ServerBrowser: View {
     @EnvironmentObject private var session: LobbySession
+    @Environment(\.lobbyAccent) private var lobbyAccent
     @Binding var servers: [Server]
     @State private var error = false
     @State private var loading = false
@@ -1070,7 +1073,7 @@ struct ServerBrowser: View {
                     Text(label).font(.subheadline)
                 }
                 .buttonStyle(.bordered)
-                .tint(shortcut == label ? Color.accentColor : .secondary)
+                .tint(shortcut == label ? lobbyAccent : .secondary)
             }
             Spacer()
         }
@@ -1108,7 +1111,7 @@ struct ServerBrowser: View {
                                 .padding(.vertical, 6)
                             }
                             .buttonStyle(.bordered)
-                            .tint(chip.selected ? Color.accentColor : .secondary)
+                            .tint(chip.selected ? lobbyAccent : .secondary)
                         }
                     }
                     .padding(.vertical, 2)

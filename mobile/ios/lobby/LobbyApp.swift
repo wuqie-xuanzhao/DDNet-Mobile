@@ -5,13 +5,17 @@ import CFNetwork
 
 private struct LobbyRoot: View {
     @AppStorage("appearance") private var appearance = 0
+    @AppStorage("accent") private var accent = 0
     @ObservedObject var session: LobbySession
     private static var testOverlayShown = false
     private static var testSessionStarted = false
 
     var body: some View {
+        let accentColor = LobbyTheme.color(at: accent)
         LobbyTabs()
             .environmentObject(session)
+            .environment(\.lobbyAccent, accentColor)
+            .tint(accentColor)
             .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
             .onAppear {
                 applyLobbyGameOptions()
@@ -152,6 +156,7 @@ struct ReleaseNoteItem: Decodable, Identifiable {
 private struct LobbySettings: View {
     let clearPings: () -> Void
     @AppStorage("appearance") private var appearance = 0
+    @AppStorage("accent") private var accent = 0
     @AppStorage("occupiedOnly") private var occupiedOnly = true
     @AppStorage("sortByPing") private var sortByPing = false
     @AppStorage("pingCacheRevision") private var pingCacheRevision = 0
@@ -477,6 +482,18 @@ private struct LobbySettings: View {
                             Text(["跟随系统", "浅色", "深色"][index])
                             Spacer()
                             if appearance == index { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                        }
+                    }
+                }
+            }
+            Section("主题强调色") {
+                ForEach(LobbyTheme.presets) { preset in
+                    Button { accent = preset.id } label: {
+                        HStack {
+                            Circle().fill(preset.color).frame(width: 14, height: 14)
+                            Text(preset.name)
+                            Spacer()
+                            if accent == preset.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
                         }
                     }
                 }

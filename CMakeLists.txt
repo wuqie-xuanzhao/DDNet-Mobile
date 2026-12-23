@@ -3120,6 +3120,7 @@ if(CLIENT)
     enable_language(Swift)
     add_library(ios-lobby STATIC
       mobile/ios/lobby/LobbyApp.swift
+      mobile/ios/lobby/LobbyTheme.swift
       mobile/ios/lobby/LobbyWorkshop.swift
       mobile/ios/lobby/LobbyWorkshopLive.swift
       mobile/ios/lobby/LobbyModels.swift

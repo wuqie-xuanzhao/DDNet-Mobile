@@ -13,12 +13,16 @@ export interface AccentPreset {
   hex: string;
 }
 
-// 柔和色调（参考常见阅读类应用的主题卡样式）：色样取自图示色卡的近似值。
+// 莫奈色系取睡莲池的柔和明度，莫兰迪色系压低彩度，三端保持同一组色值与名称。
 export const ACCENT_PRESETS: AccentPreset[] = [
-  { label: '柔纸暖雾', desc: '温润米白与陶土褐', hex: '#B08968' },
-  { label: '鼠尾草青', desc: '淡雅青灰与林间绿', hex: '#5F8575' },
-  { label: '暮霭丁香', desc: '轻盈雾紫与静谧蓝', hex: '#7C7FB8' },
-  { label: '雾蓝', desc: '沉静的湖蓝', hex: '#527DA2' },
+  { label: '莫奈蓝', desc: '睡莲池的柔蓝', hex: '#5B7FA6' },
+  { label: '莫奈绿', desc: '花园的雾绿', hex: '#6A8F6B' },
+  { label: '莫兰迪橙', desc: '低饱和陶土橙', hex: '#B07A5A' },
+  { label: '莫兰迪紫', desc: '灰调暮紫', hex: '#8B7A9B' },
+  { label: '莫奈粉', desc: '睡莲的雾粉', hex: '#C98C99' },
+  { label: '莫奈青', desc: '池水的松石青', hex: '#5A9A96' },
+  { label: '莫兰迪琥珀', desc: '灰调赭石琥珀', hex: '#B08E5C' },
+  { label: '莫兰迪红', desc: '灰调砖红', hex: '#A65F5A' },
 ];
 
 export function accentHexFor(index: number): string {

@@ -105,8 +105,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -295,40 +293,26 @@ internal fun DdnetLobbyTheme(
 		ThemeMode.LIGHT -> false
 		ThemeMode.DARK -> true
 	}
-	val baseScheme = when {
-		dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-			if(dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-		dark -> LobbyDarkColorScheme
-		else -> LobbyLightColorScheme
-	}
-	val colorScheme = if(!dynamicColor && accentColor != null) {
-		val accent = Color(accentColor)
-		val primary = lerp(accent, if(dark) Color.White else Color.Black, if(dark) 0.34f else 0.18f)
-		val primaryContainer = lerp(baseScheme.surface, accent, if(dark) 0.36f else 0.24f)
-		val secondary = lerp(accent, baseScheme.onSurfaceVariant, 0.35f)
-		val secondaryContainer = lerp(baseScheme.surface, accent, if(dark) 0.24f else 0.16f)
-		val tertiary = lerp(accent, if(dark) Color(0xFF9ED8B8) else Color(0xFF28694E), 0.45f)
-		val tertiaryContainer = lerp(baseScheme.surface, tertiary, if(dark) 0.30f else 0.20f)
-		fun onColor(background: Color, darkInk: Color, lightInk: Color): Color =
-			if(background.luminance() > 0.22f) darkInk else lightInk
-		baseScheme.copy(
-			primary = primary,
-			onPrimary = onColor(primary, Color(0xFF0A141E), Color.White),
-			primaryContainer = primaryContainer,
-			onPrimaryContainer = onColor(primaryContainer, Color(0xFF081926), Color(0xFFEAF3FC)),
-			secondary = secondary,
-			onSecondary = onColor(secondary, Color(0xFF101820), Color.White),
-			secondaryContainer = secondaryContainer,
-			onSecondaryContainer = onColor(secondaryContainer, Color(0xFF101C27), Color(0xFFE3ECF5)),
-			tertiary = tertiary,
-			onTertiary = onColor(tertiary, Color(0xFF081F15), Color.White),
-			tertiaryContainer = tertiaryContainer,
-			onTertiaryContainer = onColor(tertiaryContainer, Color(0xFF072116), Color(0xFFDDF5E9)),
-			inversePrimary = lerp(accent, if(dark) Color.Black else Color.White, 0.32f),
-			surfaceTint = primary,
-		)
+	val fallbackScheme = if(dark) LobbyDarkColorScheme else LobbyLightColorScheme
+	val wallpaper = if(dynamicColor) rememberWallpaperThemeSeed() else null
+	val systemScheme = if(dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+		if(dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
 	} else {
-		baseScheme
+		null
+	}
+	// 系统动态色板优先；若 ROM 的动态色板与壁纸色相明显不符（常见于只返回默认蓝的 ROM），
+	// 以及 API 27-30 没有系统动态色板时，改用系统壁纸提取的主色自行派生完整色板。
+	val dynamicScheme = when {
+		!dynamicColor -> null
+		systemScheme != null && (wallpaper == null || matchesWallpaperHue(systemScheme.primary, wallpaper)) -> systemScheme
+		wallpaper != null -> deriveThemeScheme(wallpaper.seed, dark, fallbackScheme)
+		systemScheme != null -> systemScheme
+		else -> null
+	}
+	val colorScheme = when {
+		dynamicScheme != null -> dynamicScheme
+		accentColor != null -> deriveThemeScheme(Color(accentColor), dark, fallbackScheme)
+		else -> fallbackScheme
 	}
 
 	val themedScheme = if(oledDark && dark) {

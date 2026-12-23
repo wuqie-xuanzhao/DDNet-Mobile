@@ -1,7 +1,6 @@
 package org.ddnet.client
 
 import android.app.Activity
-import android.os.Build
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -32,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -441,7 +441,7 @@ private fun SettingsListBody(
 				}
 
 				if(category == "外观") item {
-					val supportsDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+					val supportsDynamic = dynamicColorSupported()
 					SectionCard("主题与配色") {
 						SettingChoices(
 							title = "主题模式",
@@ -452,7 +452,7 @@ private fun SettingsListBody(
 						}
 						SettingDivider()
 						SettingSwitch(
-							title = "跟随系统取色",
+							title = "动态取色",
 							checked = supportsDynamic && settings.dynamicColor,
 							enabled = supportsDynamic,
 							onCheckedChange = { if(supportsDynamic) onSettingsChange(settings.copy(dynamicColor = it)) },
@@ -475,11 +475,20 @@ private fun SettingsListBody(
 								horizontalArrangement = Arrangement.spacedBy(8.dp),
 								verticalArrangement = Arrangement.spacedBy(8.dp),
 							) {
-								val colors = listOf("蓝" to 0xFF527DA2, "绿" to 0xFF43805F, "橙" to 0xFFAB633C, "紫" to 0xFF8267A3, "粉" to 0xFFC2587A, "青" to 0xFF2A9D8F, "琥珀" to 0xFFB07D2B, "红" to 0xFFB44A48)
+								val colors = listOf(
+									"莫奈蓝" to 0xFF5B7FA6,
+									"莫奈绿" to 0xFF6A8F6B,
+									"莫兰迪橙" to 0xFFB07A5A,
+									"莫兰迪紫" to 0xFF8B7A9B,
+									"莫奈粉" to 0xFFC98C99,
+									"莫奈青" to 0xFF5A9A96,
+									"莫兰迪琥珀" to 0xFFB08E5C,
+									"莫兰迪红" to 0xFFA65F5A,
+								)
 								for((name, hex) in colors) {
 									val color = Color(hex)
 									FilterChip(
-										modifier = Modifier.width(80.dp),
+										modifier = Modifier.widthIn(min = 80.dp),
 										selected = (!supportsDynamic || !settings.dynamicColor) && settings.accentColor == color.toArgb(),
 										onClick = { onSettingsChange(settings.copy(dynamicColor = false, accentColor = color.toArgb())) },
 										leadingIcon = {
