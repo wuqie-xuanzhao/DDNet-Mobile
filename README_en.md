@@ -11,7 +11,7 @@ The project ships **three native UIs** with one shared C++ core and C ABI: Mater
 - Watch official DDNet servers from a phone without a desktop client.
 - Keep the server protocol unchanged; official servers work as-is.
 - No gameplay, editor, desktop menus or video rendering.
-- The current default version is `0.4.2`, targeting Android, HarmonyOS and iOS together; all three share C ABI v6 while keeping native UI and platform distribution.
+- The current default version is `0.4.3`, targeting Android, HarmonyOS and iOS together; all three share C ABI v6 while keeping native UI and platform distribution.
 
 ## Architecture
 
@@ -87,7 +87,7 @@ scripts/                build and acceptance scripts
 The roadmap tracks three-platform feature implementation only.
 
 - [x] Information architecture: Servers, Friends, Demos, Admin and Settings. Community filters live under Servers, and tapping a server joins directly.
-- [x] Three-platform baseline: six C ABI v6 function groups, five-tab native lobbies, unified default version `0.4.2` and semantic `versionCode` (with migration base and `DDNET_VERSION_CODE` override).
+- [x] Three-platform baseline: six C ABI v6 function groups, five-tab native lobbies, unified default version `0.4.3` and semantic `versionCode` (with migration base and `DDNET_VERSION_CODE` override).
 - [x] Servers: manual `IP:Port` entry, favourites and recent sessions, population and latency sorting by default, 15-second join timeout with retry or back to lobby.
 - [x] Friends: online player search, exact ID lookup in DDNet and DDStats, frameless 0.6 Tee avatars, follow, pin / online / offline grouping, and copy ID.
 - [x] Demos: auto-record and retention settings, `.demo` import, ±5-second controls and a player view selector on all three platforms; system `.demo` file association and export are Android-only (iOS/HarmonyOS use the in-app file picker).
