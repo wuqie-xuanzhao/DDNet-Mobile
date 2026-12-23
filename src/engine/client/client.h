@@ -140,6 +140,7 @@ class CClient : public IClient, public CDemoPlayer::IListener
 	char m_aCmdEditMap[IO_MAX_PATH_LENGTH] = "";
 #if defined(CONF_PLATFORM_IOS)
 	bool m_IosCommandLineMode = false;
+	bool m_IosSuppressEndSession = false;
 #endif
 
 	// map download

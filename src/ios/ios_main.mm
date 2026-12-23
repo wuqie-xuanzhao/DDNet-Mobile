@@ -742,6 +742,22 @@ bool InitIosLobby(bool ShowLobby)
 	return true;
 }
 
+static void SyncIosGameWindowView()
+{
+	UIWindow *pWindow = gs_pGameWindow ? (__bridge UIWindow *)SDL_GetPointerProperty(SDL_GetWindowProperties(gs_pGameWindow), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, nullptr) : nil;
+	if(pWindow == nil)
+		return;
+	UIView *pView = pWindow.rootViewController.view;
+	if(CGRectEqualToRect(pView.frame, pWindow.bounds))
+		return;
+	// 隐藏期间游戏窗口保留横屏尺寸；re-show 时 UIKit 会把窗口改成大厅竖屏尺寸，
+	// 但不会自动缩放根视图。先同步根视图，否则随后的横屏切换会按错误的
+	// autoresize 增量算出 1378x0 之类的脏 frame 导致黑屏。
+	pView.frame = pWindow.bounds;
+	[pView setNeedsLayout];
+	[pWindow layoutIfNeeded];
+}
+
 bool TakeIosSession(CIosSession &Session)
 {
 	if(gs_PendingSession.m_Server.empty() && gs_PendingSession.m_Demo.empty())
@@ -749,6 +765,7 @@ bool TakeIosSession(CIosSession &Session)
 	Session = std::exchange(gs_PendingSession, CIosSession{});
 	DDNetHideSpectatorOverlay();
 	SDL_ShowWindow(gs_pGameWindow);
+	SyncIosGameWindowView();
 	gs_pLobbyWindow.hidden = YES;
 	if(@available(iOS 16.0, *))
 		[gs_pLobbyWindow.windowScene requestGeometryUpdateWithPreferences:

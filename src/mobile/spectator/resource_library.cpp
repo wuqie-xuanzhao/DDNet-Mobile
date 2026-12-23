@@ -556,13 +556,15 @@ namespace qm_spectator_api
 	{
 		m_Shutdown.store(true, std::memory_order_release);
 		m_Cancel.store(true, std::memory_order_release);
+		std::thread Worker;
 		{
 			const std::lock_guard<std::mutex> Lock(m_Mutex);
 			m_Condition.notify_all();
+			Worker = std::move(m_Thread);
 		}
-		if(m_Thread.joinable())
+		if(Worker.joinable())
 		{
-			m_Thread.join();
+			Worker.join();
 		}
 	}
 
@@ -865,11 +867,11 @@ namespace qm_spectator_api
 			m_Job = EJob::CATALOG;
 			m_HasJob = true;
 			m_Loading = true;
+			if(!m_Thread.joinable())
+			{
+				m_Thread = std::thread([this]() { Run(); });
+			}
 			m_Condition.notify_all();
-		}
-		if(!m_Thread.joinable())
-		{
-			m_Thread = std::thread([this]() { Run(); });
 		}
 	}
 
@@ -902,11 +904,11 @@ namespace qm_spectator_api
 			m_Loading = true;
 			m_JobHash = pHash;
 			m_HasJob = true;
+			if(!m_Thread.joinable())
+			{
+				m_Thread = std::thread([this]() { Run(); });
+			}
 			m_Condition.notify_all();
-		}
-		if(!m_Thread.joinable())
-		{
-			m_Thread = std::thread([this]() { Run(); });
 		}
 		return QM_SPECTATOR_STATUS_OK;
 	}
@@ -1366,11 +1368,11 @@ namespace qm_spectator_api
 			m_JobHash = Hash;
 			m_JobUrl = Url;
 			m_HasJob = true;
+			if(!m_Thread.joinable())
+			{
+				m_Thread = std::thread([this]() { Run(); });
+			}
 			m_Condition.notify_all();
-		}
-		if(!m_Thread.joinable())
-		{
-			m_Thread = std::thread([this]() { Run(); });
 		}
 	}
 

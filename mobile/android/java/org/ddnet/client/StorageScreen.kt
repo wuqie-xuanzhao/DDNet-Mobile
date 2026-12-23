@@ -45,6 +45,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -226,21 +227,25 @@ internal fun StorageScreen(
 	if(showLog) {
 		val logContent by produceState("", user) {
 			value = withContext(Dispatchers.IO) {
-				val newest = user?.walkTopDown()?.maxDepth(2)?.filter { file ->
-					file.isFile && (file.extension.equals("log", ignoreCase = true) || file.name.contains("log", ignoreCase = true))
-				}?.maxByOrNull { it.lastModified() }
-				if(newest == null) {
-					"暂无日志文件"
-				} else {
-					val bytes = if(newest.length() > 65536L) {
-						RandomAccessFile(newest, "r").use { raf ->
-							raf.seek(raf.length() - 65536L)
-							ByteArray(65536).also { raf.readFully(it) }
-						}
+				try {
+					val newest = user?.walkTopDown()?.maxDepth(2)?.filter { file ->
+						file.isFile && (file.extension.equals("log", ignoreCase = true) || file.name.contains("log", ignoreCase = true))
+					}?.maxByOrNull { it.lastModified() }
+					if(newest == null) {
+						"暂无日志文件"
 					} else {
-						newest.readBytes()
+						val bytes = if(newest.length() > 65536L) {
+							RandomAccessFile(newest, "r").use { raf ->
+								raf.seek(raf.length() - 65536L)
+								ByteArray(65536).also { raf.readFully(it) }
+							}
+						} else {
+							newest.readBytes()
+						}
+						newest.name + "\n\n" + bytes.toString(Charsets.UTF_8)
 					}
-					newest.name + "\n\n" + bytes.toString(Charsets.UTF_8)
+				} catch(exception: IOException) {
+					"读取日志失败：${exception.message ?: "无法读取日志文件"}"
 				}
 			}
 		}

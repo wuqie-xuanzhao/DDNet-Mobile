@@ -1219,11 +1219,28 @@ static void NotifyAndroidActivity(const char *pMethod)
 {
 	JNIEnv *pEnv = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
 	jobject Activity = static_cast<jobject>(SDL_GetAndroidActivity());
-	if(!pEnv || !Activity)
+	if(pEnv == nullptr || Activity == nullptr || pMethod == nullptr)
 		return;
 	jclass ActivityClass = pEnv->GetObjectClass(Activity);
+	if(ActivityClass == nullptr)
+	{
+		if(pEnv->ExceptionCheck())
+			pEnv->ExceptionClear();
+		pEnv->DeleteLocalRef(Activity);
+		return;
+	}
 	jmethodID Method = pEnv->GetMethodID(ActivityClass, pMethod, "()V");
+	if(Method == nullptr)
+	{
+		if(pEnv->ExceptionCheck())
+			pEnv->ExceptionClear();
+		pEnv->DeleteLocalRef(ActivityClass);
+		pEnv->DeleteLocalRef(Activity);
+		return;
+	}
 	pEnv->CallVoidMethod(Activity, Method);
+	if(pEnv->ExceptionCheck())
+		pEnv->ExceptionClear();
 	pEnv->DeleteLocalRef(ActivityClass);
 	pEnv->DeleteLocalRef(Activity);
 }
@@ -1242,16 +1259,41 @@ void FinishAndroidApp(const char *pReason)
 {
 	JNIEnv *pEnv = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
 	jobject Activity = (jobject)SDL_GetAndroidActivity();
-	if(Activity == nullptr)
+	if(pEnv == nullptr || Activity == nullptr)
 		return;
 	jclass ActivityClass = pEnv->GetObjectClass(Activity);
+	if(ActivityClass == nullptr)
+	{
+		if(pEnv->ExceptionCheck())
+			pEnv->ExceptionClear();
+		pEnv->DeleteLocalRef(Activity);
+		return;
+	}
 
 	jmethodID MethodId = pEnv->GetMethodID(ActivityClass, "finishWithMessage", "([B)V");
+	if(MethodId == nullptr)
+	{
+		if(pEnv->ExceptionCheck())
+			pEnv->ExceptionClear();
+		pEnv->DeleteLocalRef(ActivityClass);
+		pEnv->DeleteLocalRef(Activity);
+		return;
+	}
 	const int Length = pReason != nullptr ? str_length(pReason) : 0;
 	jbyteArray Reason = pEnv->NewByteArray(Length);
+	if(Reason == nullptr)
+	{
+		if(pEnv->ExceptionCheck())
+			pEnv->ExceptionClear();
+		pEnv->DeleteLocalRef(ActivityClass);
+		pEnv->DeleteLocalRef(Activity);
+		return;
+	}
 	if(Length != 0)
 		pEnv->SetByteArrayRegion(Reason, 0, Length, reinterpret_cast<const jbyte *>(pReason));
 	pEnv->CallVoidMethod(Activity, MethodId, Reason);
+	if(pEnv->ExceptionCheck())
+		pEnv->ExceptionClear();
 
 	pEnv->DeleteLocalRef(Reason);
 	pEnv->DeleteLocalRef(Activity);

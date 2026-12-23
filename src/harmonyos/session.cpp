@@ -179,18 +179,19 @@ static napi_value PrepareSession(napi_env Env, napi_callback_info Info)
 	}
 
 	std::array<std::string, 9> aValues;
+	constexpr std::array<size_t, 9> aArgumentIndices = {0, 1, 2, 3, 4, 5, 6, 7, 16};
 	constexpr std::array<size_t, 9> aLimits = {IO_MAX_PATH_LENGTH, 256, MAX_NAME_LENGTH, IO_MAX_PATH_LENGTH,
 		MAX_NAME_LENGTH, MAX_CLAN_LENGTH, 100, 128, 16};
 	for(size_t i = 0; i < aValues.size(); ++i)
 	{
 		size_t Length = 0;
-		if(napi_get_value_string_utf8(Env, aArguments[i], nullptr, 0, &Length) != napi_ok || Length >= aLimits[i])
+		if(napi_get_value_string_utf8(Env, aArguments[aArgumentIndices[i]], nullptr, 0, &Length) != napi_ok || Length >= aLimits[i])
 		{
 			napi_throw_type_error(Env, nullptr, "Invalid session parameter");
 			return nullptr;
 		}
 		aValues[i].resize(Length + 1);
-		if(napi_get_value_string_utf8(Env, aArguments[i], aValues[i].data(), aValues[i].size(), &Length) != napi_ok)
+		if(napi_get_value_string_utf8(Env, aArguments[aArgumentIndices[i]], aValues[i].data(), aValues[i].size(), &Length) != napi_ok)
 		{
 			napi_throw_type_error(Env, nullptr, "Invalid session parameter");
 			return nullptr;

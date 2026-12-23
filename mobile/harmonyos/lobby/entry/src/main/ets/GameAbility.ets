@@ -1,4 +1,5 @@
 import { abilityAccessCtrl, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { fileIo } from '@kit.CoreFileKit';
 import { i18n } from '@kit.LocalizationKit';
 import { inputMethod } from '@kit.IMEKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -75,7 +76,11 @@ export default class GameAbility extends UIAbility {
     const requestedFrameRate = typeof frameRate === 'number' ? frameRate : 60;
 
     try {
-      session.setCacheDir(this.context.cacheDir);
+      const cacheDir = `${this.context.filesDir}/lobby-cache`;
+      if (!fileIo.accessSync(cacheDir)) {
+        fileIo.mkdirSync(cacheDir);
+      }
+      session.setCacheDir(cacheDir);
       session.setUserRoot(`${this.context.filesDir}/engine/user`);
     } catch (error) {
     }

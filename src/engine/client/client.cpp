@@ -583,7 +583,7 @@ void CClient::SetState(EClientState State)
 	if(State == IClient::STATE_OFFLINE && OldState >= IClient::STATE_CONNECTING && OldState < IClient::STATE_QUITTING)
 		QmHarmonyNotifySessionEnd(ErrorString());
 #elif defined(CONF_PLATFORM_IOS)
-	if(State == IClient::STATE_OFFLINE && OldState >= IClient::STATE_CONNECTING && OldState < IClient::STATE_QUITTING)
+	if(State == IClient::STATE_OFFLINE && OldState >= IClient::STATE_CONNECTING && OldState < IClient::STATE_QUITTING && !m_IosSuppressEndSession)
 		EndIosSession(ErrorString());
 #endif
 
@@ -830,6 +830,10 @@ void CClient::Connect(const char *pAddress, const char *pPassword)
 		SWarning Warning(Localize("Connect address error"), aWarning);
 		Warning.m_AutoHide = false;
 		AddWarning(Warning);
+#if defined(CONF_PLATFORM_IOS)
+		if(!IosLobbyVisible())
+			EndIosSession(aWarning);
+#endif
 		return;
 	}
 
@@ -1297,7 +1301,9 @@ void CClient::RecreateBrokenSockets()
 	const bool ReconnectDummy = Reconnect && m_DummyConnected;
 	const bool DeactivateDummy = g_Config.m_ClDummy == 0;
 
+	m_IosSuppressEndSession = true;
 	Disconnect();
+	m_IosSuppressEndSession = false;
 	ResetSocket();
 	// The recreated sockets do not know the stun servers of the old ones yet.
 	LoadDDNetInfo();

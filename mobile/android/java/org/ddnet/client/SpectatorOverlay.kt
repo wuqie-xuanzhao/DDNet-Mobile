@@ -79,6 +79,7 @@ import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -101,6 +102,11 @@ internal class SpectatorOverlay(
 	private val hostView: View = activity.window.decorView
 
 	init {
+		runCatching {
+			val cacheDir = File(activity.filesDir, "lobby-cache").apply { mkdirs() }
+			SpectatorNative.setCacheDir(cacheDir)
+			activity.getExternalFilesDir(null)?.resolve("user")?.let { SpectatorNative.setUserRoot(it) }
+		}
 		savedState.performAttach()
 		savedState.performRestore(null)
 		lifecycle.currentState = Lifecycle.State.RESUMED

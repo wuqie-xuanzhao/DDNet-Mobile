@@ -283,6 +283,10 @@ void CQmRconSession::SetCredentialsLocked(const std::string &Username, const std
 
 void CQmRconSession::Connect(const std::string &Address, uint32_t TimeoutMs, const std::string &Username, const std::string &Password)
 {
+	{
+		const std::lock_guard<std::mutex> Lock(m_Mutex);
+		m_Stop = true;
+	}
 	JoinThread();
 
 	{

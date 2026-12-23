@@ -85,10 +85,6 @@ CQmServerBrowserService::CQmServerBrowserService() = default;
 CQmServerBrowserService::~CQmServerBrowserService()
 {
 	Stop();
-	if(m_Thread.joinable())
-	{
-		m_Thread.join();
-	}
 }
 
 void CQmServerBrowserService::Refresh()
@@ -112,16 +108,18 @@ void CQmServerBrowserService::Refresh()
 
 void CQmServerBrowserService::Stop()
 {
+	std::thread Thread;
 	{
 		const std::lock_guard<std::mutex> Lock(m_Mutex);
-		if(m_Shutdown.load(std::memory_order_acquire))
-		{
-			return;
-		}
 		m_Shutdown.store(true, std::memory_order_release);
 		m_Cancel.store(true, std::memory_order_release);
+		Thread = std::move(m_Thread);
+		m_Condition.notify_all();
 	}
-	m_Condition.notify_all();
+	if(Thread.joinable())
+	{
+		Thread.join();
+	}
 }
 
 std::shared_ptr<const CQmServerBrowserService::SData> CQmServerBrowserService::Data() const
