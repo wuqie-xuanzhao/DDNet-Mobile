@@ -3656,9 +3656,16 @@ if((GTEST_FOUND OR DOWNLOAD_GTEST) AND SERVER)
     # tidy-alphabetical-end
   )
 
+  # Bundled Linux libcurl only exposes the multi interface; keep the stub only
+  # for that case so platforms with curl_easy_perform do not get a duplicate symbol.
+  set(TESTS_SOURCES ${TESTS})
+  if(NOT (CURL_BUNDLED AND TARGET_OS STREQUAL "linux"))
+    list(REMOVE_ITEM TESTS_SOURCES "${PROJECT_SOURCE_DIR}/src/test/mobile_spectator_curl_stub.cpp")
+  endif()
+
   set(TARGET_TESTRUNNER testrunner)
   add_executable(${TARGET_TESTRUNNER} EXCLUDE_FROM_ALL
-    ${TESTS}
+    ${TESTS_SOURCES}
     ${TESTS_EXTRA}
     # tidy-alphabetical-start
     $<TARGET_OBJECTS:engine-gfx>
