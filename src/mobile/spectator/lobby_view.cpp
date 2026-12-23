@@ -204,23 +204,45 @@ namespace
 		}
 	}
 
-	struct SCountryFilterOption
+	class CCountryFilterOption
 	{
-		std::string m_Label;
-		std::set<std::string> m_Codes;
+	public:
+		std::string m_Label = "";
+		std::set<std::string> m_Codes = {};
 		int m_Count = 0;
 	};
 
-	struct SModeFilterOption
+	class CModeFilterOption
 	{
-		std::string m_Display;
+	public:
+		std::string m_Display = "";
 		int m_Count = 0;
-		std::map<std::string, int> m_CaseCounts;
+		std::map<std::string, int> m_CaseCounts = {};
 	};
 
-	std::vector<SCountryFilterOption> BuildCountryFilterOptions(const QmServerListData *pData)
+	template<typename TOption, typename TKey, typename TMakeOption>
+	TOption &FindOrCreateFilterOption(std::vector<TOption> *pOptions, std::map<TKey, size_t> *pIndex, const TKey &Key, TMakeOption MakeOption)
 	{
-		std::vector<SCountryFilterOption> Options;
+		auto It = pIndex->find(Key);
+		if(It == pIndex->end())
+		{
+			It = pIndex->emplace(Key, pOptions->size()).first;
+			pOptions->push_back(MakeOption());
+		}
+		return (*pOptions)[It->second];
+	}
+
+	template<typename TOption>
+	void SortFilterOptionsByCount(std::vector<TOption> *pOptions)
+	{
+		std::stable_sort(pOptions->begin(), pOptions->end(), [](const TOption &Left, const TOption &Right) {
+			return Left.m_Count > Right.m_Count;
+		});
+	}
+
+	std::vector<CCountryFilterOption> BuildCountryFilterOptions(const QmServerListData *pData)
+	{
+		std::vector<CCountryFilterOption> Options;
 		std::map<std::string, size_t> IndexByLabel;
 		std::set<std::string> UnknownCodes;
 		if(pData != nullptr)
@@ -239,30 +261,29 @@ namespace
 					continue;
 				}
 				const std::string Label = qm_spectator_api::ServerRegionLabel(Code);
-				auto It = IndexByLabel.find(Label);
-				if(It == IndexByLabel.end())
-				{
-					It = IndexByLabel.emplace(Label, Options.size()).first;
-					Options.push_back({Label, {}, 0});
-				}
-				SCountryFilterOption &Option = Options[It->second];
+				CCountryFilterOption &Option = FindOrCreateFilterOption(&Options, &IndexByLabel, Label, [&Label]() {
+					CCountryFilterOption Created;
+					Created.m_Label = Label;
+					return Created;
+				});
 				Option.m_Codes.insert(Code);
 				Option.m_Count++;
 			}
 		}
-		std::stable_sort(Options.begin(), Options.end(), [](const SCountryFilterOption &Left, const SCountryFilterOption &Right) {
-			return Left.m_Count > Right.m_Count;
-		});
+		SortFilterOptionsByCount(&Options);
 		if(!UnknownCodes.empty())
 		{
-			Options.push_back({"未知", std::move(UnknownCodes), 0});
+			CCountryFilterOption UnknownOption;
+			UnknownOption.m_Label = "未知";
+			UnknownOption.m_Codes = std::move(UnknownCodes);
+			Options.push_back(std::move(UnknownOption));
 		}
 		return Options;
 	}
 
 	std::vector<std::string> BuildModeFilterOptions(const QmServerListData *pData)
 	{
-		std::vector<SModeFilterOption> Options;
+		std::vector<CModeFilterOption> Options;
 		std::map<std::string, size_t> IndexByKey;
 		if(pData != nullptr)
 		{
@@ -274,18 +295,16 @@ namespace
 					continue;
 				}
 				const std::string Key = LowerAscii(Display);
-				auto It = IndexByKey.find(Key);
-				if(It == IndexByKey.end())
-				{
-					It = IndexByKey.emplace(Key, Options.size()).first;
-					Options.push_back({Display, 0, {}});
-				}
-				SModeFilterOption &Option = Options[It->second];
+				CModeFilterOption &Option = FindOrCreateFilterOption(&Options, &IndexByKey, Key, [&Display]() {
+					CModeFilterOption Created;
+					Created.m_Display = Display;
+					return Created;
+				});
 				Option.m_Count++;
 				Option.m_CaseCounts[Display]++;
 			}
 		}
-		for(SModeFilterOption &Option : Options)
+		for(CModeFilterOption &Option : Options)
 		{
 			int BestCount = -1;
 			for(const auto &Entry : Option.m_CaseCounts)
@@ -297,9 +316,7 @@ namespace
 				}
 			}
 		}
-		std::stable_sort(Options.begin(), Options.end(), [](const SModeFilterOption &Left, const SModeFilterOption &Right) {
-			return Left.m_Count > Right.m_Count;
-		});
+		SortFilterOptionsByCount(&Options);
 		std::vector<std::string> Modes;
 		for(size_t Index = 0; Index < Options.size() && Index < 8; Index++)
 		{
@@ -750,11 +767,11 @@ namespace qm_spectator_api
 		Out.append(SortStale ? "true" : "false");
 		Out.append(",\"friend_online_count\":");
 		AppendUnsigned(&Out, OnlineCount);
-		const std::vector<SCountryFilterOption> CountryOptions = BuildCountryFilterOptions(pData);
+		const std::vector<CCountryFilterOption> CountryOptions = BuildCountryFilterOptions(pData);
 		Out.append(",\"country_options\":[");
 		for(size_t OptionIndex = 0; OptionIndex < CountryOptions.size(); OptionIndex++)
 		{
-			const SCountryFilterOption &Option = CountryOptions[OptionIndex];
+			const CCountryFilterOption &Option = CountryOptions[OptionIndex];
 			if(OptionIndex != 0)
 			{
 				Out.push_back(',');

@@ -403,8 +403,8 @@ final class LobbyDirectoryModel: ObservableObject {
     private var lastServerRevision: UInt64?
 
     func reload() async {
-        if !loaded, let cachedData = try? lobbySnapshotData() {
-            _ = apply(cachedData)
+        if !loaded, let cachedData = try? lobbySnapshotData(), let cached = try? decodeSnapshot(cachedData) {
+            _ = apply(cached)
         }
         guard !loading, DDNetLobbyServerRefresh() == 0 else { return }
         loading = true
@@ -413,9 +413,7 @@ final class LobbyDirectoryModel: ObservableObject {
             let deadline = Date().addingTimeInterval(30)
             while Date() < deadline {
                 let data = try lobbySnapshotData()
-                let decoder = JSONDecoder()
-                decoder.keyDecodingStrategy = .convertFromSnakeCase
-                let entries = try decoder.decode(LobbySnapshot.self, from: data)
+                let entries = try decodeSnapshot(data)
                 guard !entries.loading else {
                     try await Task.sleep(nanoseconds: 150_000_000)
                     continue
@@ -427,7 +425,7 @@ final class LobbyDirectoryModel: ObservableObject {
                     return
                 }
                 lastServerRevision = entries.revision
-                guard apply(data) else { throw URLError(.zeroByteResource) }
+                guard apply(entries) else { throw URLError(.zeroByteResource) }
                 return
             }
             throw URLError(.timedOut)
@@ -436,11 +434,15 @@ final class LobbyDirectoryModel: ObservableObject {
         }
     }
 
-    @MainActor
-    private func apply(_ data: Data) -> Bool {
+    private func decodeSnapshot(_ data: Data) throws -> LobbySnapshot {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard let entries = try? decoder.decode(LobbySnapshot.self, from: data), !entries.loading else {
+        return try decoder.decode(LobbySnapshot.self, from: data)
+    }
+
+    @MainActor
+    private func apply(_ entries: LobbySnapshot) -> Bool {
+        guard !entries.loading else {
             return false
         }
         communities = (entries.communities ?? []).map {
