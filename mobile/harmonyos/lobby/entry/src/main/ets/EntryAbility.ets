@@ -3,16 +3,26 @@ import { preferences } from '@kit.ArkData';
 import { font, window, UIContext } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ensureEngineAssets } from './EngineAssets';
+import { installCrashWatcher, hasPendingCrashLog, markSessionRunning, markSessionStopped, wasSessionUnclean } from './CrashLogs';
 
 export default class EntryAbility extends UIAbility {
   private mainWindow?: window.Window;
+  private crashRecovery: boolean = false;
 
   onCreate(): void {
+    const unclean = wasSessionUnclean(this.context);
+    markSessionRunning(this.context);
+    installCrashWatcher(this.context, 'lobby');
+    this.crashRecovery = unclean || hasPendingCrashLog(this.context);
     try {
       ensureEngineAssets(this.context);
     } catch (error) {
       hilog.error(0, 'DDNet', 'Could not install engine assets: %{public}s', String(error));
     }
+  }
+
+  onDestroy(): void {
+    markSessionStopped(this.context);
   }
 
   onWindowStageCreate(stage: window.WindowStage): void {
@@ -26,9 +36,10 @@ export default class EntryAbility extends UIAbility {
     // 本 SDK 的 FontOptions 无 weight 字段且同名第二次注册被忽略，故双别名：
     // 常规字重用 MiSans（Regular），Medium 及以上在组件上用 MiSansSemibold 别名指向 Semibold 文件。
     // 字体注册须等 UIContext 就绪（loadContent 成功回调里调 registerFonts）。
-    stage.loadContent('pages/Index', (err) => {
+    const startPage = this.crashRecovery ? 'pages/CrashExport' : 'pages/Index';
+    stage.loadContent(startPage, (err) => {
       if (err.code !== 0) {
-        hilog.error(0, 'DDNet', 'Failed to load Index: %{public}s', JSON.stringify(err));
+        hilog.error(0, 'DDNet', 'Failed to load %{public}s: %{public}s', startPage, JSON.stringify(err));
         return;
       }
       this.registerFonts();

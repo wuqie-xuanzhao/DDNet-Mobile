@@ -9,6 +9,9 @@ private struct LobbyRoot: View {
     @ObservedObject var session: LobbySession
     private static var testOverlayShown = false
     private static var testSessionStarted = false
+    @State private var crashAlert = false
+    @State private var crashShareItems: [URL] = []
+    @State private var crashSharePresented = false
 
     var body: some View {
         let accentColor = LobbyTheme.color(at: accent)
@@ -19,6 +22,9 @@ private struct LobbyRoot: View {
             .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
             .onAppear {
                 applyLobbyGameOptions()
+                if CrashLogStore.hasPending() {
+                    crashAlert = true
+                }
                 let environment = ProcessInfo.processInfo.environment
                 if !Self.testSessionStarted, let server = environment["QM_TEST_SERVER"], !server.isEmpty {
                     Self.testSessionStarted = true
@@ -42,7 +48,136 @@ private struct LobbyRoot: View {
             .alert("版本不兼容", isPresented: $session.abiMismatch) {
                 Button("好", role: .cancel) {}
             } message: { Text("观战组件版本与大厅不匹配，请更新应用后再试。") }
+            .sheet(isPresented: $crashSharePresented) {
+                CrashShareSheet(items: crashShareItems)
+            }
+            .overlay {
+                if crashAlert {
+                    CrashAlertDialog(
+                        onEnter: {
+                            CrashLogStore.clearPending()
+                            crashAlert = false
+                        },
+                        onShare: {
+                            exportCrashLog()
+                        }
+                    )
+                    .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.18), value: crashAlert)
     }
+
+    private func exportCrashLog() {
+        CrashLogStore.clearPending()
+        guard let url = CrashLogStore.latestLog() else {
+            return
+        }
+        crashShareItems = [url]
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            crashSharePresented = true
+        }
+    }
+}
+
+private struct CrashAlertDialog: View {
+    let onEnter: () -> Void
+    let onShare: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.32)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture {}
+            VStack(alignment: .leading, spacing: 14) {
+                Text("检测到上次崩溃")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("应用上次异常退出，可能是崩溃导致的。")
+                    Text("崩溃日志已自动保存到：")
+                    Text("文件 → DDNet Mobile → CrashLogs")
+                        .foregroundStyle(.secondary)
+                    Text("请将该日志发送给开发者以便定位问题。")
+                }
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    Button(action: onEnter) {
+                        Text("进入大厅")
+                            .font(.body.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(.plain)
+                    .background(Color(uiColor: .secondarySystemFill), in: Capsule())
+                    Button(action: onShare) {
+                        Text("分享日志")
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(.plain)
+                    .background(Color(uiColor: .secondarySystemFill), in: Capsule())
+                }
+                .padding(.top, 4)
+            }
+            .padding(22)
+            .frame(maxWidth: 340)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
+            .padding(.horizontal, 28)
+        }
+    }
+}
+
+private enum CrashLogStore {
+    private static let directoryName = "CrashLogs"
+    private static let pendingName = ".pending"
+
+    private static var directory: URL {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return documents.appendingPathComponent(directoryName, isDirectory: true)
+    }
+
+    static func hasPending() -> Bool {
+        FileManager.default.fileExists(atPath: directory.appendingPathComponent(pendingName).path)
+    }
+
+    static func clearPending() {
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent(pendingName))
+    }
+
+    static func latestLog() -> URL? {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return nil
+        }
+        return files
+            .filter { $0.lastPathComponent.hasPrefix("DDNet-crash-") && $0.pathExtension == "txt" }
+            .sorted { lhs, rhs in
+                let left = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                let right = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                return left > right
+            }
+            .first
+    }
+}
+
+private struct CrashShareSheet: UIViewControllerRepresentable {
+    let items: [URL]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 private final class LobbyController: UIHostingController<LobbyRoot> {

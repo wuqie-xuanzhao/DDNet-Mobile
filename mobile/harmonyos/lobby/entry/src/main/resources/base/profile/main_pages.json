@@ -1,1 +1,7 @@
-{ "src": ["pages/Index", "pages/Game"] }
+{
+  "src": [
+    "pages/Index",
+    "pages/Game",
+    "pages/CrashExport"
+  ]
+}

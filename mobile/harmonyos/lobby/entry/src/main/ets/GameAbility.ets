@@ -7,9 +7,11 @@ import pointer from '@ohos.multimodalInput.pointer';
 import session from 'libmain.so';
 import sdl from 'libSDL3.so';
 import { ensureEngineAssets } from './EngineAssets';
+import { installCrashWatcher } from './CrashLogs';
 
 export default class GameAbility extends UIAbility {
   onCreate(want: Want): void {
+    installCrashWatcher(this.context, 'game');
     const source = want.parameters ?? {};
     try {
       const safe: Record<string, Object> = {};

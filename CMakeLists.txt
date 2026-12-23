@@ -896,6 +896,7 @@ elseif(TARGET_OS STREQUAL "ios")
   set(PLATFORM_CLIENT
     src/ios/ios_main.mm
     src/ios/ios_rcon.cpp
+    src/ios/ios_crash.mm
   )
   set(PLATFORM_CLIENT_LIBS
     # tidy-alphabetical-start

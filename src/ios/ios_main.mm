@@ -23,6 +23,7 @@
 #include <utility>
 
 extern "C" int SDL_main(int argc, char **argv);
+extern "C" void DDNetInstallCrashHandlers(void);
 extern "C" void *DDNetCreateLobby(void);
 extern "C" void DDNetLobbyDidReturn(void *pLobby, const char *pError);
 extern "C" void DDNetShowSpectatorOverlay(void);
@@ -793,6 +794,7 @@ bool IosLobbyVisible()
 
 int main(int argc, char **argv)
 {
+	DDNetInstallCrashHandlers();
 	SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
 	return SDL_RunApp(argc, argv, SDL_main, nullptr);
 }

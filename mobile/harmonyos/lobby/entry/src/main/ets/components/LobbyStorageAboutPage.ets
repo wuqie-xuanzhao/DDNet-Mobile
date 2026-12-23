@@ -4,7 +4,8 @@ import { LobbyBackHeader } from './LobbySettingsRows';
 import { connection, http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import { fileIo } from '@kit.CoreFileKit';
-import { collectLogFiles, copyLogText, loadLogContent } from './LogExport';
+import { collectLogFiles, copyLogText, exportCrashLogs, loadLogContent } from './LogExport';
+import { clearPendingCrashLog } from '../CrashLogs';
 import { loadLobbyProxyConfig, parseLobbyManualProxy, saveLobbyProxyConfig } from '../LobbyProxy';
 import { MdBlock, MdRelease, MdSeg, parseMarkdownBlocks, parseMarkdownInline } from './LobbyMarkdown';
 
@@ -223,6 +224,7 @@ export struct LobbyStorageAboutPage {
       const found: string[] = [];
       collectLogFiles(`${context.filesDir}/engine/user`, 0, found);
       collectLogFiles(`${context.filesDir}/user`, 0, found);
+      collectLogFiles(`${context.filesDir}/crash`, 0, found);
       let logBytes = 0;
       for (const path of found) {
         try {
@@ -261,12 +263,14 @@ export struct LobbyStorageAboutPage {
         const found: string[] = [];
         collectLogFiles(`${context.filesDir}/engine/user`, 0, found);
         collectLogFiles(`${context.filesDir}/user`, 0, found);
+        collectLogFiles(`${context.filesDir}/crash`, 0, found);
         for (const path of found) {
           try {
             fileIo.unlinkSync(path);
           } catch {
           }
         }
+        clearPendingCrashLog(context);
       } else {
         for (const dir of this.storageGroupPaths(label)) {
           try {
@@ -700,6 +704,17 @@ export struct LobbyStorageAboutPage {
           .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
           .borderRadius(TOKEN_CARD_RADIUS)
         }
+        Button('导出崩溃日志', { buttonStyle: ButtonStyleMode.NORMAL })
+          .width('100%') .fontColor($r('sys.color.ohos_id_color_text_primary'))
+          .height(48)
+          .onClick(() => {
+            const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+            void exportCrashLogs(context).then((message: string) => {
+              this.showAboutDialog('崩溃日志', message);
+            }).catch(() => {
+              this.showAboutDialog('崩溃日志', '无法导出崩溃日志');
+            });
+          })
         Button('查看诊断日志', { buttonStyle: ButtonStyleMode.NORMAL })
           .width('100%') .fontColor($r('sys.color.ohos_id_color_text_primary'))
           .height(48)

@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.content.Intent
 import android.os.Bundle
 import android.os.Process
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -125,6 +126,8 @@ class LobbyActivity : ComponentActivity() {
 	private var openDemos by mutableIntStateOf(0)
 	private var demoImportError by mutableStateOf<String?>(null)
 	private var failedSession by mutableStateOf<Intent?>(null)
+	private var crashPending by mutableStateOf(false)
+	private var crashPromptShown = false
 	private var sessionStarting = false
 	private var frameMetrics: LobbyFrameMetrics? = null
 	private val clientSession = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -136,6 +139,7 @@ class LobbyActivity : ComponentActivity() {
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
+		CrashLogs.ensureLegacyStoragePermission(this)
 		handleAdminIntent(intent)
 		settingsStore = LobbySettingsStore(this)
 		friendsStore = FriendsStore(this)
@@ -158,7 +162,50 @@ class LobbyActivity : ComponentActivity() {
 					dismissButton = { TextButton(onClick = { failedSession = null }) { Text("返回大厅") } },
 				)
 			}
+			if(crashPending) {
+				AlertDialog(
+					onDismissRequest = {},
+					title = { Text("检测到上次崩溃") },
+					text = {
+						Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+							Text("应用上次异常退出，可能是崩溃导致的。")
+							Text("崩溃日志已自动保存到：")
+							Text("下载/DDNetMobile")
+							Text("请将该日志发送给开发者以便定位问题。")
+						}
+					},
+					confirmButton = { TextButton(onClick = { onCrashExportClick() }) { Text("分享日志") } },
+					dismissButton = { TextButton(onClick = { onCrashDismissClick() }) { Text("进入大厅") } },
+				)
+			}
 		}
+	}
+
+	override fun onResume() {
+		super.onResume()
+		if(crashPromptShown) return
+		window.decorView.postDelayed({
+			if(!crashPromptShown && !isFinishing && !isDestroyed && CrashLogs.hasPendingCrash(this)) {
+				crashPromptShown = true
+				crashPending = true
+			}
+		}, 800)
+	}
+
+	private fun onCrashExportClick() {
+		val shared = CrashLogs.shareLatestCrash(this)
+		CrashLogs.clearPendingCrash(this)
+		crashPending = false
+		crashPromptShown = false
+		if(!shared) {
+			Toast.makeText(this, "崩溃日志位于 下载/DDNetMobile", Toast.LENGTH_LONG).show()
+		}
+	}
+
+	private fun onCrashDismissClick() {
+		CrashLogs.clearPendingCrash(this)
+		crashPending = false
+		crashPromptShown = false
 	}
 
 	override fun onDestroy() {
