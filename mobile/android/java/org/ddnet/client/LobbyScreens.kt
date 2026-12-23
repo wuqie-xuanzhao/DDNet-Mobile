@@ -83,6 +83,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -137,6 +138,8 @@ internal fun ServersScreen(
 	refreshError: String?,
 	servers: List<ServerInfo>,
 	allServers: List<ServerInfo>,
+	countryOptions: List<LobbyCountryOption>,
+	modeOptions: List<String>,
 	populationSort: Boolean,
 	reverseSort: Boolean,
 	communities: Map<String, CommunityInfo>,
@@ -218,40 +221,6 @@ internal fun ServersScreen(
 		} ?: servers
 	}
 	val totals = remember(allServers) { allServers.sumOf { it.players } to allServers.sumOf { it.maxPlayers } }
-	val countryOptions = remember(allServers) {
-		val byLabel = linkedMapOf<String, MutableSet<String>>()
-		val counts = mutableMapOf<String, Int>()
-		val unknownCodes = linkedSetOf<String>()
-		var unknownCount = 0
-		for(server in allServers) {
-			val code = server.regionCode
-			if(code.isEmpty()) {
-				unknownCodes.add("__unknown__")
-				unknownCount++
-				continue
-			}
-			val label = server.regionLabel.ifEmpty { code.uppercase(Locale.ROOT) }
-			if(label == code.uppercase(Locale.ROOT)) {
-				unknownCodes.add(code)
-				unknownCount++
-				continue
-			}
-			byLabel.getOrPut(label) { mutableSetOf() }.add(code)
-			counts[label] = (counts[label] ?: 0) + 1
-		}
-		val options = byLabel.entries.map { (label, codes) -> Triple(label, codes.sorted().joinToString(","), counts[label] ?: 0) }
-			.sortedByDescending { it.third }
-			.map { it.first to it.second }
-		if(unknownCodes.isEmpty()) options else options + ("未知" to unknownCodes.joinToString(","))
-	}
-	val modeOptions = remember(allServers) {
-		val trimmed = allServers.map { it.gameType.trim() }.filter { it.isNotEmpty() }
-		val counts = trimmed.groupingBy { it.lowercase(Locale.ROOT) }.eachCount()
-		val display = trimmed.groupBy { it.lowercase(Locale.ROOT) }
-			.mapValues { (_, values) -> values.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: values.first() }
-		// 与原版一致只展示常用类型：按服务器数取前 8，避免上百种小众模式淹没筛选。
-		counts.entries.sortedByDescending { it.value }.take(8).mapNotNull { display[it.key] }
-	}
 	BackHandler(enabled = active && searching) { searching = false; onQueryChange("") }
 	LaunchedEffect(shortcuts) { listState.scrollToItem(0) }
 	LaunchedEffect(populationSort, sortByPing, reverseSort, selectedCommunity, selectedCountry, selectedMode, onlyNonEmpty) {
@@ -312,7 +281,7 @@ internal fun ServersScreen(
 					)
 				}
 				if(selectedCountry.isNotEmpty() && "country:$selectedCountry" !in pinnedKeys) {
-					val countryLabel = countryOptions.firstOrNull { it.second == selectedCountry }?.first ?: selectedCountry
+					val countryLabel = countryOptions.firstOrNull { it.codes == selectedCountry }?.label ?: selectedCountry
 					FilterChip(
 						selected = true,
 						onClick = { filtersOpen = true },
@@ -352,7 +321,7 @@ internal fun ServersScreen(
 						}
 						key.startsWith("country:") -> {
 							val codes = key.removePrefix("country:")
-							val label = countryOptions.firstOrNull { it.second == codes }?.first ?: codes
+							val label = countryOptions.firstOrNull { it.codes == codes }?.label ?: codes
 							val codeSet = codes.split(",").map { it.trim() }.filter { it.isNotEmpty() }
 							val currentSet = selectedCountry.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 							FilterChip(
@@ -608,7 +577,7 @@ private fun FilterPinIcon(pinned: Boolean, onToggle: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 private fun LazyListScope.countryFilterItems(
-	options: List<Pair<String, String>>,
+	options: List<LobbyCountryOption>,
 	selectedCsv: String,
 	pinnedKeys: Set<String>,
 	onTogglePin: (String) -> Unit,
@@ -627,8 +596,8 @@ private fun LazyListScope.countryFilterItems(
 				onClick = { onSelect("") },
 				label = { Text("全部") },
 			)
-			for((label, codesCsv) in options) {
-				val codes = codesCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+			for(option in options) {
+				val codes = option.codes.split(",").map { it.trim() }.filter { it.isNotEmpty() }
 				val isSelected = codes.all { it in selected }
 				FilterChip(
 					selected = isSelected,
@@ -637,8 +606,8 @@ private fun LazyListScope.countryFilterItems(
 						if(isSelected) codes.forEach { next.remove(it) } else codes.forEach { next.add(it) }
 						onSelect(next.sorted().joinToString(","))
 					},
-					label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-					trailingIcon = { FilterPinIcon(pinned = "country:$codesCsv" in pinnedKeys, onToggle = { onTogglePin("country:$codesCsv") }) },
+					label = { Text(option.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+					trailingIcon = { FilterPinIcon(pinned = "country:${option.codes}" in pinnedKeys, onToggle = { onTogglePin("country:${option.codes}") }) },
 				)
 			}
 		}
@@ -720,7 +689,7 @@ private fun ServerFilterSheet(
 	communities: List<CommunityInfo>,
 	allCount: Int,
 	allPlayers: Int,
-	countryOptions: List<Pair<String, String>>,
+	countryOptions: List<LobbyCountryOption>,
 	modeOptions: List<String>,
 	initialCountry: String,
 	initialMode: String,
@@ -954,9 +923,11 @@ private enum class FriendFilter(val label: String) {
 	Offline("离线"),
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun FriendsScreen(
+	refreshing: Boolean,
+	onRefresh: () -> Unit,
 	friendGroups: List<LobbyFriendGroupView>,
 	friendSearch: String,
 	onFriendSearchChange: (String) -> Unit,
@@ -986,6 +957,14 @@ fun FriendsScreen(
 	var confirmClear by rememberSaveable { mutableStateOf(false) }
 	var pendingRemove by remember { mutableStateOf<FriendEntry?>(null) }
 	var menuOpen by remember { mutableStateOf(false) }
+	var pullRefreshing by remember { mutableStateOf(false) }
+	val startRefresh = {
+		pullRefreshing = true
+		onRefresh()
+	}
+	LaunchedEffect(refreshing) {
+		if(!refreshing) pullRefreshing = false
+	}
 	val search = friendSearch
 	val filterName = friendFilterName
 	val filter = FriendFilter.valueOf(filterName)
@@ -1052,6 +1031,9 @@ fun FriendsScreen(
 	) {
 		val summary = if(presenceKnown) "$onlineCount 位在线" else "在线状态待同步"
 		ScreenHeader("好友", "${friends.size} 位好友 · $summary") {
+			IconButton(onClick = startRefresh, enabled = !refreshing) {
+				Icon(Icons.Filled.Refresh, contentDescription = "刷新好友状态")
+			}
 			IconButton(onClick = { adding = true }) {
 				Icon(Icons.Filled.Add, contentDescription = "添加好友")
 			}
@@ -1179,37 +1161,54 @@ fun FriendsScreen(
 				dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
 			)
 		}
+		PullToRefreshBox(
+			isRefreshing = pullRefreshing,
+			onRefresh = startRefresh,
+			modifier = Modifier.weight(1f).fillMaxWidth(),
+		) {
 		if(groupEntries.all { it.second.isEmpty() } && matches.isEmpty() && offlineMatch == null && profileSearching) {
-			Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-				LoadingState("正在查询玩家…")
+			LazyColumn(modifier = Modifier.fillMaxSize()) {
+				item {
+					Box(modifier = Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
+						LoadingState("正在查询玩家…")
+					}
+				}
 			}
 		} else if(friends.isEmpty() && query.isBlank()) {
-			Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-				Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-					EmptyState("还没有好友", "添加好友或从电脑端导入 CFG 文件。", Icons.Filled.Person)
-				}
-				Row(
-					modifier = Modifier
-						.align(Alignment.BottomCenter)
-						.padding(bottom = 32.dp),
-					horizontalArrangement = Arrangement.spacedBy(12.dp),
-				) {
-					OutlinedButton(onClick = onImport, enabled = !importing) {
-						Text(if(importing) "导入中…" else "导入 CFG")
+			LazyColumn(modifier = Modifier.fillMaxSize()) {
+				item {
+					Box(modifier = Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
+						Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+							EmptyState("还没有好友", "添加好友或从电脑端导入 CFG 文件。", Icons.Filled.Person)
+						}
+						Row(
+							modifier = Modifier
+								.align(Alignment.BottomCenter)
+								.padding(bottom = 32.dp),
+							horizontalArrangement = Arrangement.spacedBy(12.dp),
+						) {
+							OutlinedButton(onClick = onImport, enabled = !importing) {
+								Text(if(importing) "导入中…" else "导入 CFG")
+							}
+							Button(onClick = { adding = true }) { Text("添加好友") }
+						}
 					}
-					Button(onClick = { adding = true }) { Text("添加好友") }
 				}
 			}
 		} else if(groupEntries.all { it.second.isEmpty() } && matches.isEmpty() && offlineMatch == null) {
-			Box(modifier = Modifier.weight(1f)) {
-				if(officialLookupFailed || statsLookupFailed) ErrorState("部分玩家档案来源暂时不可用") { lookupAttempt++ }
-				else EmptyState("没有匹配的好友", "换个关键词或状态筛选试试", Icons.Filled.Search)
+			LazyColumn(modifier = Modifier.fillMaxSize()) {
+				item {
+					Box(modifier = Modifier.fillParentMaxSize()) {
+						if(officialLookupFailed || statsLookupFailed) ErrorState("部分玩家档案来源暂时不可用") { lookupAttempt++ }
+						else EmptyState("没有匹配的好友", "换个关键词或状态筛选试试", Icons.Filled.Search)
+					}
+				}
 			}
 		} else {
 			LazyColumn(
 				contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
 				verticalArrangement = Arrangement.spacedBy(10.dp),
-				modifier = Modifier.weight(1f),
+				modifier = Modifier.fillMaxSize(),
 			) {
 				if(matches.isNotEmpty()) {
 					item(key = "search-results") { LobbySectionHeader("在线玩家", matches.size) }
@@ -1295,6 +1294,7 @@ fun FriendsScreen(
 					}
 				}
 			}
+		}
 		}
 	}
 }

@@ -204,6 +204,110 @@ namespace
 		}
 	}
 
+	struct SCountryFilterOption
+	{
+		std::string m_Label;
+		std::set<std::string> m_Codes;
+		int m_Count = 0;
+	};
+
+	struct SModeFilterOption
+	{
+		std::string m_Display;
+		int m_Count = 0;
+		std::map<std::string, int> m_CaseCounts;
+	};
+
+	std::vector<SCountryFilterOption> BuildCountryFilterOptions(const QmServerListData *pData)
+	{
+		std::vector<SCountryFilterOption> Options;
+		std::map<std::string, size_t> IndexByLabel;
+		std::set<std::string> UnknownCodes;
+		if(pData != nullptr)
+		{
+			for(const QmServerListServer &Server : pData->m_Servers)
+			{
+				const std::string Code = qm_spectator_api::ServerRegionCode(Server.m_Info.location);
+				if(Code.empty())
+				{
+					UnknownCodes.insert("__unknown__");
+					continue;
+				}
+				if(!qm_spectator_api::ServerRegionKnown(Code))
+				{
+					UnknownCodes.insert(Code);
+					continue;
+				}
+				const std::string Label = qm_spectator_api::ServerRegionLabel(Code);
+				auto It = IndexByLabel.find(Label);
+				if(It == IndexByLabel.end())
+				{
+					It = IndexByLabel.emplace(Label, Options.size()).first;
+					Options.push_back({Label, {}, 0});
+				}
+				SCountryFilterOption &Option = Options[It->second];
+				Option.m_Codes.insert(Code);
+				Option.m_Count++;
+			}
+		}
+		std::stable_sort(Options.begin(), Options.end(), [](const SCountryFilterOption &Left, const SCountryFilterOption &Right) {
+			return Left.m_Count > Right.m_Count;
+		});
+		if(!UnknownCodes.empty())
+		{
+			Options.push_back({"未知", std::move(UnknownCodes), 0});
+		}
+		return Options;
+	}
+
+	std::vector<std::string> BuildModeFilterOptions(const QmServerListData *pData)
+	{
+		std::vector<SModeFilterOption> Options;
+		std::map<std::string, size_t> IndexByKey;
+		if(pData != nullptr)
+		{
+			for(const QmServerListServer &Server : pData->m_Servers)
+			{
+				const std::string Display = Trimmed(Server.m_Info.game_type);
+				if(Display.empty())
+				{
+					continue;
+				}
+				const std::string Key = LowerAscii(Display);
+				auto It = IndexByKey.find(Key);
+				if(It == IndexByKey.end())
+				{
+					It = IndexByKey.emplace(Key, Options.size()).first;
+					Options.push_back({Display, 0, {}});
+				}
+				SModeFilterOption &Option = Options[It->second];
+				Option.m_Count++;
+				Option.m_CaseCounts[Display]++;
+			}
+		}
+		for(SModeFilterOption &Option : Options)
+		{
+			int BestCount = -1;
+			for(const auto &Entry : Option.m_CaseCounts)
+			{
+				if(Entry.second > BestCount)
+				{
+					BestCount = Entry.second;
+					Option.m_Display = Entry.first;
+				}
+			}
+		}
+		std::stable_sort(Options.begin(), Options.end(), [](const SModeFilterOption &Left, const SModeFilterOption &Right) {
+			return Left.m_Count > Right.m_Count;
+		});
+		std::vector<std::string> Modes;
+		for(size_t Index = 0; Index < Options.size() && Index < 8; Index++)
+		{
+			Modes.push_back(Options[Index].m_Display);
+		}
+		return Modes;
+	}
+
 } // namespace
 
 namespace qm_spectator_api
@@ -646,7 +750,41 @@ namespace qm_spectator_api
 		Out.append(SortStale ? "true" : "false");
 		Out.append(",\"friend_online_count\":");
 		AppendUnsigned(&Out, OnlineCount);
-		Out.append(",\"servers\":[");
+		const std::vector<SCountryFilterOption> CountryOptions = BuildCountryFilterOptions(pData);
+		Out.append(",\"country_options\":[");
+		for(size_t OptionIndex = 0; OptionIndex < CountryOptions.size(); OptionIndex++)
+		{
+			const SCountryFilterOption &Option = CountryOptions[OptionIndex];
+			if(OptionIndex != 0)
+			{
+				Out.push_back(',');
+			}
+			Out.append("{\"label\":");
+			AppendStringField(&Out, Option.m_Label.c_str());
+			Out.append(",\"codes\":");
+			std::string Codes;
+			for(const std::string &Code : Option.m_Codes)
+			{
+				if(!Codes.empty())
+				{
+					Codes.push_back(',');
+				}
+				Codes.append(Code);
+			}
+			AppendStringField(&Out, Codes.c_str());
+			Out.push_back('}');
+		}
+		Out.append("],\"mode_options\":[");
+		const std::vector<std::string> ModeOptions = BuildModeFilterOptions(pData);
+		for(size_t OptionIndex = 0; OptionIndex < ModeOptions.size(); OptionIndex++)
+		{
+			if(OptionIndex != 0)
+			{
+				Out.push_back(',');
+			}
+			AppendStringField(&Out, ModeOptions[OptionIndex].c_str());
+		}
+		Out.append("],\"servers\":[");
 		for(size_t ServerIndex = 0; ServerIndex < Servers.size(); ServerIndex++)
 		{
 			const QmSpectatorServerInfo &Server = *Servers[ServerIndex];

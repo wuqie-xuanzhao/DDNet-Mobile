@@ -284,6 +284,13 @@ export interface LobbyView {
   servers: LobbyServer[];
   friendGroups: LobbyViewGroup[];
   friendOnlineCount: number;
+  countryOptions: CountryFilterOption[];
+  modeOptions: string[];
+}
+
+interface AbiCountryFilterOption {
+  label?: string;
+  codes?: string;
 }
 
 interface AbiViewFriendServer {
@@ -317,6 +324,8 @@ interface AbiView {
   servers?: AbiServer[];
   friend_groups?: AbiViewGroup[];
   friend_online_count?: number;
+  country_options?: AbiCountryFilterOption[];
+  mode_options?: string[];
 }
 
 export function parseLobbyView(raw: string): LobbyView {
@@ -376,12 +385,29 @@ export function parseLobbyView(raw: string): LobbyView {
     }
     friendGroups.push({ key, friends });
   }
+  const countryOptions: CountryFilterOption[] = [];
+  for (const entry of view.country_options ?? []) {
+    const label = typeof entry.label === 'string' ? entry.label.trim() : '';
+    const codes = typeof entry.codes === 'string' ? entry.codes.trim() : '';
+    if (label.length > 0 && codes.length > 0) {
+      countryOptions.push({ label, codes });
+    }
+  }
+  const modeOptions: string[] = [];
+  for (const entry of view.mode_options ?? []) {
+    const mode = typeof entry === 'string' ? entry.trim() : '';
+    if (mode.length > 0) {
+      modeOptions.push(mode);
+    }
+  }
   return {
     revision: typeof view.revision === 'number' ? view.revision : -1,
     loading: view.loading === true,
     servers,
     friendGroups,
-    friendOnlineCount: typeof view.friend_online_count === 'number' ? view.friend_online_count : 0
+    friendOnlineCount: typeof view.friend_online_count === 'number' ? view.friend_online_count : 0,
+    countryOptions,
+    modeOptions
   };
 }
 

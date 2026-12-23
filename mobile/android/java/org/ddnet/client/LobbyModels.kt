@@ -111,11 +111,19 @@ data class LobbyFriendGroupView(
 )
 
 @Immutable
+data class LobbyCountryOption(
+	val label: String,
+	val codes: String,
+)
+
+@Immutable
 data class LobbyView(
 	val servers: List<ServerInfo>,
 	val friendGroups: List<LobbyFriendGroupView>,
 	val friendOnlineCount: Int,
 	val pingSortStale: Boolean = false,
+	val countryOptions: List<LobbyCountryOption> = emptyList(),
+	val modeOptions: List<String> = emptyList(),
 )
 
 sealed interface LobbyState {
@@ -313,11 +321,31 @@ object LobbyRepository {
 		}
 		groups += LobbyFriendGroupView(key, Collections.unmodifiableList(friends))
 	}
+	val countryOptions = ArrayList<LobbyCountryOption>()
+	val countryArray = root.optJSONArray("country_options") ?: JSONArray()
+	for(i in 0 until countryArray.length()) {
+		val item = countryArray.optJSONObject(i) ?: continue
+		val label = item.optString("label").trim()
+		val codes = item.optString("codes").trim()
+		if(label.isNotEmpty() && codes.isNotEmpty()) {
+			countryOptions += LobbyCountryOption(label, codes)
+		}
+	}
+	val modeOptions = ArrayList<String>()
+	val modeArray = root.optJSONArray("mode_options") ?: JSONArray()
+	for(i in 0 until modeArray.length()) {
+		val mode = modeArray.optString(i).trim()
+		if(mode.isNotEmpty()) {
+			modeOptions += mode
+		}
+	}
 	return LobbyView(
 		servers = snapshot.servers,
 		friendGroups = Collections.unmodifiableList(groups),
 		friendOnlineCount = root.optInt("friend_online_count", 0).coerceAtLeast(0),
 		pingSortStale = root.optBoolean("ping_sort_stale", false),
+		countryOptions = Collections.unmodifiableList(countryOptions),
+		modeOptions = Collections.unmodifiableList(modeOptions),
 	)
 }
 

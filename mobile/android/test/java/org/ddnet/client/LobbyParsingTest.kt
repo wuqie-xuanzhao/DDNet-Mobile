@@ -112,6 +112,8 @@ class LobbyParsingTest {
 		val viewJson = """
 			{
 				"revision": 3, "loading": false, "friend_online_count": 3,
+				"country_options": [{"label": "欧洲", "codes": "de,fr"}, {"label": "未知", "codes": "__unknown__"}],
+				"mode_options": ["DDraceNetwork", "Gores"],
 				"servers": [
 					{"address": "10.0.0.1:8303", "connect_address": "tw-0.6+udp://10.0.0.1:8303",
 					 "name": "DDNet Test", "map": "TestMap", "game_type": "DDraceNetwork",
@@ -142,6 +144,8 @@ class LobbyParsingTest {
 		assertEquals("新手 ★☆☆☆☆", view.servers[0].mapDifficultyLabel)
 		assertEquals(0, view.servers[0].clients.size)
 		assertEquals(3, view.friendOnlineCount)
+		assertEquals(listOf("欧洲" to "de,fr", "未知" to "__unknown__"), view.countryOptions.map { it.label to it.codes })
+		assertEquals(listOf("DDraceNetwork", "Gores"), view.modeOptions)
 		assertEquals(listOf("pinned", "online", "offline"), view.friendGroups.map { it.key })
 		val alice = view.friendGroups[0].friends.single()
 		assertEquals("alice", alice.name)

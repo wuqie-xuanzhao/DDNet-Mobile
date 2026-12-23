@@ -37,6 +37,8 @@ interface LobbyRevisionValue {
 @Component
 struct Index {
   @State private servers: LobbyServer[] = [];
+  @State private countryOptions: CountryFilterOption[] = [];
+  @State private modeOptions: string[] = [];
   @State private communities: LobbyCommunity[] = [];
   @State private communityIndex: number = 0;
   @State private sortByPing: boolean = false;
@@ -143,6 +145,7 @@ struct Index {
   private loadingProfiles: boolean = false;
   private profilePending: boolean = false;
   private active: boolean = false;
+  private friendRefreshGeneration: number = 0;
   private lastViewKey: string = '';
   private friendPlayerController: FriendPlayerController = new FriendPlayerController();
 
@@ -273,6 +276,7 @@ struct Index {
 
   aboutToDisappear(): void {
     this.active = false;
+    this.stopFriendRefresh();
     this.friendPlayerController.cancel();
     this.unregisterDisplayRefresh();
     this.unregisterWindowSize();
@@ -288,6 +292,11 @@ struct Index {
       this.refreshDemos();
     } catch {
       this.notify('无法读取回放库');
+    }
+    if (this.tab === 1) {
+      this.startFriendRefresh();
+    } else if (!this.busy) {
+      void this.refreshServers();
     }
     this.tryResumePendingGameRetry();
   }
@@ -331,6 +340,7 @@ struct Index {
 
   onPageHide(): void {
     this.active = false;
+    this.stopFriendRefresh();
     this.unregisterDisplayRefresh();
   }
 
@@ -556,56 +566,6 @@ struct Index {
     }
   }
 
-  private countryOptions(): CountryFilterOption[] {
-    const byLabel = new Map<string, Set<string>>();
-    const counts = new Map<string, number>();
-    const unknownCodes = new Set<string>();
-    for (const server of this.servers) {
-      const code = server.regionCode;
-      if (code.length === 0) {
-        unknownCodes.add('__unknown__');
-        continue;
-      }
-      const label = server.regionLabel.length > 0 ? server.regionLabel : code.toUpperCase();
-      if (label === code.toUpperCase()) {
-        unknownCodes.add(code);
-        continue;
-      }
-      let set = byLabel.get(label);
-      if (set === undefined) {
-        set = new Set<string>();
-        byLabel.set(label, set);
-      }
-      set.add(code);
-      counts.set(label, (counts.get(label) ?? 0) + 1);
-    }
-    const options: CountryFilterOption[] = Array.from(byLabel.entries()).map(
-      (entry: [string, Set<string>]): CountryFilterOption => ({
-        label: entry[0],
-        codes: Array.from(entry[1]).sort().join(',')
-      })).sort((a: CountryFilterOption, b: CountryFilterOption) =>
-      (counts.get(b.label) ?? 0) - (counts.get(a.label) ?? 0));
-    if (unknownCodes.size > 0) {
-      options.push({ label: '未知', codes: Array.from(unknownCodes).join(',') });
-    }
-    return options;
-  }
-
-  private modeOptions(): string[] {
-    const counts = new Map<string, number>();
-    const display = new Map<string, string>();
-    for (const server of this.servers) {
-      const trimmed = server.mode.trim();
-      if (trimmed.length === 0) {
-        continue;
-      }
-      const key = trimmed.toLowerCase();
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-      display.set(key, trimmed);
-    }
-    return Array.from(counts.entries()) .sort((a: [string, number], b: [string, number]) => b[1] - a[1]) .slice(0, 8) .map((entry: [string, number]) => display.get(entry[0]) ?? entry[0]);
-  }
-
   private pinnedChips(): PinnedChip[] {
     const chips: PinnedChip[] = [];
     const countrySelected = new Set<string>(this.serverCountry.split(',').map((code: string) => code.trim()).filter((code: string) => code.length > 0));
@@ -619,7 +579,7 @@ struct Index {
         }
       } else if (key.startsWith('country:')) {
         const codes = key.substring('country:'.length);
-        const label = this.countryOptions().find((option: CountryFilterOption) => option.codes === codes)?.label ?? codes;
+        const label = this.countryOptions.find((option: CountryFilterOption) => option.codes === codes)?.label ?? codes;
         chips.push({ key, label, selected: codes.split(',').every((code: string) => countrySelected.has(code.trim())) });
       } else if (key.startsWith('mode:')) {
         const type = key.substring('mode:'.length);
@@ -679,6 +639,41 @@ struct Index {
         this.notify('无法读取回放库');
       }
     }
+    if (index === 1) {
+      this.startFriendRefresh();
+    } else {
+      this.stopFriendRefresh();
+    }
+  }
+
+  private startFriendRefresh(): void {
+    const generation = ++this.friendRefreshGeneration;
+    if (!this.busy) {
+      void this.refreshServers();
+    }
+    void (async () => {
+      let nextAt = Date.now() + 60000;
+      while (this.active && this.tab === 1 && generation === this.friendRefreshGeneration) {
+        const wait = nextAt - Date.now();
+        if (wait > 0) {
+          await new Promise<void>((resolve: () => void) => setTimeout(resolve, wait));
+        }
+        if (!this.active || this.tab !== 1 || generation !== this.friendRefreshGeneration) {
+          break;
+        }
+        nextAt += 60000;
+        if (nextAt < Date.now()) {
+          nextAt = Date.now() + 60000;
+        }
+        if (!this.busy) {
+          void this.refreshServers();
+        }
+      }
+    })();
+  }
+
+  private stopFriendRefresh(): void {
+    this.friendRefreshGeneration++;
   }
 
   private async refreshServers(): Promise<void> {
@@ -747,6 +742,8 @@ struct Index {
       }
       this.displayedServers = view.servers;
       this.friendGroups = view.friendGroups;
+      this.countryOptions = view.countryOptions;
+      this.modeOptions = view.modeOptions;
       const addresses = new Map<string, string[]>();
       for (const group of view.friendGroups) {
         for (const friend of group.friends) {
@@ -1165,8 +1162,8 @@ struct Index {
       loaded: this.loaded,
       columnsTemplate: this.serverColumns(),
       pinnedChips: this.pinnedChips(),
-      countryOptions: this.countryOptions(),
-      modeOptions: this.modeOptions(),
+      countryOptions: this.countryOptions,
+      modeOptions: this.modeOptions,
       selectedCountry: this.serverCountry,
       selectedMode: this.serverMode,
       contentPadding: this.contentPadding(),
@@ -1304,6 +1301,7 @@ struct Index {
       friendPresence: $friendPresence,
       importing: this.importing,
       loaded: this.loaded,
+      refreshing: this.busy,
       friends: this.friends,
       friendGroups: this.friendGroups,
       friendProfiles: this.friendProfiles,
@@ -1329,6 +1327,9 @@ struct Index {
         confirmClearFriends(this.friends.length, () => {
           void this.saveFriends([]);
         });
+      },
+      onRefresh: () => {
+        void this.refreshServers();
       },
       onRetryProfiles: () => {
         this.retryProfiles();

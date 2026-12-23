@@ -431,6 +431,9 @@ struct FriendList: View {
     @Environment(\.lobbyAccent) private var lobbyAccent
     let servers: [Server]
     let directoryLoaded: Bool
+    let directoryGeneration: Int
+    let loading: Bool
+    let onRefresh: () async -> Void
     @AppStorage("pingCacheRevision") private var pingCacheRevision = 0
     @AppStorage("friends") private var saved = ""
     @AppStorage("pinnedFriends") private var savedPins = ""
@@ -529,7 +532,7 @@ struct FriendList: View {
             await loadLastSeen(for: friends.filter { !onlineNames.contains($0.lowercased()) })
             refreshView()
         }
-        .task(id: saved + "|" + savedPins + "|" + String(directoryFingerprint)) {
+        .task(id: saved + "|" + savedPins + "|" + String(directoryGeneration) + "|" + String(directoryFingerprint)) {
             refreshView()
         }
         .task(id: [String(pingCacheRevision)] + addresses) {
@@ -551,7 +554,15 @@ struct FriendList: View {
         }
         .navigationTitle("好友")
         .searchable(text: $search, prompt: "玩家名")
+        .refreshable { await onRefresh() }
         .toolbar {
+            Button {
+                Task { await onRefresh() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .disabled(loading)
+            .accessibilityLabel("刷新好友状态")
             Button("导入好友", systemImage: "square.and.arrow.down") {
                 importing = true
             }
@@ -796,10 +807,8 @@ struct FriendList: View {
 struct ServerBrowser: View {
     @EnvironmentObject private var session: LobbySession
     @Environment(\.lobbyAccent) private var lobbyAccent
-    @Binding var servers: [Server]
-    @State private var error = false
-    @State private var loading = false
-    @Binding var loaded: Bool
+    @ObservedObject var directory: LobbyDirectoryModel
+    let onReload: () async -> Void
     @AppStorage("occupiedOnly") private var occupiedOnly = true
     @AppStorage("sortByPing") private var sortByPing = false
     @AppStorage("serverSortMode") private var sortModeRaw = ""
@@ -818,12 +827,18 @@ struct ServerBrowser: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Binding var community: String
     @Binding var search: String
-    @Binding var communities: [CommunitySummary]
     @State private var displayed: [Server] = []
-    @State private var lastServerRevision: UInt64?
     @State private var lastViewRevision: UInt64?
     @State private var lastPingRevision: UInt64 = 0
     @State private var lastViewFingerprint = ""
+    @State private var countryOptions: [CountryOption] = []
+    @State private var modeOptions: [String] = []
+
+    private var servers: [Server] { directory.servers }
+    private var communities: [CommunitySummary] { directory.communities }
+    private var loaded: Bool { directory.loaded }
+    private var loading: Bool { directory.loading }
+    private var error: Bool { directory.error }
 
     private var viewFingerprint: String {
         [search, community, serverCountry, serverMode, String(occupiedOnly), effectiveSortMode, String(sortReverse), String(pingCacheRevision)].joined(separator: "|")
@@ -869,6 +884,8 @@ struct ServerBrowser: View {
         }
         if let view = fetchLobbyView() {
             displayed = lobbyViewServers(view)
+            countryOptions = view.countryOptions ?? []
+            modeOptions = view.modeOptions ?? []
             lastViewRevision = view.revision
             if let current = lobbyFullRevision() {
                 lastPingRevision = current.pingRevision
@@ -936,45 +953,6 @@ struct ServerBrowser: View {
             keys.append(key)
         }
         pinnedCsv = keys.joined(separator: "\n")
-    }
-
-    private var countryOptions: [CountryOption] {
-        var byLabel: [String: Set<String>] = [:]
-        var counts: [String: Int] = [:]
-        var unknownCodes = Set<String>()
-        for server in servers {
-            let code = server.regionCode
-            if code.isEmpty {
-                unknownCodes.insert("__unknown__")
-                continue
-            }
-            let label = server.regionLabel.isEmpty ? code.uppercased() : server.regionLabel
-            if label == code.uppercased() {
-                unknownCodes.insert(code)
-                continue
-            }
-            byLabel[label, default: []].insert(code)
-            counts[label, default: 0] += 1
-        }
-        var options = byLabel.map { CountryOption(label: $0.key, codes: $0.value.sorted().joined(separator: ",")) }
-            .sorted { (counts[$0.label] ?? 0) > (counts[$1.label] ?? 0) }
-        if !unknownCodes.isEmpty {
-            options.append(CountryOption(label: "未知", codes: unknownCodes.sorted().joined(separator: ",")))
-        }
-        return options
-    }
-
-    private var modeOptions: [String] {
-        var counts: [String: Int] = [:]
-        var display: [String: String] = [:]
-        for server in servers {
-            let trimmed = server.mode.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty { continue }
-            let key = trimmed.lowercased()
-            counts[key, default: 0] += 1
-            display[key] = trimmed
-        }
-        return counts.sorted { $0.value > $1.value }.prefix(8).compactMap { display[$0.key] }
     }
 
     private func toggleCountryCodes(_ codesCsv: String) {
@@ -1159,7 +1137,7 @@ struct ServerBrowser: View {
                     } description: {
                         Text("无法获取服务器列表。")
                     } actions: {
-                        Button("重试") { Task { await reload() } }
+                        Button("重试") { Task { await onReload() } }
                     }
                 } else {
                     ContentUnavailableView("没有匹配的服务器", systemImage: "magnifyingglass")
@@ -1233,8 +1211,8 @@ struct ServerBrowser: View {
             )
             .presentationDetents([.medium, .large])
         }
-        .refreshable { await reload() }
-        .task { if !loaded { await reload() } }
+        .refreshable { await onReload() }
+        .task(id: directory.generation) { refreshView() }
         .task(id: [String(pingCacheRevision)] + addresses) {
             if !addresses.isEmpty { setLobbyPingTargets(addresses) }
             while !Task.isCancelled {
@@ -1286,80 +1264,6 @@ struct ServerBrowser: View {
             }
             .navigationTitle(server.name)
             .navigationBarTitleDisplayMode(.inline)
-        }
-    }
-
-    @MainActor
-    private func applySnapshot(_ data: Data) -> Bool {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        guard let entries = try? decoder.decode(LobbySnapshot.self, from: data), !entries.loading else {
-            return false
-        }
-        communities = (entries.communities ?? []).map {
-            CommunitySummary(id: $0.id, name: $0.name, servers: $0.servers, players: $0.players)
-        }
-        servers = (entries.servers ?? []).compactMap { entry in
-            let connect = entry.connectAddress.isEmpty ? entry.address : entry.connectAddress
-            guard !entry.name.isEmpty, !entry.address.isEmpty else { return nil }
-            return Server(id: connect, name: entry.name, map: entry.map,
-                          mode: entry.gameType, players: max(0, entry.players),
-                          capacity: max(0, entry.maxPlayers),
-                          clients: (entry.clients ?? []).compactMap { player in
-                              guard !player.name.isEmpty else { return nil }
-                              return ServerClient(name: player.name, clan: player.clan,
-                                                  skinName: player.skin ?? "",
-                                                  colorBody: player.colorBody,
-                                                  colorFeet: player.colorFeet)
-                          }, community: entry.community.isEmpty ? "other" : entry.community,
-                          pingAddress: entry.address,
-                          flags: entry.flags ?? 0, location: entry.location ?? "",
-                          mapDifficulty: entry.mapDifficulty ?? "",
-                          displayName: ((entry.displayName ?? "").isEmpty ? entry.name : (entry.displayName ?? entry.name)),
-                          regionCode: entry.regionCode ?? "",
-                          regionLabel: entry.regionLabel ?? "")
-        }
-        guard !servers.isEmpty else { return false }
-        if !community.isEmpty && !servers.contains(where: { $0.community == community }) { community = "" }
-        error = false
-        loaded = true
-        refreshView()
-        return true
-    }
-
-    @MainActor
-    private func reload() async {
-        if !loaded, let cachedData = try? lobbySnapshotData() {
-            _ = applySnapshot(cachedData)
-        }
-        guard !loading, DDNetLobbyServerRefresh() == 0 else { return }
-        loading = true
-        defer { loading = false }
-        do {
-            let deadline = Date().addingTimeInterval(30)
-            while Date() < deadline {
-                let data = try lobbySnapshotData()
-                let decoder = JSONDecoder()
-                decoder.keyDecodingStrategy = .convertFromSnakeCase
-                let entries = try decoder.decode(LobbySnapshot.self, from: data)
-                // Revision short-circuit: still exit polling on loading, but
-                // skip rebuilding the list when the data revision is unchanged.
-                if let revision = entries.revision, revision == lastServerRevision, !servers.isEmpty {
-                    loaded = true
-                    error = false
-                    return
-                }
-                lastServerRevision = entries.revision
-                guard !entries.loading else {
-                    try await Task.sleep(nanoseconds: 150_000_000)
-                    continue
-                }
-                guard applySnapshot(data) else { throw URLError(.zeroByteResource) }
-                return
-            }
-            throw URLError(.timedOut)
-        } catch {
-            if !Task.isCancelled { self.error = true }
         }
     }
 }

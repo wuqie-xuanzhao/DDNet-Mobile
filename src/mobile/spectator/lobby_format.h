@@ -11,6 +11,8 @@ namespace qm_spectator_api
 	std::string ServerRegionCode(const char *pLocation);
 	// Chinese display label for a region code, or its uppercase code when unknown.
 	std::string ServerRegionLabel(const std::string &Code);
+	// True when the region code has a canonical label in the shared table.
+	bool ServerRegionKnown(const std::string &Code);
 	// Canonical "tw-0.6+udp://host:port" / "tw-0.7+udp://host:port"; empty when invalid.
 	std::string NormalizeBookmarkAddress(const char *pInput);
 } // namespace qm_spectator_api

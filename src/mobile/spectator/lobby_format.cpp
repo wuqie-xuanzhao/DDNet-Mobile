@@ -356,6 +356,12 @@ std::string qm_spectator_api::ServerRegionLabel(const std::string &Code)
 	return Upper;
 }
 
+bool qm_spectator_api::ServerRegionKnown(const std::string &Code)
+{
+	const auto &Labels = RegionLabels();
+	return Labels.find(Code) != Labels.end();
+}
+
 std::string qm_spectator_api::NormalizeBookmarkAddress(const char *pInput)
 {
 	if(pInput == nullptr)

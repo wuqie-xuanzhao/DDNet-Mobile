@@ -101,6 +101,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -349,6 +350,7 @@ private fun LobbyApp(
 	var state by remember { mutableStateOf<LobbyState>(LobbyState.Loading) }
 	var refreshing by remember { mutableStateOf(false) }
 	var refreshError by remember { mutableStateOf<String?>(null) }
+	var firstResume by remember { mutableStateOf(true) }
 	var syncedPingRevision by remember { mutableStateOf(0L) }
 	var coldWaveSettled by remember { mutableStateOf(false) }
 	val pings = remember { mutableStateMapOf<String, Int?>() }
@@ -592,6 +594,12 @@ LaunchedEffect(snapshot) {
 		}
 	}
 	val lifecycle = LocalLifecycleOwner.current.lifecycle
+	LaunchedEffect(lifecycle) {
+		lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+			if(firstResume) firstResume = false else if(!refreshing) reloadToken++
+			awaitCancellation()
+		}
+	}
 	LaunchedEffect(currentTab, lifecycle) {
 		if(currentTab != LobbyTab.Servers && currentTab != LobbyTab.Friends) return@LaunchedEffect
 		lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -630,8 +638,8 @@ LaunchedEffect(snapshot) {
 		if(currentTab != LobbyTab.Friends) return@LaunchedEffect
 		lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
 			while(true) {
-				delay(60_000)
 				if(!refreshing) reloadToken++
+				delay(60_000)
 			}
 		}
 	}
@@ -760,6 +768,8 @@ LaunchedEffect(snapshot) {
 					refreshError = refreshError,
 					servers = lobbyView?.servers.orEmpty(),
 					allServers = snapshot?.servers.orEmpty(),
+					countryOptions = lobbyView?.countryOptions.orEmpty(),
+					modeOptions = lobbyView?.modeOptions.orEmpty(),
 					populationSort = populationSort,
 					reverseSort = reverseSort,
 					communities = communitiesById,
@@ -813,6 +823,10 @@ LaunchedEffect(snapshot) {
 				)
 
 				LobbyTab.Friends -> FriendsScreen(
+					refreshing = refreshing,
+					onRefresh = {
+						if(!refreshing) reloadToken++
+					},
 					friends = friends,
 					importing = importing,
 					importResult = importResult,

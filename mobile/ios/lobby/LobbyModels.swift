@@ -266,6 +266,7 @@ final class LobbySession: ObservableObject {
     @Published var error: String?
     @Published var abiMismatch = false
     @Published private(set) var demoRevision = 0
+    @Published private(set) var spectatorRevision = 0
     @Published private(set) var canRetry = false
     private var pending = false
     private var lastRequest: LobbyStartRequest?
@@ -371,6 +372,9 @@ final class LobbySession: ObservableObject {
         timedOut = false
         pending = false
         demoRevision += 1
+        if let request = lastRequest, request.demo == nil {
+            spectatorRevision += 1
+        }
         if wasTimedOut {
             self.error = "连接或加载已停滞 15 秒。请检查网络后重试。"
             canRetry = lastRequest != nil
@@ -381,11 +385,93 @@ final class LobbySession: ObservableObject {
     }
 }
 
-struct CommunitySummary: Identifiable {
+struct CommunitySummary: Identifiable, Equatable {
     let id: String
     let name: String
     let servers: Int
     let players: Int
+}
+
+@MainActor
+final class LobbyDirectoryModel: ObservableObject {
+    @Published private(set) var servers: [Server] = []
+    @Published private(set) var communities: [CommunitySummary] = []
+    @Published private(set) var loaded = false
+    @Published private(set) var loading = false
+    @Published private(set) var error = false
+    @Published private(set) var generation = 0
+    private var lastServerRevision: UInt64?
+
+    func reload() async {
+        if !loaded, let cachedData = try? lobbySnapshotData() {
+            _ = apply(cachedData)
+        }
+        guard !loading, DDNetLobbyServerRefresh() == 0 else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let deadline = Date().addingTimeInterval(30)
+            while Date() < deadline {
+                let data = try lobbySnapshotData()
+                let decoder = JSONDecoder()
+                decoder.keyDecodingStrategy = .convertFromSnakeCase
+                let entries = try decoder.decode(LobbySnapshot.self, from: data)
+                guard !entries.loading else {
+                    try await Task.sleep(nanoseconds: 150_000_000)
+                    continue
+                }
+                if let revision = entries.revision, revision == lastServerRevision, !servers.isEmpty {
+                    loaded = true
+                    error = false
+                    generation += 1
+                    return
+                }
+                lastServerRevision = entries.revision
+                guard apply(data) else { throw URLError(.zeroByteResource) }
+                return
+            }
+            throw URLError(.timedOut)
+        } catch {
+            if !Task.isCancelled { self.error = true }
+        }
+    }
+
+    @MainActor
+    private func apply(_ data: Data) -> Bool {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let entries = try? decoder.decode(LobbySnapshot.self, from: data), !entries.loading else {
+            return false
+        }
+        communities = (entries.communities ?? []).map {
+            CommunitySummary(id: $0.id, name: $0.name, servers: $0.servers, players: $0.players)
+        }
+        servers = (entries.servers ?? []).compactMap { entry in
+            let connect = entry.connectAddress.isEmpty ? entry.address : entry.connectAddress
+            guard !entry.name.isEmpty, !entry.address.isEmpty else { return nil }
+            return Server(id: connect, name: entry.name, map: entry.map,
+                          mode: entry.gameType, players: max(0, entry.players),
+                          capacity: max(0, entry.maxPlayers),
+                          clients: (entry.clients ?? []).compactMap { player in
+                              guard !player.name.isEmpty else { return nil }
+                              return ServerClient(name: player.name, clan: player.clan,
+                                                  skinName: player.skin ?? "",
+                                                  colorBody: player.colorBody,
+                                                  colorFeet: player.colorFeet)
+                          }, community: entry.community.isEmpty ? "other" : entry.community,
+                          pingAddress: entry.address,
+                          flags: entry.flags ?? 0, location: entry.location ?? "",
+                          mapDifficulty: entry.mapDifficulty ?? "",
+                          displayName: ((entry.displayName ?? "").isEmpty ? entry.name : (entry.displayName ?? entry.name)),
+                          regionCode: entry.regionCode ?? "",
+                          regionLabel: entry.regionLabel ?? "")
+        }
+        guard !servers.isEmpty else { return false }
+        error = false
+        loaded = true
+        generation += 1
+        return true
+    }
 }
 
 struct LobbySnapshot: Decodable {
@@ -498,7 +584,7 @@ func shortcutServers(_ bookmarks: [ServerBookmark], _ servers: [Server]) -> [Ser
     }
 }
 
-struct CountryOption: Identifiable {
+struct CountryOption: Identifiable, Decodable {
     let label: String
     let codes: String
     var id: String { codes }
@@ -542,6 +628,8 @@ struct LobbyView: Decodable {
     let servers: [LobbyServer]?
     let friendGroups: [LobbyFriendGroup]?
     let friendOnlineCount: Int?
+    let countryOptions: [CountryOption]?
+    let modeOptions: [String]?
 }
 
 func lobbyServerRevision() -> (revision: UInt64, loading: Bool)? {

@@ -631,6 +631,8 @@ TEST(MobileSpectator, LobbyViewCountryAndModeFilter)
 	const std::string View = qm_spectator_api::BuildLobbyViewJson(pData.get(), {}, false, 1, Query);
 	EXPECT_NE(View.find("\"name\":\"Beta\""), std::string::npos);
 	EXPECT_EQ(View.find("\"name\":\"Alpha\""), std::string::npos);
+	EXPECT_NE(View.find("\"country_options\":[{\"label\":\"德国\",\"codes\":\"de\"},{\"label\":\"中国\",\"codes\":\"cn\"},{\"label\":\"未知\",\"codes\":\"__unknown__\"}]"), std::string::npos);
+	EXPECT_NE(View.find("\"mode_options\":[\"DDraceNetwork\",\"Gores\"]"), std::string::npos);
 }
 
 TEST(MobileSpectator, LobbyViewFriendGroupsFollowCanonicalRules)

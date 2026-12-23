@@ -221,26 +221,27 @@ struct LobbyTabs: View {
     private enum Tab { case servers, friends, demos, admin, settings }
 
     @EnvironmentObject private var session: LobbySession
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var directory = LobbyDirectoryModel()
     @State private var selectedTab = Tab.servers
-    @State private var servers: [Server] = []
-    @State private var directoryLoaded = false
     @State private var selectedCommunity = ""
     @State private var serverSearch = ""
-    @State private var communitySummaries: [CommunitySummary] = []
 
     var body: some View {
         // 与 Android 信息架构一致：服务器/好友/回放/管理/设置五页；
         // 社区筛选收进服务器页筛选面板，不再单设一页。
         TabView(selection: $selectedTab) {
             NavigationStack {
-                ServerBrowser(servers: $servers, loaded: $directoryLoaded, community: $selectedCommunity,
-                              search: $serverSearch, communities: $communitySummaries)
+                ServerBrowser(directory: directory, onReload: { await reloadDirectory() },
+                              community: $selectedCommunity, search: $serverSearch)
             }
             .tabItem { Label("服务器", systemImage: "server.rack") }
             .tag(Tab.servers)
 
             NavigationStack {
-                FriendList(servers: servers, directoryLoaded: directoryLoaded)
+                FriendList(servers: directory.servers, directoryLoaded: directory.loaded,
+                           directoryGeneration: directory.generation, loading: directory.loading,
+                           onRefresh: { await reloadDirectory() })
             }
                 .tabItem { Label("好友", systemImage: "person.2") }
                 .tag(Tab.friends)
@@ -270,6 +271,41 @@ struct LobbyTabs: View {
             default: break
             }
         }
+        .task {
+            if !directory.loaded { await reloadDirectory() }
+        }
+        .task(id: friendsVisible) {
+            guard friendsVisible else { return }
+            while !Task.isCancelled {
+                let tick = Date()
+                await reloadDirectory()
+                let remaining = 60 - Date().timeIntervalSince(tick)
+                if remaining > 0 {
+                    try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+                }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, selectedTab != .friends else { return }
+            Task { await reloadDirectory() }
+        }
+        .onChange(of: session.spectatorRevision) { _, _ in
+            Task { await reloadDirectory() }
+        }
+        .onChange(of: directory.communities) { _, communities in
+            if !selectedCommunity.isEmpty && !communities.contains(where: { $0.id == selectedCommunity }) {
+                selectedCommunity = ""
+            }
+        }
+    }
+
+    private var friendsVisible: Bool {
+        selectedTab == .friends && scenePhase == .active
+    }
+
+    @MainActor
+    private func reloadDirectory() async {
+        await directory.reload()
     }
 }
 

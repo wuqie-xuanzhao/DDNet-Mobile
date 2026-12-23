@@ -15,6 +15,8 @@ export struct LobbyFriendPage {
   @Link friendPresence: number;
   @Prop importing: boolean = false;
   @Prop loaded: boolean = false;
+  @Prop @Watch('onRefreshingChanged') refreshing: boolean = false;
+  @State private pullRefreshing: boolean = false;
   @Prop friends: string[] = [];
   @Prop friendGroups: LobbyViewGroup[] = [];
   @Prop friendProfiles: FriendProfile[] = [];
@@ -34,6 +36,8 @@ export struct LobbyFriendPage {
   };
   onClearFriends: () => void = () => {
   };
+  onRefresh: () => void = () => {
+  };
   onRetryProfiles: () => void = () => {
   };
   onJoin: (address: string, followName: string) => void = () => {
@@ -51,6 +55,17 @@ export struct LobbyFriendPage {
   onCopyPlayerName: (name: string) => void = () => {
   };
 
+  private onRefreshingChanged(): void {
+    if (!this.refreshing) {
+      this.pullRefreshing = false;
+    }
+  }
+
+  private startRefresh(): void {
+    this.pullRefreshing = true;
+    this.onRefresh();
+  }
+
   @Builder
   private empty(message: string, symbol: Resource = $r('sys.symbol.magnifyingglass')) {
     Column({ space: 10 }) {
@@ -60,7 +75,7 @@ export struct LobbyFriendPage {
       Text(message).fontSize(15).fontColor($r('sys.color.ohos_id_color_text_secondary'))
     }
     .width('100%')
-    .layoutWeight(1)
+    .height('100%')
     .justifyContent(FlexAlign.Center)
   }
 
@@ -237,6 +252,16 @@ export struct LobbyFriendPage {
           .backgroundColor($r('sys.color.ohos_id_color_card_bg'))
           .onChange((value: string) => { this.friendQuery = value; this.onQueryChanged(); })
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.NORMAL }) {
+          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+            .fontSize(20)
+            .fontColor([$r('sys.color.ohos_id_color_text_primary')])
+        }
+        .width(44)
+        .height(44)
+        .enabled(!this.refreshing)
+        .accessibilityText('刷新好友状态')
+        .onClick(() => { this.startRefresh(); })
+        Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.NORMAL }) {
           SymbolGlyph($r('sys.symbol.square_and_arrow_down'))
             .fontSize(20)
             .fontColor([$r('sys.color.ohos_id_color_text_primary')])
@@ -307,43 +332,59 @@ export struct LobbyFriendPage {
         .width('100%')
         .padding({ left: 4, right: 4 })
       }
-      if (this.friends.length === 0 && this.friendQuery.trim().length === 0) {
-        this.empty('暂无好友', $r('sys.symbol.person_crop_circle_fill_1'))
-      } else if (this.searchingEmpty()) {
-        Column({ space: 10 }) {
-          LoadingProgress()
-            .width(32)
-            .height(32)
-            .color(accentHexFor(this.accentIndex))
-          Text('正在查询玩家…')
-            .fontSize(15)
-            .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
-      } else if (this.nothingMatched()) {
-        if (this.friendQuery.trim().length > 0 && this.searchSnapshot.lookupFailed) {
-          Column({ space: 10 }) {
-            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-              .fontSize(28)
-              .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
-            Text('部分玩家档案来源暂时不可用')
-              .fontSize(15)
-              .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-            Button('重试', { buttonStyle: ButtonStyleMode.TEXTUAL })
-              .height(TOKEN_TOUCH_TARGET)
-              .fontColor(accentHexFor(this.accentIndex))
-              .onClick(() => { this.onRetryPlayerSearch(); })
+      Refresh({ refreshing: this.pullRefreshing }) {
+        if (this.friends.length === 0 && this.friendQuery.trim().length === 0) {
+          Scroll() {
+            this.empty('暂无好友', $r('sys.symbol.person_crop_circle_fill_1'))
           }
           .width('100%')
-          .layoutWeight(1)
-          .justifyContent(FlexAlign.Center)
+          .height('100%')
+          .scrollBar(BarState.Off)
+        } else if (this.searchingEmpty()) {
+          Scroll() {
+            Column({ space: 10 }) {
+              LoadingProgress()
+                .width(32)
+                .height(32)
+                .color(accentHexFor(this.accentIndex))
+              Text('正在查询玩家…')
+                .fontSize(15)
+                .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.Center)
+          }
+          .width('100%')
+          .height('100%')
+          .scrollBar(BarState.Off)
+        } else if (this.nothingMatched()) {
+          Scroll() {
+            if (this.friendQuery.trim().length > 0 && this.searchSnapshot.lookupFailed) {
+              Column({ space: 10 }) {
+                SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+                  .fontSize(28)
+                  .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
+                Text('部分玩家档案来源暂时不可用')
+                  .fontSize(15)
+                  .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+                Button('重试', { buttonStyle: ButtonStyleMode.TEXTUAL })
+                  .height(TOKEN_TOUCH_TARGET)
+                  .fontColor(accentHexFor(this.accentIndex))
+                  .onClick(() => { this.onRetryPlayerSearch(); })
+              }
+              .width('100%')
+              .height('100%')
+              .justifyContent(FlexAlign.Center)
+            } else {
+              this.empty('没有匹配的好友')
+            }
+          }
+          .width('100%')
+          .height('100%')
+          .scrollBar(BarState.Off)
         } else {
-          this.empty('没有匹配的好友')
-        }
-      } else {
-        List({ space: 8 }) {
+          List({ space: 8 }) {
           if (this.playerMatches().length > 0) {
             ListItemGroup({ header: () => { this.friendSectionHeader('在线玩家'); } }) {
               ForEach(this.playerMatches(), (match: LobbyPlayerMatch) => {
@@ -382,11 +423,17 @@ export struct LobbyFriendPage {
           }, (group: LobbyViewGroup) => group.key)
         }
         .width('100%')
-        .layoutWeight(1)
+        .height('100%')
         .padding({ right: TOKEN_SCROLL_GAP })
         .margin({ right: TOKEN_SCROLL_GAP })
         .scrollBar(BarState.Auto)
+        }
       }
+      .width('100%')
+      .layoutWeight(1)
+      .onRefreshing(() => {
+        this.startRefresh();
+      })
     }
     .height('100%')
     .padding(this.contentPadding)
