@@ -153,7 +153,9 @@ internal object SpectatorNative {
 			check(
 				nativeSpectatorSettingsInit(
 					handle, frameRate.coerceIn(0, 1000), autoSpectate, hideHud, vsync,
-					playerName, playerClan, skinSource, skinUrl, languageFile, backend, gameOptions,
+					playerName.toByteArray(Charsets.UTF_8), playerClan.toByteArray(Charsets.UTF_8),
+					skinSource, skinUrl.toByteArray(Charsets.UTF_8),
+					languageFile.toByteArray(Charsets.UTF_8), backend.toByteArray(Charsets.UTF_8), gameOptions,
 				) == STATUS_OK,
 			) { "初始化 spectator 设置失败" }
 			settingsInitialized = true
@@ -387,12 +389,12 @@ internal object SpectatorNative {
 		autoSpectate: Boolean,
 		hideHud: Boolean,
 		vsync: Boolean,
-		playerName: String,
-		playerClan: String,
+		playerName: ByteArray,
+		playerClan: ByteArray,
 		skinSource: Int,
-		skinUrl: String,
-		languageFile: String,
-		backend: String,
+		skinUrl: ByteArray,
+		languageFile: ByteArray,
+		backend: ByteArray,
 		gameOptions: IntArray?,
 	): Int
 	private external fun nativeSpectatorSettingsApply(

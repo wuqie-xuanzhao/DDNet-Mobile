@@ -513,8 +513,8 @@ extern "C" JNIEXPORT void JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, 
 
 extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, nativeSpectatorSettingsInit)(
 	JNIEnv *pEnv, jobject Object, jlong Handle, jint FrameRate, jboolean AutoSpectate, jboolean HideHud,
-	jboolean Vsync, jstring PlayerName, jstring PlayerClan, jint SkinSource, jstring SkinUrl,
-	jstring LanguageFile, jstring Backend, jintArray GameOptions)
+	jboolean Vsync, jbyteArray PlayerName, jbyteArray PlayerClan, jint SkinSource, jbyteArray SkinUrl,
+	jbyteArray LanguageFile, jbyteArray Backend, jintArray GameOptions)
 {
 	QmSpectator *pHandle = SpectatorFromJlong(Handle);
 	if(pHandle == nullptr)
@@ -532,25 +532,11 @@ extern "C" JNIEXPORT jint JNICALL DDNET_SPECTATOR_JNI(ANDROID_PACKAGE_NAME_JNI, 
 	Snapshot.auto_spectate = AutoSpectate == JNI_TRUE ? 1u : 0u;
 	Snapshot.hide_hud = HideHud == JNI_TRUE ? 1u : 0u;
 	Snapshot.vsync = Vsync == JNI_TRUE ? 1u : 0u;
-	const auto CopyJString = [](JNIEnv *pEnvInner, jstring Value, char *pOut, size_t Capacity) {
-		if(Value == nullptr || pEnvInner == nullptr)
-		{
-			return;
-		}
-		const jsize Length = pEnvInner->GetStringUTFLength(Value);
-		if(Length <= 0)
-		{
-			return;
-		}
-		const jsize Copied = std::min(Length, static_cast<jsize>(Capacity - 1));
-		pEnvInner->GetStringUTFRegion(Value, 0, Copied, pOut);
-		pOut[Copied] = '\0';
-	};
-	CopyJString(pEnv, PlayerName, Snapshot.player_name, sizeof(Snapshot.player_name));
-	CopyJString(pEnv, PlayerClan, Snapshot.player_clan, sizeof(Snapshot.player_clan));
-	CopyJString(pEnv, SkinUrl, Snapshot.skin_url, sizeof(Snapshot.skin_url));
-	CopyJString(pEnv, LanguageFile, Snapshot.language_file, sizeof(Snapshot.language_file));
-	CopyJString(pEnv, Backend, Snapshot.backend, sizeof(Snapshot.backend));
+	qm_spectator_api::CopyString(Snapshot.player_name, CopyUtf8(pEnv, PlayerName, sizeof(Snapshot.player_name) - 1));
+	qm_spectator_api::CopyString(Snapshot.player_clan, CopyUtf8(pEnv, PlayerClan, sizeof(Snapshot.player_clan) - 1));
+	qm_spectator_api::CopyString(Snapshot.skin_url, CopyUtf8(pEnv, SkinUrl, sizeof(Snapshot.skin_url) - 1));
+	qm_spectator_api::CopyString(Snapshot.language_file, CopyUtf8(pEnv, LanguageFile, sizeof(Snapshot.language_file) - 1));
+	qm_spectator_api::CopyString(Snapshot.backend, CopyUtf8(pEnv, Backend, sizeof(Snapshot.backend) - 1));
 	Snapshot.skin_source = SkinSource;
 	if(GameOptions != nullptr)
 	{
