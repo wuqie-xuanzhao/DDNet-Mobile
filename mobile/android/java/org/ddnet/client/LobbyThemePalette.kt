@@ -29,8 +29,12 @@ import kotlin.math.abs
 internal fun deriveThemeScheme(seed: Color, dark: Boolean, base: ColorScheme): ColorScheme {
 	fun neutral(level: Float) = Color(level, level, level, 1f)
 	fun tinted(level: Float, amount: Float) = lerp(neutral(level), seed, amount)
-	fun inkFor(background: Color): Color =
-		if(background.luminance() > 0.179f) neutral(0.07f) else neutral(0.97f)
+	fun inkFor(background: Color): Color {
+		val lum = background.luminance()
+		val darkContrast = (lum + 0.05f) / 0.05f
+		val lightContrast = 1.05f / (lum + 0.05f)
+		return if(darkContrast >= lightContrast) Color.Black else Color.White
+	}
 
 	val surfaceLowest = tinted(if(dark) 0.045f else 1.0f, if(dark) 0.04f else 0.02f)
 	val surfaceLow = tinted(if(dark) 0.085f else 0.965f, if(dark) 0.05f else 0.03f)

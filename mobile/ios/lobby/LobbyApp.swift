@@ -10,6 +10,7 @@ private struct LobbyRoot: View {
     private static var testOverlayShown = false
     private static var testSessionStarted = false
     @State private var crashAlert = false
+    @State private var crashMissing = false
     @State private var crashShareItems: [URL] = []
     @State private var crashSharePresented = false
 
@@ -48,6 +49,9 @@ private struct LobbyRoot: View {
             .alert("版本不兼容", isPresented: $session.abiMismatch) {
                 Button("好", role: .cancel) {}
             } message: { Text("观战组件版本与大厅不匹配，请更新应用后再试。") }
+            .alert("崩溃日志", isPresented: $crashMissing) {
+                Button("好", role: .cancel) {}
+            } message: { Text("未找到可分享的崩溃日志。") }
             .sheet(isPresented: $crashSharePresented) {
                 CrashShareSheet(items: crashShareItems)
             }
@@ -69,10 +73,14 @@ private struct LobbyRoot: View {
     }
 
     private func exportCrashLog() {
-        CrashLogStore.clearPending()
         guard let url = CrashLogStore.latestLog() else {
+            CrashLogStore.clearPending()
+            crashAlert = false
+            crashMissing = true
             return
         }
+        CrashLogStore.clearPending()
+        crashAlert = false
         crashShareItems = [url]
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
             crashSharePresented = true

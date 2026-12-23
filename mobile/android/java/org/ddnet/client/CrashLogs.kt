@@ -15,7 +15,10 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Base64
 import androidx.core.content.FileProvider
@@ -34,8 +37,7 @@ class DDNetApplication : Application() {
 		super.onCreate()
 		CrashLogs.installHandler(this)
 		if(CrashLogs.isMainProcess(this)) {
-			val appContext = applicationContext
-			Thread({ CrashLogs.collectApplicationExits(appContext) }, "crash-log-collect").start()
+			CrashLogs.collectApplicationExitsAsync(applicationContext, null)
 		}
 	}
 }
@@ -53,10 +55,17 @@ object CrashLogs {
 	private const val FILE_PREFIX = "DDNet-crash-"
 	private const val MAX_REPORTS = 30
 	private const val MAX_TRACE_BYTES = 256 * 1024
+	private const val LOCATION_FILE = "crash_last_location"
+	private const val PUBLIC_LOCATION = "下载/DDNetMobile"
+	private const val EXIT_COLLECT_INTERVAL_MS = 1000L
 
 	@Volatile
 	private var handlerInstalled = false
 	private val sequence = AtomicInteger()
+	private val mainHandler = Handler(Looper.getMainLooper())
+	private val exitWaiters = ArrayList<() -> Unit>()
+	private var exitCollecting = false
+	private var lastExitCollectionAt = 0L
 
 	fun installHandler(context: Context) {
 		if(handlerInstalled) return
@@ -107,8 +116,8 @@ object CrashLogs {
 		}
 	}
 
-	fun shareLatestCrash(activity: Activity): Boolean {
-		val latest = latestCrashUri(activity) ?: return false
+	fun buildShareChooser(activity: Activity): Intent? {
+		val latest = latestCrashUri(activity) ?: return null
 		val uri = latest.first
 		val name = latest.second
 		val send = Intent(Intent.ACTION_SEND).apply {
@@ -118,11 +127,30 @@ object CrashLogs {
 			clipData = ClipData.newUri(activity.contentResolver, name, uri)
 			addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 		}
+		return Intent.createChooser(send, "发送崩溃日志")
+	}
+
+	fun latestReportLocation(context: Context): String {
 		return try {
-			activity.startActivity(Intent.createChooser(send, "发送崩溃日志"))
-			true
+			val text = File(context.filesDir, LOCATION_FILE).readText()
+			if(text.isBlank()) PUBLIC_LOCATION else text
 		} catch(_: Throwable) {
-			false
+			PUBLIC_LOCATION
+		}
+	}
+
+	private fun recordReportLocation(context: Context, location: String) {
+		try {
+			File(context.filesDir, LOCATION_FILE).writeText(location)
+		} catch(_: Throwable) {
+		}
+	}
+
+	private fun fallbackLocation(context: Context): String {
+		return if(context.getExternalFilesDir(CRASH_DIR) != null) {
+			"Android/data/${context.packageName}/files/$CRASH_DIR"
+		} else {
+			"应用内部存储/$CRASH_DIR"
 		}
 	}
 
@@ -185,6 +213,49 @@ object CrashLogs {
 	fun collectApplicationExits(context: Context) {
 		if(Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
 		collectApplicationExitsApi30(context.applicationContext)
+	}
+
+	fun collectApplicationExitsAsync(context: Context, onComplete: (() -> Unit)?) {
+		val appContext = context.applicationContext
+		var runNow = false
+		var startThread = false
+		synchronized(this) {
+			if(onComplete != null) exitWaiters.add(onComplete)
+			if(Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+				runNow = true
+			} else if(exitCollecting) {
+				return
+			} else if(SystemClock.elapsedRealtime() - lastExitCollectionAt < EXIT_COLLECT_INTERVAL_MS) {
+				runNow = true
+			} else {
+				exitCollecting = true
+				startThread = true
+			}
+		}
+		if(runNow) {
+			val callbacks = synchronized(this) {
+				val pending = exitWaiters.toList()
+				exitWaiters.clear()
+				pending
+			}
+			if(callbacks.isNotEmpty()) mainHandler.post { callbacks.forEach { it() } }
+		}
+		if(startThread) {
+			Thread({
+				try {
+					collectApplicationExits(appContext)
+				} finally {
+					val callbacks: List<() -> Unit>
+					synchronized(this) {
+						exitCollecting = false
+						lastExitCollectionAt = SystemClock.elapsedRealtime()
+						callbacks = exitWaiters.toList()
+						exitWaiters.clear()
+					}
+					if(callbacks.isNotEmpty()) mainHandler.post { callbacks.forEach { it() } }
+				}
+			}, "crash-log-collect").start()
+		}
 	}
 
 	private fun writeJavaCrash(context: Context, threadName: String, throwable: Throwable) {
@@ -313,11 +384,13 @@ object CrashLogs {
 		try {
 			if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
 				if(writeDownloads(context, fileName, body)) {
+					recordReportLocation(context, PUBLIC_LOCATION)
 					pruneDownloads(context)
 					markPendingCrash(context)
 					return
 				}
 			} else if(writeLegacyDownloads(context, fileName, body)) {
+				recordReportLocation(context, PUBLIC_LOCATION)
 				markPendingCrash(context)
 				return
 			}
@@ -326,6 +399,7 @@ object CrashLogs {
 		}
 		try {
 			if(writeFallback(context, fileName, body)) {
+				recordReportLocation(context, fallbackLocation(context))
 				markPendingCrash(context)
 			}
 		} catch(_: Throwable) {

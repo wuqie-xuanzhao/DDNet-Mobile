@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 
 #include <fcntl.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -12,7 +13,9 @@
 
 #include <execinfo.h>
 
-static volatile sig_atomic_t g_CrashWritten = 0;
+static int g_CrashWritten = 0;
+static int g_CrashFinished = 0;
+static alignas(16) char g_aAltStack[64 * 1024] = "";
 static char g_aSignalLogPath[1024] = "";
 static char g_aPendingMarkerPath[1024] = "";
 static char g_aInfoHeader[2048] = "";
@@ -146,8 +149,9 @@ static void DDNetHandleException(NSException *pException)
 		[pBody appendFormat:@"%@\n", pException.userInfo.description ?: @"(none)"];
 		if([pBody writeToFile:pPath atomically:YES encoding:NSUTF8StringEncoding error:nil])
 		{
-			g_CrashWritten = 1;
+			__atomic_store_n(&g_CrashWritten, 1, __ATOMIC_RELEASE);
 			MarkPendingCrash();
+			__atomic_store_n(&g_CrashFinished, 1, __ATOMIC_RELEASE);
 			PruneCrashLogs(pDirectory);
 		}
 	}
@@ -169,12 +173,15 @@ static void DDNetResetSignalAndReraise(int Signal)
 static void DDNetCrashSignalHandler(int Signal, siginfo_t *pInfo, void *pContext)
 {
 	(void)pContext;
-	if(g_CrashWritten)
+	if(__atomic_exchange_n(&g_CrashWritten, 1, __ATOMIC_ACQ_REL) != 0)
 	{
+		// Let the winning handler finish writing the shared log before terminating.
+		for(int Wait = 0; Wait < 2000 && !__atomic_load_n(&g_CrashFinished, __ATOMIC_ACQUIRE); Wait++)
+			sched_yield();
 		DDNetResetSignalAndReraise(Signal);
 		return;
 	}
-	g_CrashWritten = 1;
+	bool Wrote = false;
 	const int Fd = open(g_aSignalLogPath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
 	if(Fd >= 0)
 	{
@@ -201,11 +208,12 @@ static void DDNetCrashSignalHandler(int Signal, siginfo_t *pInfo, void *pContext
 			WriteHex(Fd, reinterpret_cast<uintptr_t>(apFrames[i]));
 			WriteString(Fd, "\n");
 		}
-		if(Count > 0)
-			backtrace_symbols_fd(apFrames, Count, Fd);
 		close(Fd);
+		Wrote = true;
 	}
-	MarkPendingCrash();
+	if(Wrote)
+		MarkPendingCrash();
+	__atomic_store_n(&g_CrashFinished, 1, __ATOMIC_RELEASE);
 	DDNetResetSignalAndReraise(Signal);
 }
 
@@ -242,10 +250,15 @@ extern "C" void DDNetInstallCrashHandlers(void)
 	(void)backtrace(apWarmup, 4);
 
 	NSSetUncaughtExceptionHandler(&DDNetHandleException);
+	stack_t AltStack;
+	memset(&AltStack, 0, sizeof(AltStack));
+	AltStack.ss_sp = g_aAltStack;
+	AltStack.ss_size = sizeof(g_aAltStack);
+	const bool HasAltStack = sigaltstack(&AltStack, nullptr) == 0;
 	struct sigaction Action;
 	memset(&Action, 0, sizeof(Action));
 	Action.sa_sigaction = DDNetCrashSignalHandler;
-	Action.sa_flags = SA_SIGINFO;
+	Action.sa_flags = SA_SIGINFO | (HasAltStack ? SA_ONSTACK : 0);
 	sigemptyset(&Action.sa_mask);
 	const int aSignals[] = {SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP};
 	for(const int Signal : aSignals)

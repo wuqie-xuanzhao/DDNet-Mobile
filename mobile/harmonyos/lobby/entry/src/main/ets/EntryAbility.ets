@@ -3,17 +3,25 @@ import { preferences } from '@kit.ArkData';
 import { font, window, UIContext } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ensureEngineAssets } from './EngineAssets';
-import { installCrashWatcher, hasPendingCrashLog, markSessionRunning, markSessionStopped, wasSessionUnclean } from './CrashLogs';
+import { installCrashWatcher, hasPendingCrashLog, markSessionRunning, markSessionStopped, wasSessionUnclean, setCrashLogListener } from './CrashLogs';
 
 export default class EntryAbility extends UIAbility {
   private mainWindow?: window.Window;
+  private windowStage?: window.WindowStage;
   private crashRecovery: boolean = false;
+  private sessionDirty: boolean = false;
+  private startPending: boolean = false;
+  private pageShown: string = '';
+  private startTimer: number = -1;
 
   onCreate(): void {
-    const unclean = wasSessionUnclean(this.context);
+    this.sessionDirty = wasSessionUnclean(this.context);
+    this.crashRecovery = hasPendingCrashLog(this.context);
+    setCrashLogListener(() => {
+      this.onCrashReportWritten();
+    });
     markSessionRunning(this.context);
     installCrashWatcher(this.context, 'lobby');
-    this.crashRecovery = unclean || hasPendingCrashLog(this.context);
     try {
       ensureEngineAssets(this.context);
     } catch (error) {
@@ -22,23 +30,41 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    if (this.startTimer >= 0) {
+      clearTimeout(this.startTimer);
+      this.startTimer = -1;
+    }
+    setCrashLogListener(null);
     markSessionStopped(this.context);
   }
 
-  onWindowStageCreate(stage: window.WindowStage): void {
-    try {
-      this.mainWindow = stage.getMainWindowSync();
-      // 不锁方向：平板横屏用侧边栏布局，手机竖屏用底部浮动栏（见 Index.isExpanded）。
-    } catch (error) {
-      hilog.warn(0, 'DDNet', 'Could not get main window: %{public}s', String(error));
+  private onCrashReportWritten(): void {
+    this.crashRecovery = true;
+    if (this.startPending) {
+      this.startPending = false;
+      if (this.startTimer >= 0) {
+        clearTimeout(this.startTimer);
+        this.startTimer = -1;
+      }
     }
-    // MiSans 与 Android 内置子集同源（GB2312 常用字），缺字系统自动回退。
-    // 本 SDK 的 FontOptions 无 weight 字段且同名第二次注册被忽略，故双别名：
-    // 常规字重用 MiSans（Regular），Medium 及以上在组件上用 MiSansSemibold 别名指向 Semibold 文件。
-    // 字体注册须等 UIContext 就绪（loadContent 成功回调里调 registerFonts）。
+    if (this.windowStage !== undefined) {
+      this.showStartPage();
+    }
+  }
+
+  private showStartPage(): void {
+    const stage = this.windowStage;
+    if (stage === undefined || this.startPending) {
+      return;
+    }
     const startPage = this.crashRecovery ? 'pages/CrashExport' : 'pages/Index';
+    if (this.pageShown === startPage) {
+      return;
+    }
+    this.pageShown = startPage;
     stage.loadContent(startPage, (err) => {
       if (err.code !== 0) {
+        this.pageShown = '';
         hilog.error(0, 'DDNet', 'Failed to load %{public}s: %{public}s', startPage, JSON.stringify(err));
         return;
       }
@@ -60,6 +86,36 @@ export default class EntryAbility extends UIAbility {
         hilog.warn(0, 'DDNet', 'Could not apply stored color mode: %{public}s', String(error));
       }
     });
+  }
+
+  onWindowStageCreate(stage: window.WindowStage): void {
+    this.windowStage = stage;
+    try {
+      this.mainWindow = stage.getMainWindowSync();
+      // 不锁方向：平板横屏用侧边栏布局，手机竖屏用底部浮动栏（见 Index.isExpanded）。
+    } catch (error) {
+      hilog.warn(0, 'DDNet', 'Could not get main window: %{public}s', String(error));
+    }
+    // MiSans 与 Android 内置子集同源（GB2312 常用字），缺字系统自动回退。
+    // 本 SDK 的 FontOptions 无 weight 字段且同名第二次注册被忽略，故双别名：
+    // 常规字重用 MiSans（Regular），Medium 及以上在组件上用 MiSansSemibold 别名指向 Semibold 文件。
+    // 字体注册须等 UIContext 就绪（loadContent 成功回调里调 registerFonts）。
+    if (this.crashRecovery) {
+      this.showStartPage();
+    } else if (this.sessionDirty) {
+      // 非正常退出可能只是系统回收；等本次 HiAppEvent 崩溃事件投递，只有真正产出日志才进入崩溃页。
+      this.startPending = true;
+      this.startTimer = setTimeout(() => {
+        this.startTimer = -1;
+        if (!this.startPending) {
+          return;
+        }
+        this.startPending = false;
+        this.showStartPage();
+      }, 400);
+    } else {
+      this.showStartPage();
+    }
   }
 
   private registerFonts(): void {

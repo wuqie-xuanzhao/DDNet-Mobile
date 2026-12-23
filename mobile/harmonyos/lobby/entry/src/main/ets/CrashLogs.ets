@@ -12,6 +12,12 @@ const MAX_REPORTS = 30;
 const MAX_LOG_BYTES = 256 * 1024;
 const LOG_TAG = 'DDNetCrash';
 
+let crashLogListener: (() => void) | null = null;
+
+export function setCrashLogListener(listener: (() => void) | null): void {
+  crashLogListener = listener;
+}
+
 export function crashLogDirectory(context: common.UIAbilityContext): string {
   return `${context.filesDir}/${CRASH_DIR}`;
 }
@@ -119,8 +125,9 @@ function readTextFile(path: string, maxBytes: number): string {
     const file = fileIo.openSync(path, fileIo.OpenMode.READ_ONLY);
     try {
       const buffer = new ArrayBuffer(length);
-      const bytesRead = fileIo.readSync(file.fd, buffer, { offset: stat.size - length, length });
-      return new util.TextDecoder('utf-8').decode(new Uint8Array(buffer, 0, bytesRead));
+      const bytesRead = fileIo.readSync(file.fd, buffer, { offset: 0, length });
+      const text = new util.TextDecoder('utf-8').decode(new Uint8Array(buffer, 0, bytesRead));
+      return stat.size > length ? `${text}\n...[truncated]` : text;
     } finally {
       fileIo.closeSync(file);
     }
@@ -153,6 +160,12 @@ function writeCrashLog(context: common.UIAbilityContext, fileName: string, conte
       fileIo.closeSync(pending);
     }
     pruneCrashLogs(context);
+    if (crashLogListener !== null) {
+      try {
+        crashLogListener();
+      } catch {
+      }
+    }
   } catch (error) {
     hilog.warn(0, LOG_TAG, 'Could not write crash log: %{public}s', String(error));
   }
@@ -245,6 +258,12 @@ function writeEventReport(context: common.UIAbilityContext, eventInfo: hiAppEven
     }
     for (const path of paths) {
       const content = readTextFile(path, MAX_LOG_BYTES);
+      try {
+        if (fileIo.accessSync(path)) {
+          fileIo.unlinkSync(path);
+        }
+      } catch {
+      }
       lines.push(`--- external log: ${path} ---`);
       lines.push(content.length > 0 ? content : '(unavailable)');
     }

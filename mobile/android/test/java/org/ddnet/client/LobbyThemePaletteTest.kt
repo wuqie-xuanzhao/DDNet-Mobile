@@ -3,10 +3,12 @@ package org.ddnet.client
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.max
+import kotlin.math.min
 
 class LobbyThemePaletteTest {
 	private fun hueOf(color: Color): Float? {
@@ -67,6 +69,38 @@ class LobbyThemePaletteTest {
 					val hue = hueOf(color)
 					val blueHue = hue != null && hue in 190f..265f
 					assertTrue("${seedHex.toString(16)} $name is still blue: $color (hue=$hue)", !blueHue)
+				}
+			}
+		}
+	}
+
+	private fun contrast(first: Color, second: Color): Float {
+		val a = first.luminance()
+		val b = second.luminance()
+		val hi = max(a, b)
+		val lo = min(a, b)
+		return (hi + 0.05f) / (lo + 0.05f)
+	}
+
+	@Test
+	fun derivedRoleInkMeetsContrast() {
+		val seeds = listOf(0xFF5A9A96, 0xFFB08E5C, 0xFFC98C99, 0xFF6A8F6B,
+			0xFF43805F, 0xFFAB633C, 0xFFC2587A, 0xFFB44A48, 0xFFB07D2B)
+		for(dark in listOf(true, false)) {
+			val base = if(dark) darkColorScheme() else lightColorScheme()
+			for(seedHex in seeds) {
+				val scheme = deriveThemeScheme(Color(seedHex), dark, base)
+				val pairs = listOf(
+					"onPrimary" to (scheme.onPrimary to scheme.primary),
+					"onSecondary" to (scheme.onSecondary to scheme.secondary),
+					"onTertiary" to (scheme.onTertiary to scheme.tertiary),
+					"onPrimaryContainer" to (scheme.onPrimaryContainer to scheme.primaryContainer),
+					"onSecondaryContainer" to (scheme.onSecondaryContainer to scheme.secondaryContainer),
+					"onTertiaryContainer" to (scheme.onTertiaryContainer to scheme.tertiaryContainer),
+				)
+				for((name, pair) in pairs) {
+					val ratio = contrast(pair.first, pair.second)
+					assertTrue("${seedHex.toString(16)} dark=$dark $name contrast=$ratio", ratio >= 4.5f)
 				}
 			}
 		}

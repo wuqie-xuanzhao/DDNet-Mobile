@@ -127,6 +127,7 @@ class LobbyActivity : ComponentActivity() {
 	private var demoImportError by mutableStateOf<String?>(null)
 	private var failedSession by mutableStateOf<Intent?>(null)
 	private var crashPending by mutableStateOf(false)
+	private var crashLocation by mutableStateOf("")
 	private var crashPromptShown = false
 	private var sessionStarting = false
 	private var frameMetrics: LobbyFrameMetrics? = null
@@ -170,7 +171,7 @@ class LobbyActivity : ComponentActivity() {
 						Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
 							Text("应用上次异常退出，可能是崩溃导致的。")
 							Text("崩溃日志已自动保存到：")
-							Text("下载/DDNetMobile")
+							Text(crashLocation.ifEmpty { "下载/DDNetMobile" })
 							Text("请将该日志发送给开发者以便定位问题。")
 						}
 					},
@@ -184,21 +185,31 @@ class LobbyActivity : ComponentActivity() {
 	override fun onResume() {
 		super.onResume()
 		if(crashPromptShown) return
-		window.decorView.postDelayed({
-			if(!crashPromptShown && !isFinishing && !isDestroyed && CrashLogs.hasPendingCrash(this)) {
-				crashPromptShown = true
-				crashPending = true
-			}
-		}, 800)
+		CrashLogs.collectApplicationExitsAsync(this) {
+			if(crashPromptShown || isFinishing || isDestroyed) return@collectApplicationExitsAsync
+			if(!CrashLogs.hasPendingCrash(this)) return@collectApplicationExitsAsync
+			crashPromptShown = true
+			crashLocation = CrashLogs.latestReportLocation(this)
+			crashPending = true
+		}
 	}
 
 	private fun onCrashExportClick() {
-		val shared = CrashLogs.shareLatestCrash(this)
-		CrashLogs.clearPendingCrash(this)
 		crashPending = false
 		crashPromptShown = false
-		if(!shared) {
-			Toast.makeText(this, "崩溃日志位于 下载/DDNetMobile", Toast.LENGTH_LONG).show()
+		CrashLogs.clearPendingCrash(this)
+		lifecycleScope.launch {
+			val chooser = withContext(Dispatchers.IO) { CrashLogs.buildShareChooser(this@LobbyActivity) }
+			if(chooser == null) {
+				val location = withContext(Dispatchers.IO) { CrashLogs.latestReportLocation(this@LobbyActivity) }
+				Toast.makeText(this@LobbyActivity, "未找到可分享的崩溃日志（保存位置：$location）", Toast.LENGTH_LONG).show()
+				return@launch
+			}
+			try {
+				startActivity(chooser)
+			} catch(_: Throwable) {
+				Toast.makeText(this@LobbyActivity, "无法打开分享面板", Toast.LENGTH_LONG).show()
+			}
 		}
 	}
 
