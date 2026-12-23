@@ -130,7 +130,7 @@ private fun hsvOf(color: Color): FloatArray {
  * 避免灰白壁纸把整套配色压成无彩度。
  */
 internal fun wallpaperThemeSeed(colors: WallpaperColors?): WallpaperThemeSeed? {
-	if(colors == null) return null
+	if(colors == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return null
 	val candidates = listOfNotNull(colors.primaryColor, colors.secondaryColor, colors.tertiaryColor)
 		.map { Color(it.toArgb()) }
 	if(candidates.isEmpty()) return null
