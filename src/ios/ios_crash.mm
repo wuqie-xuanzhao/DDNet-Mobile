@@ -15,7 +15,7 @@
 
 static int g_CrashWritten = 0;
 static int g_CrashFinished = 0;
-static alignas(16) char g_aAltStack[64 * 1024] = "";
+alignas(16) static char g_aAltStack[64 * 1024] = "";
 static char g_aSignalLogPath[1024] = "";
 static char g_aPendingMarkerPath[1024] = "";
 static char g_aInfoHeader[2048] = "";
