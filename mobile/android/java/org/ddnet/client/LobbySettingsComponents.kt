@@ -4,6 +4,8 @@ import android.app.Activity
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -74,6 +76,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -128,7 +131,14 @@ internal fun SettingsScreen(
 	onOpenDemos: () -> Unit = {},
 ) {
 	var destinationKey by rememberSaveable { mutableStateOf(DEST_ROOT) }
+	var suppressTransition by remember { mutableStateOf(false) }
 	val rootListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+	LaunchedEffect(destinationKey) {
+		if(suppressTransition) {
+			withFrameNanos { }
+			suppressTransition = false
+		}
+	}
 	LaunchedEffect(aboutRequest) {
 		if(aboutRequest != 0) {
 			destinationKey = DEST_ABOUT
@@ -137,6 +147,21 @@ internal fun SettingsScreen(
 	}
 	fun change(option: GamePreference, value: Int) {
 		onSettingsChange(settings.copy(gameOptions = settings.gameOptions + (option to value)))
+	}
+	fun navigatePredictive(target: String) {
+		suppressTransition = true
+		destinationKey = target
+	}
+	val rootBackground: @Composable () -> Unit = {
+		SettingsRootContent(
+			settings = settings,
+			availableUpdateVersion = availableUpdateVersion,
+			onSelectCategory = { destinationKey = "$DEST_CAT_PREFIX$it" },
+			onOpenResources = { destinationKey = DEST_RESOURCES },
+			onOpenStorage = { destinationKey = DEST_STORAGE },
+			onOpenAbout = { destinationKey = DEST_ABOUT },
+			rootListState = rootListState,
+		)
 	}
 	var lastRootSwipeAt by remember { mutableLongStateOf(0L) }
 	val activityContext = LocalContext.current
@@ -149,13 +174,8 @@ internal fun SettingsScreen(
 			onNotice("再滑动一次退出应用")
 		}
 	}
-	BackHandler(enabled = active && destinationKey.startsWith(DEST_CAT_PREFIX)) {
-		destinationKey = DEST_ROOT
-	}
-	BackHandler(enabled = active && destinationKey == DEST_ROOT) {
-		handleRootSwipeBack()
-	}
-
+	// 一级设置页只处理再次返回退出，不参与二级页的预测式返回动画。
+	BackHandler(enabled = active && destinationKey == DEST_ROOT) { handleRootSwipeBack() }
 	fun depthOf(key: String) = when {
 		key == DEST_ROOT -> 0
 		key.startsWith(DEST_CAT_PREFIX) -> 1
@@ -167,20 +187,24 @@ internal fun SettingsScreen(
 	AnimatedContent(
 		targetState = destinationKey,
 		transitionSpec = {
-			val forward = depthOf(targetState) >= depthOf(initialState)
-			val spec = if(forward) {
-				(slideInHorizontally(tween(220, easing = FadeForwardsCurve)) { it / 4 } +
-					fadeIn(tween(160))) togetherWith
-					(slideOutHorizontally(tween(220, easing = FadeForwardsCurve)) { -it / 4 } +
-						fadeOut(tween(140)))
+			if(suppressTransition) {
+				(EnterTransition.None togetherWith ExitTransition.None) using SizeTransform(clip = false)
 			} else {
-				(slideInHorizontally(tween(220, easing = FadeForwardsCurve)) { -it / 4 } +
-					fadeIn(tween(160))) togetherWith
-					(slideOutHorizontally(tween(220, easing = FadeForwardsCurve)) { it / 4 } +
-						fadeOut(tween(140)))
+				val forward = depthOf(targetState) >= depthOf(initialState)
+				val spec = if(forward) {
+					(slideInHorizontally(tween(220, easing = FadeForwardsCurve)) { it / 4 } +
+						fadeIn(tween(160))) togetherWith
+						(slideOutHorizontally(tween(220, easing = FadeForwardsCurve)) { -it / 4 } +
+							fadeOut(tween(140)))
+				} else {
+					(slideInHorizontally(tween(220, easing = FadeForwardsCurve)) { -it / 4 } +
+						fadeIn(tween(160))) togetherWith
+						(slideOutHorizontally(tween(220, easing = FadeForwardsCurve)) { it / 4 } +
+							fadeOut(tween(140)))
+				}
+				// 目标页始终在更高 Z 轴，返回时新页立即接收触摸，旧页退出不会挡住点击。
+				spec.apply { targetContentZIndex = 1f } using SizeTransform(clip = false)
 			}
-			// 目标页始终在更高 Z 轴，返回时新页立即接收触摸，旧页退出不会挡住点击。
-			spec.apply { targetContentZIndex = 1f } using SizeTransform(clip = false)
 		},
 		label = "settingsDestination",
 	) { key ->
@@ -199,12 +223,21 @@ internal fun SettingsScreen(
 		when(key) {
 			DEST_ABOUT -> AboutScreen(
 				onBack = { destinationKey = DEST_ROOT },
+				onPredictiveBack = { navigatePredictive(DEST_ROOT) },
+				background = rootBackground,
 				onPreviewUpdateDialog = onPreviewUpdateDialog,
 				active = active,
 			)
-			DEST_RESOURCES -> ResourceScreen(onBack = { destinationKey = DEST_ROOT }, active = active)
+			DEST_RESOURCES -> ResourceScreen(
+				onBack = { destinationKey = DEST_ROOT },
+				onPredictiveBack = { navigatePredictive(DEST_ROOT) },
+				background = rootBackground,
+				active = active,
+			)
 			DEST_STORAGE -> StorageScreen(
 				onBack = { destinationKey = DEST_ROOT },
+				onPredictiveBack = { navigatePredictive(DEST_ROOT) },
+				background = rootBackground,
 				onNotice = onNotice,
 				onClearPings = onClearPings,
 				active = active,
@@ -217,16 +250,82 @@ internal fun SettingsScreen(
 				change = { option, value -> change(option, value) },
 				onSelectCategory = { destinationKey = "$DEST_CAT_PREFIX$it" },
 				onBackToRoot = { destinationKey = DEST_ROOT },
+				onPredictiveBackToRoot = { navigatePredictive(DEST_ROOT) },
+				background = rootBackground,
 				onOpenResources = { destinationKey = DEST_RESOURCES },
 				onOpenStorage = { destinationKey = DEST_STORAGE },
 				onOpenAbout = { destinationKey = DEST_ABOUT },
 				active = active,
 				onOpenDemos = onOpenDemos,
 				onNotice = onNotice,
-				onRootSwipeBack = { handleRootSwipeBack() },
 				rootListState = rootListState,
 			)
 		}
+		}
+	}
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsRootContent(
+	settings: LobbySettings,
+	availableUpdateVersion: String?,
+	onSelectCategory: (String) -> Unit,
+	onOpenResources: () -> Unit,
+	onOpenStorage: () -> Unit,
+	onOpenAbout: () -> Unit,
+	rootListState: LazyListState,
+) {
+	Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+		ScreenHeader("设置")
+		LazyColumn(
+			state = rootListState,
+			contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+			verticalArrangement = Arrangement.spacedBy(12.dp),
+			modifier = Modifier.weight(1f),
+		) {
+			item { LobbySectionHeader("账号与外观") }
+			item {
+				SettingsGroup(
+					listOf(
+						SettingsEntryMeta("玩家", Icons.Filled.Person),
+						SettingsEntryMeta("外观", Icons.Filled.Edit),
+						SettingsEntryMeta("语言", Icons.Filled.Search),
+						SettingsEntryMeta("皮肤", Icons.Filled.Face),
+					),
+				) { onSelectCategory(it) }
+			}
+			item { LobbySectionHeader("观战与性能") }
+			item {
+				SettingsGroup(
+					listOf(
+						SettingsEntryMeta("观战面板", Icons.Filled.PlayArrow),
+						SettingsEntryMeta("图像", Icons.Filled.Settings),
+						SettingsEntryMeta("声音", Icons.Filled.Notifications),
+						SettingsEntryMeta("回放", Icons.Filled.Refresh),
+					),
+				) { onSelectCategory(it) }
+			}
+			item { LobbySectionHeader("资源与系统") }
+			item {
+				SettingsGroup(
+					listOf(
+						SettingsEntryMeta("资源与工坊", Icons.Filled.Build),
+						SettingsEntryMeta("存储与缓存", Icons.Filled.Delete),
+						SettingsEntryMeta(
+							title = "关于",
+							icon = Icons.Filled.Info,
+							badge = availableUpdateVersion?.let { "可更新 $it" },
+						),
+					),
+				) {
+					when(it) {
+						"资源与工坊" -> onOpenResources()
+						"存储与缓存" -> onOpenStorage()
+						else -> onOpenAbout()
+					}
+				}
+			}
 		}
 	}
 }
@@ -241,13 +340,14 @@ private fun SettingsListBody(
 	change: (GamePreference, Int) -> Unit,
 	onSelectCategory: (String) -> Unit,
 	onBackToRoot: () -> Unit,
+	onPredictiveBackToRoot: (() -> Unit)? = null,
+	background: (@Composable () -> Unit)? = null,
 	onOpenResources: () -> Unit,
 	onOpenStorage: () -> Unit,
 	onOpenAbout: () -> Unit,
 	active: Boolean = true,
 	onOpenDemos: () -> Unit = {},
 	onNotice: (String) -> Unit = {},
-	onRootSwipeBack: () -> Unit = {},
 	rootListState: LazyListState,
 ) {
 	val context = LocalContext.current
@@ -256,64 +356,24 @@ private fun SettingsListBody(
 	}
 	val categoryListState = rememberSaveable(category, saver = LazyListState.Saver) { LazyListState() }
 	if(category == null) {
-		SwipeBackContainer(enabled = active, resetAfterCommit = true, onBack = onRootSwipeBack) {
-			Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-				ScreenHeader("设置")
-			LazyColumn(
-				state = rootListState,
-				contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-				verticalArrangement = Arrangement.spacedBy(12.dp),
-				modifier = Modifier.weight(1f),
-			) {
-				item { LobbySectionHeader("账号与外观") }
-				item {
-					SettingsGroup(
-						listOf(
-							SettingsEntryMeta("玩家", Icons.Filled.Person),
-							SettingsEntryMeta("外观", Icons.Filled.Edit),
-							SettingsEntryMeta("语言", Icons.Filled.Search),
-							SettingsEntryMeta("皮肤", Icons.Filled.Face),
-						),
-					) { onSelectCategory(it) }
-				}
-				item { LobbySectionHeader("观战与性能") }
-				item {
-					SettingsGroup(
-						listOf(
-							SettingsEntryMeta("观战面板", Icons.Filled.PlayArrow),
-							SettingsEntryMeta("图像", Icons.Filled.Settings),
-							SettingsEntryMeta("声音", Icons.Filled.Notifications),
-							SettingsEntryMeta("回放", Icons.Filled.Refresh),
-						),
-					) { onSelectCategory(it) }
-				}
-				item { LobbySectionHeader("资源与系统") }
-				item {
-					SettingsGroup(
-						listOf(
-							SettingsEntryMeta("资源与工坊", Icons.Filled.Build),
-							SettingsEntryMeta("存储与缓存", Icons.Filled.Delete),
-							SettingsEntryMeta(
-								title = "关于",
-								icon = Icons.Filled.Info,
-								badge = availableUpdateVersion?.let { "可更新 $it" },
-							),
-						),
-					) {
-						when(it) {
-							"资源与工坊" -> onOpenResources()
-							"存储与缓存" -> onOpenStorage()
-							else -> onOpenAbout()
-						}
-					}
-				}
-			}
-		}
-		}
+		SettingsRootContent(
+			settings = settings,
+			availableUpdateVersion = availableUpdateVersion,
+			onSelectCategory = onSelectCategory,
+			onOpenResources = onOpenResources,
+			onOpenStorage = onOpenStorage,
+			onOpenAbout = onOpenAbout,
+			rootListState = rootListState,
+		)
 		return
 	}
 
-	SwipeBackContainer(onBack = onBackToRoot) {
+	SwipeBackContainer(
+		enabled = active,
+		onBack = onBackToRoot,
+		onPredictiveBack = onPredictiveBackToRoot,
+		background = background,
+	) {
 		Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
 			BackTitleHeader(category, onBackToRoot)
 			LazyColumn(
@@ -906,14 +966,12 @@ private fun SettingsGroupRow(entry: SettingsEntryMeta, onClick: () -> Unit) {
 				colors = transparentListItemColors(),
 			headlineContent = { Text(entry.title) },
 			leadingContent = {
-				Surface(
-					shape = CircleShape,
-					color = colors.secondaryContainer,
-					contentColor = colors.onSecondaryContainer,
-					modifier = Modifier.size(36.dp),
-				) {
-					Icon(entry.icon, contentDescription = null, modifier = Modifier.padding(8.dp))
-				}
+				Icon(
+					entry.icon,
+					contentDescription = null,
+					tint = colors.onSurface,
+					modifier = Modifier.size(24.dp),
+				)
 			},
 			trailingContent = {
 				Row(

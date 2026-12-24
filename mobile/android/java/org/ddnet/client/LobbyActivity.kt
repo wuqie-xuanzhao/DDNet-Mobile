@@ -3,6 +3,7 @@ package org.ddnet.client
 import android.app.Activity
 import android.app.ActivityManager
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.widget.Toast
@@ -139,6 +140,16 @@ class LobbyActivity : ComponentActivity() {
 		}
 	}
 
+	// Android 15+ 的 ViewRootImpl 会给窗口打上 PRIVATE_FLAG_APP_PROGRESS_GENERATION_ALLOWED，
+	// 系统从此不再派发预测式返回进度；ColorOS 等仍由系统拦截边缘手势，导致 onBackProgressed
+	// 恒为 0。视图挂载后重设一次窗口属性可清掉该私有标记，恢复系统进度派发。
+	private fun restoreSystemBackProgress() {
+		if(Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
+		window.decorView.post {
+			if(!isDestroyed) window.attributes = window.attributes
+		}
+	}
+
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
 		CrashLogs.ensureLegacyStoragePermission(this)
@@ -148,6 +159,7 @@ class LobbyActivity : ComponentActivity() {
 		profileStore = FriendProfileStore(this)
 		handleDemoIntent(intent)
 		WindowCompat.setDecorFitsSystemWindows(window, false)
+		restoreSystemBackProgress()
 		frameMetrics = LobbyFrameMetrics(window)
 		setContent {
 			LobbyApp(settingsStore, friendsStore, profileStore, adminRequest, openDemos, demoImportError,
@@ -453,7 +465,7 @@ private fun LobbyApp(
 	val currentTab = LobbyTab.entries.firstOrNull { it.name == tabName } ?: LobbyTab.Servers
 	var lastTabBackAt by remember { mutableLongStateOf(0L) }
 	// 五个主页面统一双返回退出：第一次提示，2.5 秒内第二次正常 finish（不强杀进程）。
-	// 子页面自身的 BackHandler（搜索关闭、设置回根、管理退出）注册更晚，会先被调用，不受影响。
+	// 子页面自身的返回处理（搜索关闭、设置/关于等预测式返回、管理退出）注册更晚，会先被调用，不受影响。
 	BackHandler(enabled = currentTab != LobbyTab.Admin) {
 		val now = System.currentTimeMillis()
 		if(now - lastTabBackAt < 2500L) {
@@ -745,8 +757,8 @@ LaunchedEffect(snapshot) {
 		// 键盘动画期间底部栏保持在底层被 IME 覆盖，不在首帧隐藏；
 		// 内容底部只补足 IME 超过底部栏高度的部分，避免内容先下探再回弹。
 		val keyboardExtra = (imeBottom - innerPadding.calculateBottomPadding()).coerceAtLeast(0.dp)
-		// 保活已访问过的 Tab（避免切回服务器/设置页时整页重建掉帧）；切页动画仅做 GPU graphicsLayer 渐变与微位移，
-		// 非当前/非退出中的 Tab 不参与测量与绘制。
+		// 保活已访问过的 Tab（避免切回服务器/设置页时整页重建掉帧）；切页动画按固定物理顺序
+		// 做左右平行分页平移与交叉淡入淡出（仅 GPU graphicsLayer），非当前/非退出中的 Tab 不参与测量与绘制。
 		Box(Modifier.fillMaxSize()) {
 		WarmTabHost(
 			currentTab = currentTab,
@@ -952,7 +964,7 @@ LaunchedEffect(snapshot) {
 	}
 }
 
-private val TabTransitionEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+private val TabTransitionEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
 // 原始逐帧 FPS 折线，不做平滑，直接反映高低波动。
 @Composable
@@ -994,7 +1006,7 @@ private fun WarmTabHost(
 			exitingTab = settledTab
 			settledTab = currentTab
 			progress.snapTo(0f)
-			progress.animateTo(1f, tween(durationMillis = 190, easing = TabTransitionEasing))
+			progress.animateTo(1f, tween(durationMillis = 300, easing = TabTransitionEasing))
 			exitingTab = null
 		}
 	}
@@ -1013,15 +1025,21 @@ private fun WarmTabHost(
 									val p = progress.value
 									val isCurrent = tab == settledTab
 									val isExiting = tab == exitingTab && p < 1f
-									alpha = when {
-										isCurrent -> p
-										isExiting -> 1f - p
+									// 固定物理顺序：服务器(0) 在左，设置(4) 在右。
+									// 切到更高序号的页面向左平移，切回更低序号的页面向右平移；
+									// 新旧两页并排平行移动并交叉淡入淡出，不层叠。
+									val offset = size.width * p
+									translationX = when {
+										isCurrent -> (if(forward) size.width - offset else offset - size.width)
+										isExiting -> (if(forward) -offset else offset)
 										else -> 0f
 									}
-									val shift = size.width * 0.045f
-									translationX = when {
-										isCurrent -> (if(forward) shift else -shift) * (1f - p)
-										isExiting -> (if(forward) -shift else shift) * p
+									// 进场前 35% 内淡入，退场只在后 35% 淡出，中段保持实心避免透底发灰。
+									val fadeIn = (p / 0.35f).coerceIn(0f, 1f)
+									val fadeOut = 1f - ((p - 0.65f) / 0.35f).coerceIn(0f, 1f)
+									alpha = when {
+										isCurrent -> fadeIn
+										isExiting -> fadeOut
 										else -> 0f
 									}
 								},

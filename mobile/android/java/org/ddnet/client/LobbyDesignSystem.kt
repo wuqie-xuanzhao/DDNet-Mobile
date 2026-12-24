@@ -5,10 +5,18 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
 import android.view.Window
+import android.window.BackEvent
+import android.window.OnBackAnimationCallback
+import android.window.OnBackInvokedDispatcher
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -25,7 +33,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -90,12 +97,16 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,7 +115,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -112,6 +126,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -120,10 +135,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.core.view.WindowCompat
 import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -533,130 +553,343 @@ internal fun SectionCard(
 	}
 }
 
+private tailrec fun Context.findHostActivity(): Activity? = when(this) {
+	is Activity -> this
+	is ContextWrapper -> baseContext.findHostActivity()
+	else -> null
+}
+
+@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+@Composable
+private fun PlatformBackAnimationEffect(
+	enabled: Boolean,
+	activity: Activity,
+	onStarted: () -> Unit,
+	onProgress: (Float) -> Unit,
+	onCancelled: () -> Unit,
+	onInvoked: () -> Unit,
+) {
+	val callbacks = remember {
+		object : OnBackAnimationCallback {
+			var started: () -> Unit = {}
+			var progress: (Float) -> Unit = {}
+			var cancelled: () -> Unit = {}
+			var invoked: () -> Unit = {}
+			override fun onBackStarted(backEvent: BackEvent) = started()
+			override fun onBackProgressed(backEvent: BackEvent) = progress(backEvent.progress)
+			override fun onBackCancelled() = cancelled()
+			override fun onBackInvoked() = invoked()
+		}
+	}
+	SideEffect {
+		callbacks.started = onStarted
+		callbacks.progress = onProgress
+		callbacks.cancelled = onCancelled
+		callbacks.invoked = onInvoked
+	}
+	DisposableEffect(enabled, activity, callbacks) {
+		if(!enabled) return@DisposableEffect onDispose {}
+		val dispatcher = activity.onBackInvokedDispatcher
+		dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callbacks)
+		onDispose { dispatcher.unregisterOnBackInvokedCallback(callbacks) }
+	}
+}
+
 @Composable
 internal fun SwipeBackContainer(
 	enabled: Boolean = true,
-	resetAfterCommit: Boolean = false,
 	onBack: () -> Unit,
+	onPredictiveBack: (() -> Unit)? = null,
 	modifier: Modifier = Modifier,
+	background: (@Composable () -> Unit)? = null,
 	content: @Composable () -> Unit,
 ) {
+	val context = LocalContext.current
+	val activity = remember(context) { context.findHostActivity() }
 	val scope = rememberCoroutineScope()
-	val offsetX = remember { Animatable(0f) }
-	BoxWithConstraints(
+	// 进度直接用普通状态同步更新，避免每个手势事件都启动协程和触发 Animatable 互斥调度。
+	var progress by remember { mutableFloatStateOf(0f) }
+	var swipeSign by remember { mutableFloatStateOf(1f) }
+	var settleJob by remember { mutableStateOf<Job?>(null) }
+	val commitGuardUntil = remember { longArrayOf(0L) }
+	val systemProgressed = remember { booleanArrayOf(false) }
+	val commitCallback = rememberUpdatedState(onPredictiveBack ?: onBack)
+	val fallbackBack = rememberUpdatedState(onBack)
+	// 页面离屏位图缓存：静止时把前后两级页面各栅格化一次，手势期间只混合/平移两张纹理，
+	// 避免每帧重放整页显示列表接近 8.3ms 预算导致掉帧。
+	val bgLayer = rememberGraphicsLayer()
+	val pageLayer = rememberGraphicsLayer()
+	var bgSnapshot by remember { mutableStateOf<ImageBitmap?>(null) }
+	var pageSnapshot by remember { mutableStateOf<ImageBitmap?>(null) }
+	val bgDrawVersion = remember { longArrayOf(0L) }
+	val pageDrawVersion = remember { longArrayOf(0L) }
+	val bgCapturedVersion = remember { longArrayOf(-1L) }
+	val pageCapturedVersion = remember { longArrayOf(-1L) }
+	val hasBackground = background != null
+
+	fun animateBackToRest() {
+		settleJob?.cancel()
+		settleJob = scope.launch {
+			animate(
+				initialValue = progress,
+				targetValue = 0f,
+				animationSpec = spring(
+					dampingRatio = Spring.DampingRatioNoBouncy,
+					stiffness = Spring.StiffnessMediumLow,
+				),
+			) { value, _ ->
+				progress = value
+			}
+		}
+	}
+
+	fun commitFromGesture() {
+		val now = System.currentTimeMillis()
+		if(now < commitGuardUntil[0]) return
+		commitGuardUntil[0] = now + 300L
+		commitCallback.value()
+	}
+
+	LaunchedEffect(enabled) {
+		if(!enabled) {
+			systemProgressed[0] = false
+			if(progress > 0f) animateBackToRest()
+		}
+	}
+
+	LaunchedEffect(hasBackground) {
+		if(!hasBackground) {
+			bgSnapshot = null
+			pageSnapshot = null
+			return@LaunchedEffect
+		}
+		// 等二级页进入过渡（220ms）完全结束再栅格化，缓存本身不会落在切页动画里。
+		delay(260)
+		if(progress > 0f) return@LaunchedEffect
+		val pageVersion = pageDrawVersion[0]
+		val bgVersion = bgDrawVersion[0]
+		if(pageVersion == 0L || bgVersion == 0L) return@LaunchedEffect
+		val pageImage = runCatching { pageLayer.toImageBitmap() }.getOrNull()
+		val bgImage = runCatching { bgLayer.toImageBitmap() }.getOrNull()
+		if(progress <= 0f) {
+			pageSnapshot = pageImage
+			bgSnapshot = bgImage
+			pageCapturedVersion[0] = pageVersion
+			bgCapturedVersion[0] = bgVersion
+		}
+	}
+
+	val onStarted: () -> Unit = {
+		systemProgressed[0] = false
+		settleJob?.cancel()
+	}
+	val onProgress: (Float) -> Unit = { value ->
+		if(enabled) {
+			systemProgressed[0] = true
+			// 系统进度略放大到 1.5 倍；完成约需 0.67 屏宽。
+			progress = (value * 1.5f).coerceIn(0f, 1f)
+		}
+	}
+	val onCancelled: () -> Unit = {
+		if(systemProgressed[0] || progress > 0f) animateBackToRest()
+	}
+	val onInvoked: () -> Unit = {
+		if(systemProgressed[0]) {
+			settleJob?.cancel()
+			settleJob = scope.launch {
+				// 松手后固定时长收尾并立即提交，不再让弹簧的微小尾段拖住页面切换：
+				// 视觉上上一级页已完整显示时可立刻响应点击。
+				if(progress < 0.98f) {
+					animate(
+						initialValue = progress,
+						targetValue = 0.98f,
+						animationSpec = tween(
+							durationMillis = 220,
+							easing = CubicBezierEasing(0.2f, 0f, 0f, 1f),
+						),
+					) { value, _ ->
+						progress = value
+					}
+				}
+				progress = 1f
+				commitFromGesture()
+			}
+		} else if(System.currentTimeMillis() >= commitGuardUntil[0]) {
+			fallbackBack.value()
+		}
+	}
+
+	var usesPlatformCallback = false
+	if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+		if(activity is ComponentActivity) {
+			usesPlatformCallback = true
+			PlatformBackAnimationEffect(
+				enabled = enabled,
+				activity = activity,
+				onStarted = onStarted,
+				onProgress = onProgress,
+				onCancelled = onCancelled,
+				onInvoked = onInvoked,
+			)
+		}
+	}
+	if(!usesPlatformCallback) {
+		BackHandler(enabled = enabled) { fallbackBack.value() }
+	}
+
+	// 非 ComponentActivity（或旧系统）没有可用的 OnBackAnimationCallback：保留应用内横向滑动作为预测式返回动画来源。
+	val legacySwipe = !usesPlatformCallback
+	Box(
 		modifier = modifier
 			.fillMaxSize()
-			.pointerInput(enabled, resetAfterCommit, onBack) {
-				if(!enabled) return@pointerInput
-				val touchSlop = viewConfiguration.touchSlop
-				val triggerDistance = 96.dp.toPx()
-				val commitVelocity = 650.dp.toPx()
-				val edgeWidth = 48.dp.toPx()
-				while(true) {
-					awaitEachGesture {
-						val down = awaitFirstDown(requireUnconsumed = false)
-						val startedRightEdge = down.position.x >= size.width - edgeWidth
-						var dragging = false
-						var cancelled = false
-						var dragPx = 0f
-						var totalDx = 0f
-						var totalDy = 0f
-						val velocityTracker = VelocityTracker()
+			.then(
+				if(legacySwipe) {
+					Modifier.pointerInput(enabled) {
+						if(!enabled) return@pointerInput
+						val touchSlop = viewConfiguration.touchSlop
+						val triggerDistance = 96.dp.toPx()
+						val commitVelocity = 650.dp.toPx()
+						val edgeWidth = 48.dp.toPx()
 						while(true) {
-							val event = awaitPointerEvent()
-							val change = event.changes.firstOrNull { it.id == down.id } ?: break
-							if(!change.pressed) {
-								if(dragging) {
-									val vx = velocityTracker.calculateVelocity().x
-									val width = size.width.toFloat().coerceAtLeast(1f)
-									val velocityCommits = if(dragPx >= 0f) vx >= commitVelocity else vx <= -commitVelocity
-									val shouldPop = abs(dragPx) >= minOf(triggerDistance, width * 0.25f) || velocityCommits
-									if(shouldPop) {
-										onBack()
-										if(resetAfterCommit) {
-											scope.launch {
-												offsetX.animateTo(
-													targetValue = 0f,
-													animationSpec = spring(
-														dampingRatio = Spring.DampingRatioNoBouncy,
-														stiffness = Spring.StiffnessMedium,
-													),
-												)
+							awaitEachGesture {
+								val down = awaitFirstDown(requireUnconsumed = false)
+								val startedRightEdge = down.position.x >= size.width - edgeWidth
+								var dragging = false
+								var cancelled = false
+								var totalDx = 0f
+								var totalDy = 0f
+								val velocityTracker = VelocityTracker()
+								while(true) {
+									val event = awaitPointerEvent()
+									val change = event.changes.firstOrNull { it.id == down.id } ?: break
+									if(!change.pressed) {
+										if(dragging) {
+											val vx = velocityTracker.calculateVelocity().x
+											val width = size.width.toFloat().coerceAtLeast(1f)
+											val velocityCommits = if(swipeSign > 0f) vx >= commitVelocity else vx <= -commitVelocity
+											val distanceCommits = abs(totalDx) >= minOf(triggerDistance, width * 0.25f)
+											if(progress >= 0.25f || distanceCommits || velocityCommits) {
+												settleJob?.cancel()
+												settleJob = scope.launch {
+													animate(
+														initialValue = progress,
+														targetValue = 1f,
+														animationSpec = spring(
+															dampingRatio = Spring.DampingRatioNoBouncy,
+															stiffness = Spring.StiffnessMediumLow,
+														),
+													) { value, _ ->
+														progress = value
+													}
+													commitFromGesture()
+												}
+											} else {
+												animateBackToRest()
 											}
 										}
-									} else {
-										scope.launch {
-											offsetX.animateTo(
-												targetValue = 0f,
-												animationSpec = spring(
-													dampingRatio = Spring.DampingRatioNoBouncy,
-													stiffness = Spring.StiffnessMedium,
-												),
-											)
+										break
+									}
+									if(change.isConsumed) {
+										cancelled = true
+										break
+									}
+									val delta = change.positionChange()
+									totalDx += delta.x
+									totalDy += delta.y
+									if(!dragging) {
+										if(abs(totalDy) > touchSlop && abs(totalDy) >= abs(totalDx)) {
+											cancelled = true
+											break
+										}
+										val dominantRight = totalDx > touchSlop && abs(totalDx) > abs(totalDy) * 1.25f
+										val dominantLeft = totalDx < -touchSlop && abs(totalDx) > abs(totalDy) * 1.25f
+										if(dominantRight || (dominantLeft && startedRightEdge)) {
+											dragging = true
+											swipeSign = if(totalDx > 0f) 1f else -1f
+											velocityTracker.resetTracking()
+											settleJob?.cancel()
+										} else if(dominantLeft) {
+											cancelled = true
+											break
 										}
 									}
+									if(dragging) {
+										change.consume()
+										velocityTracker.addPosition(change.uptimeMillis, change.position)
+										val width = size.width.toFloat().coerceAtLeast(1f)
+										val fraction = (abs(totalDx) / width).coerceIn(0f, 1f)
+										progress = fraction
+									}
 								}
-								break
-							}
-							if(change.isConsumed) {
-								cancelled = true
-								break
-							}
-							val delta = change.positionChange()
-							totalDx += delta.x
-							totalDy += delta.y
-							if(!dragging) {
-								if(abs(totalDy) > touchSlop && abs(totalDy) >= abs(totalDx)) {
-									cancelled = true
-									break
-								}
-								val dominantRight = totalDx > touchSlop && abs(totalDx) > abs(totalDy) * 1.25f
-								val dominantLeft = totalDx < -touchSlop && abs(totalDx) > abs(totalDy) * 1.25f
-								if(dominantRight || (dominantLeft && startedRightEdge)) {
-									dragging = true
-									velocityTracker.resetTracking()
-								} else if(dominantLeft) {
-									cancelled = true
-									break
-								}
-							}
-							if(dragging) {
-								change.consume()
-								velocityTracker.addPosition(change.uptimeMillis, change.position)
-								dragPx = (dragPx + delta.x).coerceIn(-size.width.toFloat(), size.width.toFloat())
-								scope.launch { offsetX.snapTo(dragPx) }
-							}
-						}
-						if(cancelled && dragPx != 0f) {
-							scope.launch {
-								offsetX.animateTo(
-									targetValue = 0f,
-									animationSpec = spring(stiffness = Spring.StiffnessMedium),
-								)
+								if(cancelled && progress > 0f) animateBackToRest()
 							}
 						}
 					}
+				} else Modifier,
+			),
+	) {
+		// 平滑交叉淡入淡出：当前页位图用 drawImage(alpha) 直接叠在上一级页上，不再用黑色遮罩，
+	// 避免中途闪黑；缓动让起止都柔和。
+	val backEase: (Float) -> Float = { value ->
+		val x = value.coerceIn(0f, 1f)
+		x * x * (3f - 2f * x)
+	}
+	if(background != null) {
+		Box(
+			Modifier
+				.fillMaxSize()
+				.graphicsLayer { translationX = 0f }
+				.drawWithContent {
+					val snap = bgSnapshot
+					if(snap != null && bgDrawVersion[0] == bgCapturedVersion[0]) {
+						drawImage(
+							image = snap,
+							dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+						)
+					} else {
+						bgLayer.record { this@drawWithContent.drawContent() }
+						drawLayer(bgLayer)
+						bgDrawVersion[0]++
+					}
 				}
+				.clearAndSetSemantics {},
+		) { background() }
+	}
+	Box(
+		Modifier
+			.fillMaxSize()
+			.graphicsLayer {
+				val p = progress.coerceIn(0f, 1f)
+				val eased = backEase(p)
+				// 当前页向右轻移（10% 屏宽）并让出上一级页；上一级页保持原位。
+				translationX = size.width * 0.10f * eased
+				// 有缓存位图时在 drawWithContent 里用 drawImage(alpha) 做交叉淡化；
+				// 仅缓存未就绪的实时回退路径才用图层 alpha。
+				val snap = pageSnapshot
+				val usingSnapshot = p > 0f && snap != null && pageDrawVersion[0] == pageCapturedVersion[0]
+				alpha = if(usingSnapshot || p <= 0f) 1f else 1f - eased
+			}
+			.drawWithContent {
+				val p = progress.coerceIn(0f, 1f)
+				val snap = pageSnapshot
+				if(p > 0f && snap != null && pageDrawVersion[0] == pageCapturedVersion[0]) {
+					val alpha = 1f - backEase(p)
+					if(alpha > 0f) {
+						drawImage(
+							image = snap,
+							alpha = alpha,
+							dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+						)
+					}
+					return@drawWithContent
+				}
+				pageLayer.record { this@drawWithContent.drawContent() }
+				drawLayer(pageLayer)
+				pageDrawVersion[0]++
 			},
 	) {
-		val progress = (abs(offsetX.value) / constraints.maxWidth.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
-		Box(
-			modifier = Modifier
-				.fillMaxSize()
-				.graphicsLayer {
-					translationX = offsetX.value
-					alpha = 1f - progress * 0.18f
-					// M3 Expressive 预测式返回：页面随进度缩小、圆角增大并浮起阴影。
-					val shrink = 1f - progress * 0.08f
-					scaleX = shrink
-					scaleY = shrink
-					shape = RoundedCornerShape((progress * 24f).dp)
-					clip = true
-					shadowElevation = progress * 10f.dp.toPx()
-				},
-		) {
-			content()
-		}
+		content()
+	}
 	}
 }
 

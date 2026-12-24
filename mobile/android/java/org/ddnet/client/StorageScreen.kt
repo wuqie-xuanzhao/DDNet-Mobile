@@ -2,7 +2,6 @@ package org.ddnet.client
 
 import android.os.Build
 import android.text.format.Formatter
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -56,6 +55,8 @@ internal fun StorageScreen(
 	onNotice: (String) -> Unit = {},
 	onClearPings: () -> Unit,
 	active: Boolean = true,
+	onPredictiveBack: (() -> Unit)? = null,
+	background: (@Composable () -> Unit)? = null,
 ) {
 	val context = LocalContext.current
 	val user = context.getExternalFilesDir(null)?.resolve("user")
@@ -123,8 +124,12 @@ internal fun StorageScreen(
 			clearing = null
 		}
 	}
-	BackHandler(onBack = onBack, enabled = active && clearing == null)
-	SwipeBackContainer(enabled = active && clearing == null, onBack = onBack) {
+	SwipeBackContainer(
+		enabled = active && clearing == null,
+		onBack = onBack,
+		onPredictiveBack = onPredictiveBack,
+		background = background,
+	) {
 		Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
 			BackTitleHeader("存储与缓存", onBack = { if(clearing == null) onBack() })
 			if(clearing != null) LinearProgressIndicator(Modifier.fillMaxWidth())

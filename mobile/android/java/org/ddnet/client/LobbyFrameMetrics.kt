@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
 
 internal class LobbyFrameMetrics(private val window: Window) : AutoCloseable {
 	private companion object {
-		const val SAMPLE_INTERVAL_MS = 20L // 50 Hz
+		const val SAMPLE_INTERVAL_MS = 20L // 50 Hz 实时展示；空闲时不跑任何定时器
 		const val WINDOW_FRAMES = 120
 		const val IDLE_MS = 500L
 	}
@@ -31,7 +31,8 @@ internal class LobbyFrameMetrics(private val window: Window) : AutoCloseable {
 	private var droppedReports = 0
 	private var enabled = false
 	private var attached = false
-	private var idlePublished = false
+	private var publishScheduled = false
+	private var skipNextFrame = false
 	@Suppress("DEPRECATION")
 	private val budgetNanos = run {
 		val rate = window.context.getSystemService(WindowManager::class.java)
@@ -46,8 +47,7 @@ internal class LobbyFrameMetrics(private val window: Window) : AutoCloseable {
 	private fun publish() {
 		val count = frameDurations.size
 		if(count == 0 || fpsSamples.isEmpty()) {
-			report = "$tab · 空闲"
-			history = emptyList()
+			publishIdle()
 			return
 		}
 		val sorted = frameDurations.sorted()
@@ -61,38 +61,65 @@ internal class LobbyFrameMetrics(private val window: Window) : AutoCloseable {
 		history = fpsSamples.toList()
 	}
 
-	// 50 Hz 采样：用窗口内真实帧间隔的平均值换算 FPS，避免 20ms 窗口内 2/3 帧
-	// 交替导致的量化抖动（120Hz 稳定时应稳定在 120，掉帧才出现波动）。
-	private val sampleTimer = object : Runnable {
-		override fun run() {
-			if(!enabled) return
-			val now = SystemClock.uptimeMillis()
-			if(gapCount > 0) {
-				val averageGap = gapSumNanos.toDouble() / gapCount
-				gapSumNanos = 0
-				gapCount = 0
-				if(averageGap > 0.0) {
-					fpsSamples.addLast((1_000_000_000.0 / averageGap).toFloat())
-					while(fpsSamples.size > WINDOW_FRAMES) fpsSamples.removeFirst()
-					idlePublished = false
-					publish()
-				}
-			} else if(!idlePublished && fpsSamples.isNotEmpty() && now - lastFrameUptime >= IDLE_MS) {
-				idlePublished = true
-				fpsSamples.clear()
-				frameDurations.clear()
-				report = "$tab · 空闲"
-				history = emptyList()
-			}
-			handler.postDelayed(this, SAMPLE_INTERVAL_MS)
-		}
+	private fun publishIdle() {
+		val idleText = "$tab · 空闲"
+		if(report == idleText && history.isEmpty()) return
+		frameDurations.clear()
+		fpsSamples.clear()
+		lastFrameAt = 0L
+		gapSumNanos = 0L
+		gapCount = 0
+		droppedReports = 0
+		report = idleText
+		history = emptyList()
+		// 这次状态写入自己会引发一帧，标记跳过，避免空闲后还要多跑一拍。
+		skipNextFrame = true
 	}
+
+	private val publishTimer = Runnable { publishSample() }
+	private val idleTimer = Runnable {
+		if(enabled && SystemClock.uptimeMillis() - lastFrameUptime >= IDLE_MS) publishIdle()
+	}
+
+	private fun schedulePublish() {
+		if(!enabled || tab.isEmpty() || publishScheduled) return
+		publishScheduled = true
+		handler.postDelayed(publishTimer, SAMPLE_INTERVAL_MS)
+	}
+
+	private fun publishSample() {
+		publishScheduled = false
+		if(!enabled) return
+		if(gapCount == 0) {
+			if(SystemClock.uptimeMillis() - lastFrameUptime >= IDLE_MS) publishIdle()
+			return
+		}
+		val averageGap = gapSumNanos.toDouble() / gapCount
+		gapSumNanos = 0L
+		gapCount = 0
+		if(averageGap <= 0.0) return
+		fpsSamples.addLast((1_000_000_000.0 / averageGap).toFloat())
+		while(fpsSamples.size > WINDOW_FRAMES) fpsSamples.removeFirst()
+		publish()
+		// 悬浮层写状态会额外触发一帧；跳过这一帧，避免把监控自己算成真实动画帧。
+		skipNextFrame = true
+		handler.removeCallbacks(idleTimer)
+		handler.postDelayed(idleTimer, IDLE_MS)
+	}
+
 	private val listener = Window.OnFrameMetricsAvailableListener { _, metrics, dropped ->
 		if(!enabled) return@OnFrameMetricsAvailableListener
 		val duration = metrics.getMetric(FrameMetrics.TOTAL_DURATION)
 		if(duration < 0) return@OnFrameMetricsAvailableListener
 		val vsync = if(Build.VERSION.SDK_INT >= 34) metrics.getMetric(FrameMetrics.VSYNC_TIMESTAMP) else -1L
 		val now = if(vsync > 0) vsync else System.nanoTime()
+		lastFrameUptime = SystemClock.uptimeMillis()
+		if(skipNextFrame) {
+			// 悬浮层自己刷新出来的帧：更新基准时间但不采样、也不再排下一次更新。
+			skipNextFrame = false
+			lastFrameAt = now
+			return@OnFrameMetricsAvailableListener
+		}
 		if(lastFrameAt != 0L) {
 			val gap = now - lastFrameAt
 			if(gap in 1..100_000_000L) {
@@ -104,20 +131,22 @@ internal class LobbyFrameMetrics(private val window: Window) : AutoCloseable {
 		frameDurations.addLast(duration)
 		while(frameDurations.size > WINDOW_FRAMES) frameDurations.removeFirst()
 		droppedReports += dropped
-		lastFrameUptime = SystemClock.uptimeMillis()
+		schedulePublish()
 	}
 
 	fun setEnabled(active: Boolean) {
 		if(active == enabled) return
 		enabled = active
-		handler.removeCallbacks(sampleTimer)
+		handler.removeCallbacks(publishTimer)
+		handler.removeCallbacks(idleTimer)
+		publishScheduled = false
 		if(active) {
 			if(!attached) {
 				window.addOnFrameMetricsAvailableListener(listener, handler)
 				attached = true
 			}
 			resetSample()
-			if(tab.isNotEmpty()) handler.postDelayed(sampleTimer, SAMPLE_INTERVAL_MS) else report = "Debug · 等待采样"
+			if(tab.isNotEmpty()) report = "$tab · 等待采样"
 		} else {
 			if(attached) {
 				window.removeOnFrameMetricsAvailableListener(listener)
@@ -128,12 +157,14 @@ internal class LobbyFrameMetrics(private val window: Window) : AutoCloseable {
 	}
 
 	fun startTab(label: String) {
-		handler.removeCallbacks(sampleTimer)
+		handler.removeCallbacks(publishTimer)
+		handler.removeCallbacks(idleTimer)
+		publishScheduled = false
 		tab = label
 		scrolling = false
 		if(!enabled) return
 		resetSample()
-		handler.postDelayed(sampleTimer, SAMPLE_INTERVAL_MS)
+		report = "$label · 等待采样"
 	}
 
 	fun setServerScrolling(active: Boolean) {
@@ -144,17 +175,18 @@ internal class LobbyFrameMetrics(private val window: Window) : AutoCloseable {
 	private fun resetSample() {
 		frameDurations.clear()
 		fpsSamples.clear()
-		lastFrameAt = 0
-		gapSumNanos = 0
+		lastFrameAt = 0L
+		gapSumNanos = 0L
 		gapCount = 0
 		lastFrameUptime = SystemClock.uptimeMillis()
 		droppedReports = 0
-		idlePublished = false
 	}
 
 	override fun close() {
 		enabled = false
-		handler.removeCallbacks(sampleTimer)
+		handler.removeCallbacks(publishTimer)
+		handler.removeCallbacks(idleTimer)
+		publishScheduled = false
 		if(attached) {
 			window.removeOnFrameMetricsAvailableListener(listener)
 			attached = false

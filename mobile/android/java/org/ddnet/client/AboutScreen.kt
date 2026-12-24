@@ -10,8 +10,9 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Xml
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -197,6 +198,8 @@ private object UpdateDownload {
 @Composable
 internal fun AboutScreen(
 	onBack: () -> Unit,
+	onPredictiveBack: (() -> Unit)? = null,
+	background: (@Composable () -> Unit)? = null,
 	onPreviewUpdateDialog: ((AndroidRelease) -> Unit)? = null,
 	active: Boolean = true,
 ) {
@@ -225,6 +228,8 @@ internal fun AboutScreen(
 	val busy = checking || UpdateDownload.busy
 	var status by remember { mutableStateOf("") }
 	var aboutPage by remember { mutableStateOf<AboutPage?>(null) }
+	var suppressTransition by remember { mutableStateOf(false) }
+	val aboutListScroll = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
 	var licenseOpen by remember { mutableStateOf(false) }
 	var thirdPartyOpen by remember { mutableStateOf(false) }
 	var changelog by remember { mutableStateOf<List<ReleaseNote>?>(null) }
@@ -267,8 +272,12 @@ internal fun AboutScreen(
 		if(found != null && compareReleaseVersions(found.version, app.versionName.orEmpty()) > 0) release = found
 		else status = if(found == null) "尚未发布可更新版本" else ""
 	}
-	BackHandler(enabled = active && aboutPage == null, onBack = onBack)
-	BackHandler(enabled = active && aboutPage != null) { aboutPage = null }
+	LaunchedEffect(aboutPage) {
+		if(suppressTransition) {
+			withFrameNanos { }
+			suppressTransition = false
+		}
+	}
 	LaunchedEffect(Unit) {
 		if(!UpdateDownload.busy) refresh()
 	}
@@ -339,18 +348,208 @@ internal fun AboutScreen(
 	val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
 	@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 	val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+	val aboutListContent: @Composable () -> Unit = {
+		Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+			BackTitleHeader("关于", onBack)
+			Column(
+				Modifier
+					.fillMaxSize()
+					.verticalScroll(aboutListScroll)
+					.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+				verticalArrangement = Arrangement.spacedBy(12.dp),
+			) {
+				Surface(
+					shape = MaterialTheme.shapes.large,
+					color = MaterialTheme.colorScheme.surfaceContainerLow,
+					modifier = Modifier.fillMaxWidth(),
+				) {
+					Column(
+						Modifier.fillMaxWidth().padding(20.dp),
+						horizontalAlignment = Alignment.CenterHorizontally,
+						verticalArrangement = Arrangement.spacedBy(6.dp),
+					) {
+						appIcon?.let { icon ->
+							Image(
+								bitmap = icon,
+								contentDescription = null,
+								modifier = Modifier.size(76.dp).clip(MaterialTheme.shapes.extraLarge),
+							)
+						}
+						Text("DDNet Mobile", style = MaterialTheme.typography.headlineSmall)
+						Surface(
+							shape = CircleShape,
+							color = MaterialTheme.colorScheme.primaryContainer,
+							contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+						) {
+							Text(
+								text = "v${app.versionName}",
+								modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
+								style = MaterialTheme.typography.labelLarge,
+							)
+						}
+						Text(
+							text = "作者 DYL · DDraceNetwork 观战、回放与服务器管理",
+							style = MaterialTheme.typography.bodySmall,
+							color = MaterialTheme.colorScheme.onSurfaceVariant,
+							textAlign = TextAlign.Center,
+						)
+					}
+				}
+				SectionCard("更新") {
+					SettingChoices(
+						title = "更新通道",
+						values = listOf("正式版", "预览版"),
+						selected = if(channel == CHANNEL_PREVIEW) 1 else 0,
+					) { index ->
+						val value = if(index == 1) CHANNEL_PREVIEW else CHANNEL_STABLE
+						if(!busy && channel != value) {
+							UpdateDownload.clear()
+							channel = value
+							preferences.edit().putString("channel", value).apply()
+							refresh()
+						}
+					}
+					HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+					AboutRow(
+						title = "检查更新",
+						trailing = when {
+							UpdateDownload.busy -> "下载中…"
+							checking -> "检查中…"
+							release != null -> "可更新至 ${release?.version}"
+							else -> "已是最新"
+						},
+						enabled = !busy,
+					) { refresh() }
+					HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+					AboutRow(
+						title = "更新镜像",
+						trailing = resolveMirrorChannelDisplay(mirrorChannel, customMirror),
+						enabled = !busy,
+					) {
+						mirrorDraft = customMirror
+						mirrorDialogChannel = mirrorChannel
+					}
+					HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+					AboutRow(
+						title = "系统代理",
+						trailing = when {
+							manualProxy.isNotBlank() && autoProxy -> "自动/手动"
+							manualProxy.isNotBlank() -> "手动"
+							autoProxy -> "自动识别"
+							else -> "已关闭"
+						},
+					) {
+						aboutPage = AboutPage.PROXY
+					}
+					HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+					AboutRow("更新日志", changelog?.firstOrNull()?.version ?: "") { aboutPage = AboutPage.CHANGELOG }
+					if(isDebuggable && onPreviewUpdateDialog != null) {
+						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+						AboutRow("预览更新弹窗（Debug）", "模拟新版本提醒") {
+							onPreviewUpdateDialog(
+								release ?: AndroidRelease(
+									version = "v${app.versionName ?: "1.0.0"}-preview.test",
+									apk = "$RELEASE_PAGE/download/preview/$APK_NAME",
+									sums = "$RELEASE_PAGE/download/preview/SHA256SUMS.txt",
+									mirror = null,
+									prerelease = channel == CHANNEL_PREVIEW,
+									notes = "### 更新亮点\n- M3 Expressive 视觉与动效统一\n- 修复观战信息滚动掉帧与设置页返回跳动\n\n| 平台 | 构建产物 | 说明 |\n| --- | --- | --- |\n| Android | `DDNet-mobile.apk` | 通用安装包 |\n| HarmonyOS | `DDNet-mobile-harmony.hap` | NEXT 原生壳 |",
+								),
+							)
+						}
+					}
+				}
+				val update = release
+				val verifiedApk = UpdateDownload.apk
+				if(update != null || verifiedApk != null || busy || UpdateDownload.status.isNotBlank()) {
+					Surface(
+						shape = MaterialTheme.shapes.large,
+						color = if(update != null || verifiedApk != null) MaterialTheme.colorScheme.primaryContainer
+						else MaterialTheme.colorScheme.surfaceContainerLow,
+						modifier = Modifier.fillMaxWidth(),
+					) {
+						Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+							if(update != null) {
+								Text(
+									text = "可更新至 ${update.version}${if(update.prerelease) "（预览版）" else ""}",
+									style = MaterialTheme.typography.titleMedium,
+								)
+								val mirrorUrl = activeMirrorPrefix?.let { rewriteWithMirror(update.apk, it) } ?: update.mirror
+								val sources = if(mirrorUrl != null && activeMirrorPrefix != null) {
+									listOf("镜像" to mirrorUrl, "GitHub" to update.apk)
+								} else {
+									listOfNotNull("GitHub" to update.apk, mirrorUrl?.let { "镜像" to it })
+								}
+								Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+									for((label, source) in sources) {
+										FilledTonalButton(enabled = !busy, onClick = {
+											val fallback = if(source == update.apk) mirrorUrl else update.apk
+											UpdateDownload.start(
+												context.applicationContext,
+												update,
+												source,
+												fallback,
+												activeMirrorPrefix,
+												autoProxy,
+												PackageInfoCompat.getLongVersionCode(app),
+											)
+										}) { Text(label) }
+									}
+								}
+							}
+							if(verifiedApk != null) {
+								Button(enabled = !busy, onClick = {
+									run {
+										if(Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
+											context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
+											status = "授权后返回此页，点击安装更新"
+										} else {
+											val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", verifiedApk)
+											context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+												.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+										}
+									}
+								}) { Text("安装更新") }
+							}
+							if(busy) {
+								val fraction = UpdateDownload.progress
+								if(fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+								else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+							}
+							if(UpdateDownload.busy) TextButton(onClick = UpdateDownload::cancel) { Text("取消下载") }
+							if(UpdateDownload.status.isNotBlank()) Text(UpdateDownload.status, style = MaterialTheme.typography.bodySmall)
+						}
+					}
+				}
+				if(status.isNotBlank() && status != "当前已是最新版本") {
+					StatusNoticeBanner(message = status, onDismiss = { status = "" })
+				}
+				SectionCard("项目") {
+					AboutRow("源代码", "GitHub") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(REPO_URL))) }
+					HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+					AboutRow("开源许可证", "") { licenseOpen = true }
+					HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+					AboutRow("第三方许可证", "") { thirdPartyOpen = true }
+				}
+			}
+		}
+	}
 	AnimatedContent(
 		targetState = aboutPage,
 		transitionSpec = {
-			val spec = if(targetState != null) {
-				(slideInHorizontally(spatialSpec) { it / 4 } + fadeIn(effectsSpec)) togetherWith
-					(slideOutHorizontally(spatialSpec) { -it / 4 } + fadeOut(effectsSpec))
+			if(suppressTransition) {
+				EnterTransition.None togetherWith ExitTransition.None
 			} else {
-				(slideInHorizontally(spatialSpec) { -it / 4 } + fadeIn(effectsSpec)) togetherWith
-					(slideOutHorizontally(spatialSpec) { it / 4 } + fadeOut(effectsSpec))
+				val spec = if(targetState != null) {
+					(slideInHorizontally(spatialSpec) { it / 4 } + fadeIn(effectsSpec)) togetherWith
+						(slideOutHorizontally(spatialSpec) { -it / 4 } + fadeOut(effectsSpec))
+				} else {
+					(slideInHorizontally(spatialSpec) { -it / 4 } + fadeIn(effectsSpec)) togetherWith
+						(slideOutHorizontally(spatialSpec) { it / 4 } + fadeOut(effectsSpec))
+				}
+				// 目标页始终在更高 Z 轴，返回时旧页退出不会截获触摸。
+				spec.apply { targetContentZIndex = 1f }
 			}
-			// 目标页始终在更高 Z 轴，返回时旧页退出不会截获触摸。
-			spec.apply { targetContentZIndex = 1f }
 		},
 		label = "aboutChangelogNav",
 		modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
@@ -367,7 +566,15 @@ internal fun AboutScreen(
 				},
 		) {
 		if(showPage == AboutPage.CHANGELOG) {
-			SwipeBackContainer(enabled = active, onBack = { aboutPage = null }) {
+			SwipeBackContainer(
+				enabled = active,
+				onBack = { aboutPage = null },
+				onPredictiveBack = {
+					suppressTransition = true
+					aboutPage = null
+				},
+				background = aboutListContent,
+			) {
 				ChangelogScreen(
 					notes = changelog,
 					error = changelogError,
@@ -381,7 +588,15 @@ internal fun AboutScreen(
 		} else if(showPage == AboutPage.PROXY) {
 			val manualValid = manualProxyDraft.isBlank() || parseManualProxy(manualProxyDraft) != null
 			val savedManual = manualProxyDraft.trim()
-			SwipeBackContainer(enabled = active, onBack = { aboutPage = null }) {
+			SwipeBackContainer(
+				enabled = active,
+				onBack = { aboutPage = null },
+				onPredictiveBack = {
+					suppressTransition = true
+					aboutPage = null
+				},
+				background = aboutListContent,
+			) {
 				Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
 					BackTitleHeader("系统代理", onBack = { aboutPage = null })
 					Column(
@@ -445,192 +660,12 @@ internal fun AboutScreen(
 				}
 			}
 		} else {
-			SwipeBackContainer(enabled = active, onBack = onBack) {
-				Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-					BackTitleHeader("关于", onBack)
-				Column(
-					Modifier
-						.fillMaxSize()
-						.verticalScroll(rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) })
-						.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-					verticalArrangement = Arrangement.spacedBy(12.dp),
-				) {
-					Surface(
-						shape = MaterialTheme.shapes.large,
-						color = MaterialTheme.colorScheme.surfaceContainerLow,
-						modifier = Modifier.fillMaxWidth(),
-					) {
-						Column(
-							Modifier.fillMaxWidth().padding(20.dp),
-							horizontalAlignment = Alignment.CenterHorizontally,
-							verticalArrangement = Arrangement.spacedBy(6.dp),
-						) {
-							appIcon?.let { icon ->
-								Image(
-									bitmap = icon,
-									contentDescription = null,
-									modifier = Modifier.size(76.dp).clip(MaterialTheme.shapes.extraLarge),
-								)
-							}
-							Text("DDNet Mobile", style = MaterialTheme.typography.headlineSmall)
-							Surface(
-								shape = CircleShape,
-								color = MaterialTheme.colorScheme.primaryContainer,
-								contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-							) {
-								Text(
-									text = "v${app.versionName}",
-									modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
-									style = MaterialTheme.typography.labelLarge,
-								)
-							}
-							Text(
-								text = "作者 DYL · DDraceNetwork 观战、回放与服务器管理",
-								style = MaterialTheme.typography.bodySmall,
-								color = MaterialTheme.colorScheme.onSurfaceVariant,
-								textAlign = TextAlign.Center,
-							)
-						}
-					}
-					SectionCard("更新") {
-						SettingChoices(
-							title = "更新通道",
-							values = listOf("正式版", "预览版"),
-							selected = if(channel == CHANNEL_PREVIEW) 1 else 0,
-						) { index ->
-							val value = if(index == 1) CHANNEL_PREVIEW else CHANNEL_STABLE
-							if(!busy && channel != value) {
-								UpdateDownload.clear()
-								channel = value
-								preferences.edit().putString("channel", value).apply()
-								refresh()
-							}
-						}
-						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-						AboutRow(
-							title = "检查更新",
-							trailing = when {
-								UpdateDownload.busy -> "下载中…"
-								checking -> "检查中…"
-								release != null -> "可更新至 ${release?.version}"
-								else -> "已是最新"
-							},
-							enabled = !busy,
-						) { refresh() }
-						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-						AboutRow(
-							title = "更新镜像",
-							trailing = resolveMirrorChannelDisplay(mirrorChannel, customMirror),
-							enabled = !busy,
-						) {
-							mirrorDraft = customMirror
-							mirrorDialogChannel = mirrorChannel
-						}
-						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-						AboutRow(
-							title = "系统代理",
-							trailing = when {
-								manualProxy.isNotBlank() && autoProxy -> "自动/手动"
-								manualProxy.isNotBlank() -> "手动"
-								autoProxy -> "自动识别"
-								else -> "已关闭"
-							},
-						) {
-							aboutPage = AboutPage.PROXY
-						}
-						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-						AboutRow("更新日志", changelog?.firstOrNull()?.version ?: "") { aboutPage = AboutPage.CHANGELOG }
-						if(isDebuggable && onPreviewUpdateDialog != null) {
-							HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-							AboutRow("预览更新弹窗（Debug）", "模拟新版本提醒") {
-								onPreviewUpdateDialog(
-									release ?: AndroidRelease(
-										version = "v${app.versionName ?: "1.0.0"}-preview.test",
-										apk = "$RELEASE_PAGE/download/preview/$APK_NAME",
-										sums = "$RELEASE_PAGE/download/preview/SHA256SUMS.txt",
-										mirror = null,
-										prerelease = channel == CHANNEL_PREVIEW,
-										notes = "### 更新亮点\n- M3 Expressive 视觉与动效统一\n- 修复观战信息滚动掉帧与设置页返回跳动\n\n| 平台 | 构建产物 | 说明 |\n| --- | --- | --- |\n| Android | `DDNet-mobile.apk` | 通用安装包 |\n| HarmonyOS | `DDNet-mobile-harmony.hap` | NEXT 原生壳 |",
-									),
-								)
-							}
-						}
-					}
-					val update = release
-					val verifiedApk = UpdateDownload.apk
-					if(update != null || verifiedApk != null || busy || UpdateDownload.status.isNotBlank()) {
-						Surface(
-							shape = MaterialTheme.shapes.large,
-							color = if(update != null || verifiedApk != null) MaterialTheme.colorScheme.primaryContainer
-							else MaterialTheme.colorScheme.surfaceContainerLow,
-							modifier = Modifier.fillMaxWidth(),
-						) {
-							Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-								if(update != null) {
-									Text(
-										text = "可更新至 ${update.version}${if(update.prerelease) "（预览版）" else ""}",
-										style = MaterialTheme.typography.titleMedium,
-									)
-									val mirrorUrl = activeMirrorPrefix?.let { rewriteWithMirror(update.apk, it) } ?: update.mirror
-									val sources = if(mirrorUrl != null && activeMirrorPrefix != null) {
-										listOf("镜像" to mirrorUrl, "GitHub" to update.apk)
-									} else {
-										listOfNotNull("GitHub" to update.apk, mirrorUrl?.let { "镜像" to it })
-									}
-									Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-										for((label, source) in sources) {
-											FilledTonalButton(enabled = !busy, onClick = {
-												val fallback = if(source == update.apk) mirrorUrl else update.apk
-												UpdateDownload.start(
-													context.applicationContext,
-													update,
-													source,
-													fallback,
-													activeMirrorPrefix,
-													autoProxy,
-													PackageInfoCompat.getLongVersionCode(app),
-												)
-											}) { Text(label) }
-										}
-									}
-								}
-								if(verifiedApk != null) {
-									Button(enabled = !busy, onClick = {
-										run {
-											if(Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
-												context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
-												status = "授权后返回此页，点击安装更新"
-											} else {
-												val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", verifiedApk)
-												context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-													.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-											}
-										}
-									}) { Text("安装更新") }
-								}
-								if(busy) {
-									val fraction = UpdateDownload.progress
-									if(fraction == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-									else LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-								}
-								if(UpdateDownload.busy) TextButton(onClick = UpdateDownload::cancel) { Text("取消下载") }
-								if(UpdateDownload.status.isNotBlank()) Text(UpdateDownload.status, style = MaterialTheme.typography.bodySmall)
-							}
-						}
-					}
-					if(status.isNotBlank() && status != "当前已是最新版本") {
-						StatusNoticeBanner(message = status, onDismiss = { status = "" })
-					}
-					SectionCard("项目") {
-						AboutRow("源代码", "GitHub") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(REPO_URL))) }
-						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-						AboutRow("开源许可证", "") { licenseOpen = true }
-						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-						AboutRow("第三方许可证", "") { thirdPartyOpen = true }
-					}
-				}
-			}
-		}
+			SwipeBackContainer(
+				enabled = active,
+				onBack = onBack,
+				onPredictiveBack = onPredictiveBack,
+				background = background,
+			) { aboutListContent() }
 		}
 		}
 	}

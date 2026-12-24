@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.text.format.Formatter
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -164,7 +163,13 @@ private enum class PreviewBackdrop(val label: String) {
 }
 
 @Composable
-internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false, active: Boolean = true) {
+internal fun ResourceScreen(
+	onBack: () -> Unit,
+	liveSession: Boolean = false,
+	active: Boolean = true,
+	onPredictiveBack: (() -> Unit)? = null,
+	background: (@Composable () -> Unit)? = null,
+) {
 	val context = LocalContext.current
 	val scope = rememberCoroutineScope()
 	var slot by rememberSaveable { mutableStateOf(TextureSlot.Game) }
@@ -405,8 +410,12 @@ internal fun ResourceScreen(onBack: () -> Unit, liveSession: Boolean = false, ac
 		if(!busy && lightbox == null) onBack()
 	}
 
-	BackHandler(enabled = active && lightbox == null, onBack = ::leave)
-	SwipeBackContainer(enabled = active && !busy && lightbox == null, onBack = ::leave) {
+	SwipeBackContainer(
+		enabled = active && !busy && lightbox == null,
+		onBack = ::leave,
+		onPredictiveBack = onPredictiveBack?.let { back -> { if(!busy && lightbox == null) back() } },
+		background = background,
+	) {
 		Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
 			BackTitleHeader("资源与工坊", onBack = ::leave)
 			LazyRow(
