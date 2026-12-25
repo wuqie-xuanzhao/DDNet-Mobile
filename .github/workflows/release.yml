@@ -105,7 +105,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: recursive
+          submodules: false
+
+      - name: Checkout submodules
+        shell: pwsh
+        run: git -c protocol.file.allow=always submodule update --init --recursive
 
       - name: Install portable CMake 3.31.6
         shell: pwsh
