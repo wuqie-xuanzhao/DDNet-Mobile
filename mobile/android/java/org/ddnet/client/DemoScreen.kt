@@ -22,11 +22,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -329,15 +327,8 @@ fun DemoScreen(
 							if(selecting) {
 								Checkbox(checked = isSelected, onCheckedChange = null)
 							} else {
-								FilledIconButton(
-									onClick = { onPlay(file) },
-									enabled = !working,
-									colors = IconButtonDefaults.filledIconButtonColors(
-										containerColor = MaterialTheme.colorScheme.primaryContainer,
-										contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-									),
-								) {
-									Icon(Ph.PlayFill, contentDescription = "播放")
+								IconButton(onClick = { onPlay(file) }, enabled = !working) {
+									Icon(Ph.PlayFill, contentDescription = "播放", tint = MaterialTheme.colorScheme.primary)
 								}
 							}
 							Column(

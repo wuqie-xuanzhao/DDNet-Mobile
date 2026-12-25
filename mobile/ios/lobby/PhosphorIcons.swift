@@ -1,6 +1,6 @@
 import SwiftUI
 
-// 由 @phosphor-icons/core 2.1.1 (MIT) 的 SVG 子集提供；图标位于 Assets.xcassets。
+// 由 @phosphor-icons/core 2.1.1 (MIT) 的 SVG 子集提供（bold，选中态 fill）；图标位于 Assets.xcassets。
 enum PhosphorIcon: String {
     case arrowLeft = "ph_arrow_left"
     case arrowsClockwise = "ph_arrows_clockwise"

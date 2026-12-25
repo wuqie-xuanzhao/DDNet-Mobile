@@ -229,7 +229,7 @@ struct DemoLibrary: View {
                                 HStack {
                                     PhIcon(selecting
                                         ? (selected.contains(file) ? .checkCircleFill : .circle)
-                                        : .playCircle, size: 20)
+                                        : .playFill, size: 20)
                                     Text(file.deletingPathExtension().lastPathComponent)
                                 }
                             }
