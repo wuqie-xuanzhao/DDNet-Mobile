@@ -52,7 +52,7 @@ internal fun StorageScreen(
 	onNotice: (String) -> Unit = {},
 	onClearPings: () -> Unit,
 	active: Boolean = true,
-	onPredictiveBack: (() -> Unit)? = null,
+	onPredictiveBack: (() -> Boolean)? = null,
 	background: (@Composable () -> Unit)? = null,
 ) {
 	val context = LocalContext.current

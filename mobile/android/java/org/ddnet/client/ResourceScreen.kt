@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -159,7 +160,7 @@ internal fun ResourceScreen(
 	onBack: () -> Unit,
 	liveSession: Boolean = false,
 	active: Boolean = true,
-	onPredictiveBack: (() -> Unit)? = null,
+	onPredictiveBack: (() -> Boolean)? = null,
 	background: (@Composable () -> Unit)? = null,
 ) {
 	val context = LocalContext.current
@@ -402,10 +403,13 @@ internal fun ResourceScreen(
 		if(!busy && lightbox == null) onBack()
 	}
 
+	// 忙碌期间必须显式消费返回键：否则会穿透到大厅的统一返回处理，2.5 秒内连按两次会直接退出大厅。
+	BackHandler(enabled = active && lightbox == null && busy) { }
+
 	SwipeBackContainer(
 		enabled = active && !busy && lightbox == null,
 		onBack = ::leave,
-		onPredictiveBack = onPredictiveBack?.let { back -> { if(!busy && lightbox == null) back() } },
+		onPredictiveBack = onPredictiveBack?.let { back -> { if(!busy && lightbox == null) back() else false } },
 		background = background,
 	) {
 		Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {

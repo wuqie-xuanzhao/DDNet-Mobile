@@ -140,6 +140,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private val LobbyDarkColorScheme = darkColorScheme(
@@ -596,7 +597,7 @@ private fun PlatformBackAnimationEffect(
 internal fun SwipeBackContainer(
 	enabled: Boolean = true,
 	onBack: () -> Unit,
-	onPredictiveBack: (() -> Unit)? = null,
+	onPredictiveBack: (() -> Boolean)? = null,
 	modifier: Modifier = Modifier,
 	background: (@Composable () -> Unit)? = null,
 	content: @Composable () -> Unit,
@@ -611,7 +612,7 @@ internal fun SwipeBackContainer(
 	var settleJob by remember { mutableStateOf<Job?>(null) }
 	val commitGuardUntil = remember { longArrayOf(0L) }
 	val systemProgressed = remember { booleanArrayOf(false) }
-	val commitCallback = rememberUpdatedState(onPredictiveBack ?: onBack)
+	val commitCallback = rememberUpdatedState<() -> Boolean>(onPredictiveBack ?: { onBack(); true })
 	val fallbackBack = rememberUpdatedState(onBack)
 	val interruptSignal = LocalBackAnimationInterrupt.current
 	val rootOnTop by remember { derivedStateOf { progress > 0f } }
@@ -646,11 +647,13 @@ internal fun SwipeBackContainer(
 		}
 	}
 
-	fun commitFromGesture() {
+	// 返回 true 表示已接受提交（发生导航）；false 表示拒绝（如忙碌/弹窗），调用方需回弹。
+	fun commitFromGesture(): Boolean {
 		val now = System.currentTimeMillis()
-		if(now < commitGuardUntil[0]) return
+		// 300ms 内重复提交视为已处理，避免回弹干扰已经在进行的退出过渡。
+		if(now < commitGuardUntil[0]) return true
 		commitGuardUntil[0] = now + 300L
-		commitCallback.value()
+		return commitCallback.value()
 	}
 
 	LaunchedEffect(enabled) {
@@ -712,7 +715,7 @@ internal fun SwipeBackContainer(
 			backCancelling = false
 			settleJob?.cancel()
 			settleJob = scope.launch {
-				var committed = false
+				var accepted: Boolean? = null
 				try {
 					if(progress < 1f) {
 						animate(
@@ -727,22 +730,25 @@ internal fun SwipeBackContainer(
 						) { value, _ ->
 							if(value >= 0.985f) {
 								progress = 1f
-								committed = true
-								commitFromGesture()
-								throw CancellationException("predictive back committed")
+								accepted = commitFromGesture()
+								throw CancellationException("predictive back settled")
 							}
 							progress = value
 						}
 					}
 				} catch(_: CancellationException) {
 					// settle 被触摸打断、或页面已经切换时协程会被取消；此时不能继续提交返回，
-					// 否则用户点击上一级页的触摸会被立刻切回根页面吞掉。真正提交只在上面完成。
-					return@launch
+					// 否则用户点击上一级页的触摸会被立刻切回根页面吞掉。
+					// 上面到达阈值后主动抛出的情况协程仍 active，accepted 已记录提交结果。
+					if(!isActive) return@launch
 				}
-				if(!committed) {
+				if(accepted == null) {
+					if(!isActive) return@launch
 					progress = 1f
-					commitFromGesture()
+					accepted = commitFromGesture()
 				}
+				// 回调因忙碌/弹窗等原因拒绝本次返回时弹回当前页，不能把 progress 留在 1。
+				if(accepted == false) animateBackToRest()
 			}
 		} else if(System.currentTimeMillis() >= commitGuardUntil[0]) {
 			fallbackBack.value()

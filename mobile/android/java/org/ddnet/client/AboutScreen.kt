@@ -196,7 +196,7 @@ private object UpdateDownload {
 @Composable
 internal fun AboutScreen(
 	onBack: () -> Unit,
-	onPredictiveBack: (() -> Unit)? = null,
+	onPredictiveBack: (() -> Boolean)? = null,
 	background: (@Composable () -> Unit)? = null,
 	onPreviewUpdateDialog: ((AndroidRelease) -> Unit)? = null,
 	active: Boolean = true,
@@ -227,6 +227,11 @@ internal fun AboutScreen(
 	var status by remember { mutableStateOf("") }
 	var aboutPage by remember { mutableStateOf<AboutPage?>(null) }
 	var suppressTransition by remember { mutableStateOf(false) }
+	fun navigateForward(target: AboutPage) {
+		// 只有预测式返回提交需要抑制过渡；主动进入子页面必须恢复正常动画。
+		suppressTransition = false
+		aboutPage = target
+	}
 	val aboutListScroll = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
 	var licenseOpen by remember { mutableStateOf(false) }
 	var thirdPartyOpen by remember { mutableStateOf(false) }
@@ -437,10 +442,10 @@ internal fun AboutScreen(
 							else -> "已关闭"
 						},
 					) {
-						aboutPage = AboutPage.PROXY
+						navigateForward(AboutPage.PROXY)
 					}
 					HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-					AboutRow("更新日志", changelog?.firstOrNull()?.version ?: "") { aboutPage = AboutPage.CHANGELOG }
+					AboutRow("更新日志", changelog?.firstOrNull()?.version ?: "") { navigateForward(AboutPage.CHANGELOG) }
 					if(isDebuggable && onPreviewUpdateDialog != null) {
 						HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 						AboutRow("预览更新弹窗（Debug）", "模拟新版本提醒") {
@@ -570,6 +575,7 @@ internal fun AboutScreen(
 				onPredictiveBack = {
 					suppressTransition = true
 					aboutPage = null
+					true
 				},
 				background = aboutListContent,
 			) {
@@ -592,6 +598,7 @@ internal fun AboutScreen(
 				onPredictiveBack = {
 					suppressTransition = true
 					aboutPage = null
+					true
 				},
 				background = aboutListContent,
 			) {

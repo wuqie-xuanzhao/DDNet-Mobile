@@ -137,9 +137,10 @@ internal fun SettingsScreen(
 	fun change(option: GamePreference, value: Int) {
 		onSettingsChange(settings.copy(gameOptions = settings.gameOptions + (option to value)))
 	}
-	fun navigatePredictive(target: String) {
+	fun navigatePredictive(target: String): Boolean {
 		suppressTransition = true
 		destinationKey = target
+		return true
 	}
 	fun navigateForward(target: String) {
 		// 只有预测式返回提交需要抑制过渡；任何主动进入页面都必须恢复正常动画，
@@ -344,7 +345,7 @@ private fun SettingsListBody(
 	change: (GamePreference, Int) -> Unit,
 	onSelectCategory: (String) -> Unit,
 	onBackToRoot: () -> Unit,
-	onPredictiveBackToRoot: (() -> Unit)? = null,
+	onPredictiveBackToRoot: (() -> Boolean)? = null,
 	background: (@Composable () -> Unit)? = null,
 	onOpenResources: () -> Unit,
 	onOpenStorage: () -> Unit,
