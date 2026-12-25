@@ -886,8 +886,8 @@ internal fun SwipeBackContainer(
 				)
 				.graphicsLayer {
 					val p = progress.coerceIn(0f, 1f)
-					// 上一级页从左侧 9% 屏宽处向右滑回原位（与实测 ChatGPT 当前页 8.9% 位移同幅）。
-					translationX = -size.width * 0.09f * (1f - backEase(p))
+					// 上一级页从左侧 25% 屏宽处向右滑回原位。
+					translationX = -size.width * 0.25f * (1f - backEase(p))
 					if(p <= 0f) {
 						alpha = 1f
 					} else {
@@ -927,8 +927,8 @@ internal fun SwipeBackContainer(
 			.graphicsLayer {
 				val p = progress.coerceIn(0f, 1f)
 				val eased = backEase(p)
-				// 当前页向右轻移（9% 屏宽，实测 ChatGPT 约 8.9%）；交叉淡化由上一级页在上层淡入完成。
-				translationX = size.width * 0.09f * eased
+				// 当前页向右轻移（20% 屏宽）；交叉淡化由上一级页在上层淡入完成。
+				translationX = size.width * 0.20f * eased
 				alpha = 1f
 			}
 			.drawWithContent {
@@ -956,7 +956,6 @@ internal fun SwipeBackContainer(
 @Composable
 internal fun Modifier.pointRippleClickable(
 	enabled: Boolean = true,
-	clickDelayMs: Long = 0L,
 	role: Role = Role.Button,
 	onClick: () -> Unit,
 ): Modifier {
@@ -1001,11 +1000,9 @@ internal fun Modifier.pointRippleClickable(
 			onClick = {
 				if(navigated) return@clickable
 				navigated = true
-				scope.launch {
-					if(clickDelayMs > 0L) delay(clickDelayMs)
-					navigated = false
-					onClick()
-				}
+				// 同步触发，避免延迟协程在页面退出/切换时被取消导致点击丢失。
+				onClick()
+				navigated = false
 			},
 		)
 }

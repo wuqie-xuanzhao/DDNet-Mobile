@@ -896,6 +896,7 @@ private fun SettingsGroupRow(entry: SettingsEntryMeta, onClick: () -> Unit) {
 	val colors = MaterialTheme.colorScheme
 	val interactionSource = remember { MutableInteractionSource() }
 	val pressed by interactionSource.collectIsPressedAsState()
+	val scope = rememberCoroutineScope()
 	// 快速点击时页面立刻开始切换；让按下的底色至少保留一小段，避免反馈一闪即逝。
 	var flash by remember { mutableStateOf(false) }
 	LaunchedEffect(flash) {

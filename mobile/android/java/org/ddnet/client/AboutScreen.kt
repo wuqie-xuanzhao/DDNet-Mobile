@@ -731,7 +731,7 @@ private fun AboutRow(title: String, trailing: String, enabled: Boolean = true, o
 		colors = transparentListItemColors(),
 		headlineContent = { Text(title) },
 		supportingContent = { if(trailing.isNotEmpty()) Text(trailing, maxLines = 1) },
-		modifier = Modifier.pointRippleClickable(enabled = enabled, clickDelayMs = 80L, onClick = onClick),
+		modifier = Modifier.pointRippleClickable(enabled = enabled, onClick = onClick),
 		trailingContent = { Icon(Ph.CaretRight, null) },
 	)
 }
