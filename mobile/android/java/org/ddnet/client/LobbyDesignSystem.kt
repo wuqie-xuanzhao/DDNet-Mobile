@@ -606,6 +606,7 @@ internal fun SwipeBackContainer(
 	val scope = rememberCoroutineScope()
 	// 进度直接用普通状态同步更新，避免每个手势事件都启动协程和触发 Animatable 互斥调度。
 	var progress by remember { mutableFloatStateOf(0f) }
+	var backCancelling by remember { mutableStateOf(false) }
 	var swipeSign by remember { mutableFloatStateOf(1f) }
 	var settleJob by remember { mutableStateOf<Job?>(null) }
 	val commitGuardUntil = remember { longArrayOf(0L) }
@@ -629,6 +630,8 @@ internal fun SwipeBackContainer(
 
 	fun animateBackToRest() {
 		settleJob?.cancel()
+		// 取消/回弹期间当前二级页已经重新成为操作目标，顶层一级页交互层必须立刻让出触摸。
+		backCancelling = true
 		settleJob = scope.launch {
 			animate(
 				initialValue = progress,
@@ -690,11 +693,13 @@ internal fun SwipeBackContainer(
 
 	val onStarted: () -> Unit = {
 		systemProgressed[0] = false
+		backCancelling = false
 		settleJob?.cancel()
 	}
 	val onProgress: (Float) -> Unit = { value ->
 		if(enabled) {
 			systemProgressed[0] = true
+			backCancelling = false
 			// 系统进度略放大到 1.5 倍；完成约需 0.67 屏宽。
 			progress = (value * 1.5f).coerceIn(0f, 1f)
 		}
@@ -704,6 +709,7 @@ internal fun SwipeBackContainer(
 	}
 	val onInvoked: () -> Unit = {
 		if(systemProgressed[0]) {
+			backCancelling = false
 			settleJob?.cancel()
 			settleJob = scope.launch {
 				var committed = false
@@ -857,68 +863,74 @@ internal fun SwipeBackContainer(
 		x * x * (3f - 2f * x)
 	}
 	if(background != null) {
-		Box(
-			Modifier
-				.fillMaxSize()
-				.zIndex(if(rootOnTop) 2f else 0f)
-				.then(
-					if(rootOnTop) {
-						Modifier
-							.pointerInput(Unit) {
-								// 返回动画期间触摸上一级页：在 Initial 阶段、子项处理点击之前就取消未完成的返回提交。
-								awaitEachGesture {
-									awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-									systemProgressed[0] = false
-									settleJob?.cancel()
-									do {
-										val event = awaitPointerEvent(PointerEventPass.Initial)
-									} while(event.changes.any { it.pressed })
-								}
-							}
-							.clickable(
-								interactionSource = rootInteraction,
-								indication = null,
-							) {
-								// 只点空白区时回弹取消返回；点中条目时子项会消费点击，这里不会触发。
-								if(progress > 0f && settleJob?.isActive != true) animateBackToRest()
-							}
-					} else Modifier,
-				)
-				.graphicsLayer {
-					val p = progress.coerceIn(0f, 1f)
-					// 上一级页从左侧 25% 屏宽处向右滑回原位。
-					translationX = -size.width * 0.25f * (1f - backEase(p))
-					if(p <= 0f) {
-						alpha = 1f
-					} else {
-						val snap = bgSnapshot
-						val usingSnapshot = snap != null && bgDrawVersion[0] == bgCapturedVersion[0]
-						// 返回动画期间放到最上层并淡入，立即成为可点击的真实页面，可随时打断。
-						alpha = if(usingSnapshot) 1f else backEase(p)
+		if(!rootOnTop) {
+			Box(
+				Modifier
+					.fillMaxSize()
+					.zIndex(0f)
+					.drawWithContent {
+						bgLayer.record { this@drawWithContent.drawContent() }
+						drawLayer(bgLayer)
+						bgDrawVersion[0]++
 					}
-				}
-				.drawWithContent {
-					val p = progress.coerceIn(0f, 1f)
-					if(p > 0f) {
+					.clearAndSetSemantics {},
+			) { background() }
+		} else {
+			// 不透明的一级页底层：二级页淡出时露出的是完整一级页，不会透出容器底色。
+			// 只画位图/渲染节点，不重复组合页面内容。
+			Box(
+				Modifier
+					.fillMaxSize()
+					.zIndex(0f)
+					.graphicsLayer {
+						val p = progress.coerceIn(0f, 1f)
+						translationX = -size.width * 0.35f * (1f - backEase(p))
+					}
+					.drawWithContent {
 						val snap = bgSnapshot
 						if(snap != null && bgDrawVersion[0] == bgCapturedVersion[0]) {
-							val alpha = backEase(p)
-							if(alpha > 0f) {
-								drawImage(
-									image = snap,
-									alpha = alpha,
-									dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
-								)
-							}
-							return@drawWithContent
+							drawImage(
+								image = snap,
+								dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+							)
+						} else {
+							drawLayer(bgLayer)
+						}
+					},
+			)
+			// 顶层交互一级页：只负责命中测试与点击，不参与绘制；取消返回时主动让出触摸。
+			if(!backCancelling) {
+				Box(
+				Modifier
+					.fillMaxSize()
+					.zIndex(2f)
+					.graphicsLayer {
+						val p = progress.coerceIn(0f, 1f)
+						translationX = -size.width * 0.35f * (1f - backEase(p))
+					}
+					.pointerInput(Unit) {
+						// 返回动画期间触摸上一级页：在 Initial 阶段、子项处理点击之前就取消未完成的返回提交。
+						awaitEachGesture {
+							awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+							systemProgressed[0] = false
+							settleJob?.cancel()
+							do {
+								val event = awaitPointerEvent(PointerEventPass.Initial)
+							} while(event.changes.any { it.pressed })
 						}
 					}
-					bgLayer.record { this@drawWithContent.drawContent() }
-					drawLayer(bgLayer)
-					bgDrawVersion[0]++
-				}
-				.clearAndSetSemantics {},
-		) { background() }
+					.clickable(
+						interactionSource = rootInteraction,
+						indication = null,
+					) {
+						// 只点空白区时回弹取消返回；点中条目时子项会消费点击，这里不会触发。
+						if(progress > 0f && settleJob?.isActive != true) animateBackToRest()
+					}
+					.drawWithContent {}
+					.clearAndSetSemantics {},
+				) { background() }
+			}
+		}
 	}
 	Box(
 		Modifier
@@ -927,9 +939,11 @@ internal fun SwipeBackContainer(
 			.graphicsLayer {
 				val p = progress.coerceIn(0f, 1f)
 				val eased = backEase(p)
-				// 当前页向右轻移（20% 屏宽）；交叉淡化由上一级页在上层淡入完成。
-				translationX = size.width * 0.20f * eased
-				alpha = 1f
+				// 当前页向右轻移（35% 屏宽）并淡出，露出一级页底层；取消返回时反向淡入。
+				translationX = size.width * 0.35f * eased
+				val snap = pageSnapshot
+				val usingSnapshot = snap != null && pageDrawVersion[0] == pageCapturedVersion[0]
+				alpha = if(usingSnapshot) 1f else 1f - eased
 			}
 			.drawWithContent {
 				val p = progress.coerceIn(0f, 1f)
@@ -938,6 +952,7 @@ internal fun SwipeBackContainer(
 					if(snap != null && pageDrawVersion[0] == pageCapturedVersion[0]) {
 						drawImage(
 							image = snap,
+							alpha = 1f - backEase(p),
 							dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
 						)
 						return@drawWithContent
