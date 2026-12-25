@@ -141,11 +141,17 @@ internal fun SettingsScreen(
 		suppressTransition = true
 		destinationKey = target
 	}
+	fun navigateForward(target: String) {
+		// 只有预测式返回提交需要抑制过渡；任何主动进入页面都必须恢复正常动画，
+		// 否则在提交同帧/下一帧快速点击会误用 suppressTransition 造成瞬切。
+		suppressTransition = false
+		destinationKey = target
+	}
 	// 返回动画期间上一级设置页已置顶可点击：点它的条目时先打断未完成的返回提交，
 	// 再直接进入目标二级页；若目标未变化，SwipeBackContainer 会自行回弹取消返回。
 	fun openFromPreview(target: String) {
 		backInterrupt++
-		destinationKey = target
+		navigateForward(target)
 	}
 	val rootBackground: @Composable () -> Unit = {
 		SettingsRootContent(
@@ -219,20 +225,20 @@ internal fun SettingsScreen(
 		) {
 		when(key) {
 			DEST_ABOUT -> AboutScreen(
-				onBack = { destinationKey = DEST_ROOT },
+				onBack = { navigateForward(DEST_ROOT) },
 				onPredictiveBack = { navigatePredictive(DEST_ROOT) },
 				background = rootBackground,
 				onPreviewUpdateDialog = onPreviewUpdateDialog,
 				active = active,
 			)
 			DEST_RESOURCES -> ResourceScreen(
-				onBack = { destinationKey = DEST_ROOT },
+				onBack = { navigateForward(DEST_ROOT) },
 				onPredictiveBack = { navigatePredictive(DEST_ROOT) },
 				background = rootBackground,
 				active = active,
 			)
 			DEST_STORAGE -> StorageScreen(
-				onBack = { destinationKey = DEST_ROOT },
+				onBack = { navigateForward(DEST_ROOT) },
 				onPredictiveBack = { navigatePredictive(DEST_ROOT) },
 				background = rootBackground,
 				onNotice = onNotice,
@@ -245,13 +251,13 @@ internal fun SettingsScreen(
 				availableUpdateVersion = availableUpdateVersion,
 				onSettingsChange = onSettingsChange,
 				change = { option, value -> change(option, value) },
-				onSelectCategory = { destinationKey = "$DEST_CAT_PREFIX$it" },
-				onBackToRoot = { destinationKey = DEST_ROOT },
+				onSelectCategory = { navigateForward("$DEST_CAT_PREFIX$it") },
+				onBackToRoot = { navigateForward(DEST_ROOT) },
 				onPredictiveBackToRoot = { navigatePredictive(DEST_ROOT) },
 				background = rootBackground,
-				onOpenResources = { destinationKey = DEST_RESOURCES },
-				onOpenStorage = { destinationKey = DEST_STORAGE },
-				onOpenAbout = { destinationKey = DEST_ABOUT },
+				onOpenResources = { navigateForward(DEST_RESOURCES) },
+				onOpenStorage = { navigateForward(DEST_STORAGE) },
+				onOpenAbout = { navigateForward(DEST_ABOUT) },
 				active = active,
 				onOpenDemos = onOpenDemos,
 				onNotice = onNotice,
