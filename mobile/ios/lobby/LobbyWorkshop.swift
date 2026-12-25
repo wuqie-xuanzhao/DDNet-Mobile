@@ -126,7 +126,7 @@ private struct LobbyWorkshopPreview: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Button { dismiss() } label: { Image(systemName: "xmark") }
+                Button { dismiss() } label: { PhIcon(.x, size: 18) }
                     .accessibilityLabel("关闭预览")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.headline).lineLimit(1)
@@ -218,7 +218,7 @@ private struct LobbyThumbImage: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFit().padding(3)
             } else if loaded {
-                Image(systemName: "photo").foregroundStyle(.secondary)
+                PhIcon(.image, size: 22).foregroundStyle(.secondary)
             } else {
                 ProgressView().controlSize(.small)
             }
@@ -256,7 +256,7 @@ private struct LobbyCatalogThumb: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFit().padding(3)
             } else if loaded {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                PhIcon(.magnifyingGlass, size: 22).foregroundStyle(.secondary)
             } else {
                 ProgressView().controlSize(.small)
             }

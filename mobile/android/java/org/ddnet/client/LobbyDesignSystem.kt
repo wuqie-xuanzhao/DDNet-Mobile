@@ -53,14 +53,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -108,6 +100,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -120,6 +113,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -138,6 +132,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import androidx.core.view.WindowCompat
 import kotlin.math.abs
@@ -434,7 +429,7 @@ internal fun BackTitleHeader(
 			modifier = Modifier.size(40.dp).clickable(onClick = onBack),
 		) {
 			Box(contentAlignment = Alignment.Center) {
-				Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+				Icon(Ph.ArrowLeft, contentDescription = "返回")
 			}
 		}
 		Spacer(Modifier.width(12.dp))
@@ -470,11 +465,11 @@ internal fun LobbySearchField(
 				overflow = TextOverflow.Ellipsis,
 			)
 		},
-		leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+		leadingIcon = { Icon(Ph.MagnifyingGlass, contentDescription = null) },
 		trailingIcon = {
 			if(query.isNotEmpty()) {
 				IconButton(onClick = { onQueryChange("") }) {
-					Icon(Icons.Filled.Close, contentDescription = "清空搜索")
+					Icon(Ph.X, contentDescription = "清空搜索")
 				}
 			}
 		},
@@ -559,6 +554,8 @@ private tailrec fun Context.findHostActivity(): Activity? = when(this) {
 	else -> null
 }
 
+internal val LocalBackAnimationInterrupt = staticCompositionLocalOf { 0 }
+
 @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 @Composable
 private fun PlatformBackAnimationEffect(
@@ -615,6 +612,8 @@ internal fun SwipeBackContainer(
 	val systemProgressed = remember { booleanArrayOf(false) }
 	val commitCallback = rememberUpdatedState(onPredictiveBack ?: onBack)
 	val fallbackBack = rememberUpdatedState(onBack)
+	val interruptSignal = LocalBackAnimationInterrupt.current
+	val rootOnTop by remember { derivedStateOf { progress > 0f } }
 	// 页面离屏位图缓存：静止时把前后两级页面各栅格化一次，手势期间只混合/平移两张纹理，
 	// 避免每帧重放整页显示列表接近 8.3ms 预算导致掉帧。
 	val bgLayer = rememberGraphicsLayer()
@@ -626,6 +625,7 @@ internal fun SwipeBackContainer(
 	val bgCapturedVersion = remember { longArrayOf(-1L) }
 	val pageCapturedVersion = remember { longArrayOf(-1L) }
 	val hasBackground = background != null
+	val rootInteraction = remember { MutableInteractionSource() }
 
 	fun animateBackToRest() {
 		settleJob?.cancel()
@@ -653,6 +653,15 @@ internal fun SwipeBackContainer(
 	LaunchedEffect(enabled) {
 		if(!enabled) {
 			systemProgressed[0] = false
+			if(progress > 0f) animateBackToRest()
+		}
+	}
+
+	LaunchedEffect(interruptSignal) {
+		if(interruptSignal != 0) {
+			// 返回动画期间点击了上一级页：立即打断回退提交，若目标页未变化则弹回当前页。
+			systemProgressed[0] = false
+			settleJob?.cancel()
 			if(progress > 0f) animateBackToRest()
 		}
 	}
@@ -697,22 +706,34 @@ internal fun SwipeBackContainer(
 		if(systemProgressed[0]) {
 			settleJob?.cancel()
 			settleJob = scope.launch {
-				// 松手后固定时长收尾并立即提交，不再让弹簧的微小尾段拖住页面切换：
-				// 视觉上上一级页已完整显示时可立刻响应点击。
-				if(progress < 0.98f) {
-					animate(
-						initialValue = progress,
-						targetValue = 0.98f,
-						animationSpec = tween(
-							durationMillis = 220,
-							easing = CubicBezierEasing(0.2f, 0f, 0f, 1f),
-						),
-					) { value, _ ->
-						progress = value
+				var committed = false
+				try {
+					if(progress < 1f) {
+						animate(
+							initialValue = progress,
+							targetValue = 1f,
+							// 保持无回弹弹簧曲线；只在视觉已完成（≥98.5%）时提前落地并提交，
+							// 不改变动画形态，只切掉肉眼不可见的最后一点尾段。
+							animationSpec = spring(
+								dampingRatio = Spring.DampingRatioNoBouncy,
+								stiffness = Spring.StiffnessMediumLow,
+							),
+						) { value, _ ->
+							if(value >= 0.985f) {
+								progress = 1f
+								committed = true
+								commitFromGesture()
+								throw CancellationException("predictive back committed")
+							}
+							progress = value
+						}
 					}
+				} catch(_: CancellationException) {
 				}
-				progress = 1f
-				commitFromGesture()
+				if(!committed) {
+					progress = 1f
+					commitFromGesture()
+				}
 			}
 		} else if(System.currentTimeMillis() >= commitGuardUntil[0]) {
 			fallbackBack.value()
@@ -742,6 +763,7 @@ internal fun SwipeBackContainer(
 	Box(
 		modifier = modifier
 			.fillMaxSize()
+			.background(MaterialTheme.colorScheme.surface)
 			.then(
 				if(legacySwipe) {
 					Modifier.pointerInput(enabled) {
@@ -838,19 +860,62 @@ internal fun SwipeBackContainer(
 		Box(
 			Modifier
 				.fillMaxSize()
-				.graphicsLayer { translationX = 0f }
-				.drawWithContent {
-					val snap = bgSnapshot
-					if(snap != null && bgDrawVersion[0] == bgCapturedVersion[0]) {
-						drawImage(
-							image = snap,
-							dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
-						)
+				.zIndex(if(rootOnTop) 2f else 0f)
+				.then(
+					if(rootOnTop) {
+						Modifier
+							.pointerInput(Unit) {
+								// 返回动画期间触摸上一级页：在 Initial 阶段、子项处理点击之前就取消未完成的返回提交。
+								awaitEachGesture {
+									awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+									systemProgressed[0] = false
+									settleJob?.cancel()
+									do {
+										val event = awaitPointerEvent(PointerEventPass.Initial)
+									} while(event.changes.any { it.pressed })
+								}
+							}
+							.clickable(
+								interactionSource = rootInteraction,
+								indication = null,
+							) {
+								// 只点空白区时回弹取消返回；点中条目时子项会消费点击，这里不会触发。
+								if(progress > 0f && settleJob?.isActive != true) animateBackToRest()
+							}
+					} else Modifier,
+				)
+				.graphicsLayer {
+					val p = progress.coerceIn(0f, 1f)
+					// 上一级页从左侧 9% 屏宽处向右滑回原位（与实测 ChatGPT 当前页 8.9% 位移同幅）。
+					translationX = -size.width * 0.09f * (1f - backEase(p))
+					if(p <= 0f) {
+						alpha = 1f
 					} else {
-						bgLayer.record { this@drawWithContent.drawContent() }
-						drawLayer(bgLayer)
-						bgDrawVersion[0]++
+						val snap = bgSnapshot
+						val usingSnapshot = snap != null && bgDrawVersion[0] == bgCapturedVersion[0]
+						// 返回动画期间放到最上层并淡入，立即成为可点击的真实页面，可随时打断。
+						alpha = if(usingSnapshot) 1f else backEase(p)
 					}
+				}
+				.drawWithContent {
+					val p = progress.coerceIn(0f, 1f)
+					if(p > 0f) {
+						val snap = bgSnapshot
+						if(snap != null && bgDrawVersion[0] == bgCapturedVersion[0]) {
+							val alpha = backEase(p)
+							if(alpha > 0f) {
+								drawImage(
+									image = snap,
+									alpha = alpha,
+									dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
+								)
+							}
+							return@drawWithContent
+						}
+					}
+					bgLayer.record { this@drawWithContent.drawContent() }
+					drawLayer(bgLayer)
+					bgDrawVersion[0]++
 				}
 				.clearAndSetSemantics {},
 		) { background() }
@@ -858,30 +923,25 @@ internal fun SwipeBackContainer(
 	Box(
 		Modifier
 			.fillMaxSize()
+			.zIndex(1f)
 			.graphicsLayer {
 				val p = progress.coerceIn(0f, 1f)
 				val eased = backEase(p)
-				// 当前页向右轻移（10% 屏宽）并让出上一级页；上一级页保持原位。
-				translationX = size.width * 0.10f * eased
-				// 有缓存位图时在 drawWithContent 里用 drawImage(alpha) 做交叉淡化；
-				// 仅缓存未就绪的实时回退路径才用图层 alpha。
-				val snap = pageSnapshot
-				val usingSnapshot = p > 0f && snap != null && pageDrawVersion[0] == pageCapturedVersion[0]
-				alpha = if(usingSnapshot || p <= 0f) 1f else 1f - eased
+				// 当前页向右轻移（9% 屏宽，实测 ChatGPT 约 8.9%）；交叉淡化由上一级页在上层淡入完成。
+				translationX = size.width * 0.09f * eased
+				alpha = 1f
 			}
 			.drawWithContent {
 				val p = progress.coerceIn(0f, 1f)
-				val snap = pageSnapshot
-				if(p > 0f && snap != null && pageDrawVersion[0] == pageCapturedVersion[0]) {
-					val alpha = 1f - backEase(p)
-					if(alpha > 0f) {
+				if(p > 0f) {
+					val snap = pageSnapshot
+					if(snap != null && pageDrawVersion[0] == pageCapturedVersion[0]) {
 						drawImage(
 							image = snap,
-							alpha = alpha,
 							dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)),
 						)
+						return@drawWithContent
 					}
-					return@drawWithContent
 				}
 				pageLayer.record { this@drawWithContent.drawContent() }
 				drawLayer(pageLayer)
@@ -1123,7 +1183,7 @@ internal fun SettingChoices(
 								modifier = Modifier.weight(1f),
 							)
 							if(isSelected) {
-								Icon(Icons.Filled.Check, contentDescription = null)
+								Icon(Ph.Check, contentDescription = null)
 							}
 						}
 					}
@@ -1156,7 +1216,7 @@ internal fun StatusNoticeBanner(
 			horizontalArrangement = Arrangement.spacedBy(8.dp),
 		) {
 			Icon(
-				imageVector = if(isError) Icons.Filled.Warning else Icons.Filled.Info,
+				imageVector = if(isError) Ph.Warning else Ph.Info,
 				contentDescription = null,
 				modifier = Modifier.size(18.dp),
 			)
@@ -1170,7 +1230,7 @@ internal fun StatusNoticeBanner(
 			}
 			if(onDismiss != null) {
 				IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-					Icon(Icons.Filled.Close, contentDescription = "关闭提示", modifier = Modifier.size(16.dp))
+					Icon(Ph.X, contentDescription = "关闭提示", modifier = Modifier.size(16.dp))
 				}
 			}
 		}
@@ -1235,7 +1295,7 @@ internal fun BackToTopButton(visible: () -> Boolean, onClick: () -> Unit, modifi
 			contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
 			modifier = Modifier.size(52.dp),
 		) {
-			Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "回到顶部")
+			Icon(Ph.CaretUp, contentDescription = "回到顶部")
 		}
 	}
 }
@@ -1276,7 +1336,7 @@ internal fun ErrorState(message: String, onRetry: () -> Unit) {
 			modifier = Modifier.size(56.dp),
 		) {
 			Box(contentAlignment = Alignment.Center) {
-				Icon(Icons.Filled.Warning, contentDescription = null, modifier = Modifier.size(28.dp))
+				Icon(Ph.Warning, contentDescription = null, modifier = Modifier.size(28.dp))
 			}
 		}
 		Spacer(Modifier.height(14.dp))
@@ -1297,7 +1357,7 @@ internal fun ErrorState(message: String, onRetry: () -> Unit) {
 internal fun EmptyState(
 	title: String,
 	subtitle: String,
-	icon: ImageVector = Icons.Filled.Info,
+	icon: ImageVector = Ph.Info,
 ) {
 	Column(
 		modifier = Modifier

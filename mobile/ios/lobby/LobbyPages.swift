@@ -48,7 +48,7 @@ struct ServerFilterSheet: View {
     private func pinButton(_ key: String) -> some View {
         let pinned = pinnedKeys.contains(key)
         Button { onTogglePin(key) } label: {
-            Image(systemName: pinned ? "star.fill" : "star")
+            PhIcon(pinned ? .starFill : .star, size: 18)
                 .foregroundStyle(pinned ? lobbyAccent : Color.secondary)
         }
         .buttonStyle(.borderless)
@@ -71,7 +71,7 @@ struct ServerFilterSheet: View {
                                     Text(option.label)
                                     Spacer()
                                     if codes.allSatisfy({ selected.contains($0) }) {
-                                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                                        PhIcon(.check, size: 16).foregroundStyle(.tint)
                                     }
                                 }
                             }
@@ -87,7 +87,7 @@ struct ServerFilterSheet: View {
                                     Text(mode)
                                     Spacer()
                                     if csvSet(draftMode).contains(mode) {
-                                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                                        PhIcon(.check, size: 16).foregroundStyle(.tint)
                                     }
                                 }
                             }
@@ -101,7 +101,7 @@ struct ServerFilterSheet: View {
                             HStack {
                                 Text("全部社区")
                                 Spacer()
-                                if draftCommunity.isEmpty { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                                if draftCommunity.isEmpty { PhIcon(.check, size: 16).foregroundStyle(.tint) }
                             }
                         }
                     }
@@ -115,7 +115,7 @@ struct ServerFilterSheet: View {
                                 HStack {
                                     Text(item.name)
                                     Spacer()
-                                    if draftCommunity == item.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                                    if draftCommunity == item.id { PhIcon(.check, size: 16).foregroundStyle(.tint) }
                                 }
                             }
                             pinButton("community:\(item.id)")
@@ -227,9 +227,9 @@ struct DemoLibrary: View {
                                 if selecting { toggleSelection(file) } else { session.start(demo: file) }
                             } label: {
                                 HStack {
-                                    Image(systemName: selecting
-                                        ? (selected.contains(file) ? "checkmark.circle.fill" : "circle")
-                                        : "play.circle")
+                                    PhIcon(selecting
+                                        ? (selected.contains(file) ? .checkCircleFill : .circle)
+                                        : .playCircle, size: 20)
                                     Text(file.deletingPathExtension().lastPathComponent)
                                 }
                             }
@@ -239,7 +239,7 @@ struct DemoLibrary: View {
             }
         }
         .overlay {
-            if files.values.allSatisfy(\.isEmpty) { ContentUnavailableView("暂无回放", systemImage: "film") }
+            if files.values.allSatisfy(\.isEmpty) { PhEmptyState(title: "暂无回放", icon: .filmStrip) }
         }
         .navigationTitle(selecting
             ? (selectionAction == .delete ? "选择要删除的回放" : "选择要导出的回放")
@@ -248,22 +248,22 @@ struct DemoLibrary: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 if selecting {
                     Button(selectionAction == .delete ? "确认删除" : "确认导出",
-                           systemImage: selectionAction == .delete ? "trash" : "square.and.arrow.up") {
+                           icon: selectionAction == .delete ? .trash : .export) {
                         confirmSelection()
                     }
                     .labelStyle(.iconOnly)
                     .disabled(selected.isEmpty || importing)
-                    Button("取消选择", systemImage: "xmark") { cancelSelection() }
+                    Button("取消选择", icon: .x) { cancelSelection() }
                         .labelStyle(.iconOnly)
                         .disabled(importing)
                 } else {
-                    Button("导出回放", systemImage: "square.and.arrow.up") { startSelection(.export) }
+                    Button("导出回放", icon: .export) { startSelection(.export) }
                         .labelStyle(.iconOnly)
                         .disabled(allFiles.isEmpty || importing)
-                    Button("删除回放", systemImage: "trash") { startSelection(.delete) }
+                    Button("删除回放", icon: .trash) { startSelection(.delete) }
                         .labelStyle(.iconOnly)
                         .disabled(allFiles.isEmpty || importing)
-                    Button("导入回放", systemImage: "square.and.arrow.down") { importing = true }
+                    Button("导入回放", icon: .downloadSimple) { importing = true }
                         .labelStyle(.iconOnly)
                         .disabled(importing)
                 }
@@ -548,7 +548,7 @@ struct FriendList: View {
         .onChange(of: presence) { _, _ in refreshView() }
         .overlay {
             if friendGroups.allSatisfy({ ($0.friends ?? []).isEmpty }) {
-                ContentUnavailableView(friends.isEmpty ? "暂无好友" : "没有匹配的好友", systemImage: "person.2")
+                PhEmptyState(title: friends.isEmpty ? "暂无好友" : "没有匹配的好友", icon: .users)
                     .allowsHitTesting(false)
             }
         }
@@ -559,25 +559,25 @@ struct FriendList: View {
             Button {
                 Task { await onRefresh() }
             } label: {
-                Image(systemName: "arrow.clockwise")
+                PhIcon(.arrowsClockwise, size: 20)
             }
             .disabled(loading)
             .accessibilityLabel("刷新好友状态")
-            Button("导入好友", systemImage: "square.and.arrow.down") {
+            Button("导入好友", icon: .downloadSimple) {
                 importing = true
             }
             .labelStyle(.iconOnly)
-            Button("添加好友", systemImage: "plus") {
+            Button("添加好友", icon: .plus) {
                 showAddFriend = true
             }
             .labelStyle(.iconOnly)
             Menu {
                 Button(role: .destructive) { confirmClear = true } label: {
-                    Label("清除全部好友", systemImage: "trash")
+                    Label("清除全部好友", icon: .trash)
                 }
                 .disabled(friends.isEmpty)
             } label: {
-                Image(systemName: "ellipsis.circle")
+                PhIcon(.dotsThreeCircle, size: 20)
             }
             .accessibilityLabel("更多操作")
         }
@@ -721,7 +721,7 @@ struct FriendList: View {
                         )
                         VStack(alignment: .leading, spacing: 4) {
                             Label(clan.isEmpty ? friend : "\(friend) [\(clan)]",
-                                  systemImage: matches.isEmpty ? "person.crop.circle" : "person.crop.circle.badge.checkmark")
+                                  icon: matches.isEmpty ? .userCircle : .userCircleCheck)
                             if matches.count > 1 {
                                 Button {
                                     if expandedFriends.contains(friend) {
@@ -732,7 +732,7 @@ struct FriendList: View {
                                 } label: {
                                     HStack(spacing: 4) {
                                         Text("在线 · \(matches.count) 个服务器")
-                                        Image(systemName: expandedFriends.contains(friend) ? "chevron.up" : "chevron.down")
+                                        PhIcon(expandedFriends.contains(friend) ? .caretUp : .caretDown, size: 12)
                                     }
                                 }
                                 .font(.caption)
@@ -753,7 +753,7 @@ struct FriendList: View {
                     }
                     .contextMenu {
                         Button(viewFriend.pinned != 0 ? "取消置顶" : "置顶",
-                               systemImage: viewFriend.pinned != 0 ? "pin.slash" : "pin") {
+                               icon: viewFriend.pinned != 0 ? .pushPinSlash : .pushPin) {
                             var updated = pins
                             if !updated.insert(friend).inserted { updated.remove(friend) }
                             savedPins = updated.sorted().joined(separator: "\n")
@@ -786,7 +786,7 @@ struct FriendList: View {
             session.start(server: server.id, followName: friend, followClan: client?.clan ?? "")
         } label: {
             HStack {
-                Label(server.displayName, systemImage: "eye")
+                Label(server.displayName, icon: .eye)
                 Spacer(minLength: 4)
                 if server.pingMs >= 0 {
                     Text("\(server.pingMs) ms")
@@ -1037,7 +1037,7 @@ struct ServerBrowser: View {
         }
         .swipeActions(edge: .trailing) {
             Button { toggleFavorite(server) } label: {
-                Label(isFavorite(server) ? "取消收藏" : "收藏", systemImage: isFavorite(server) ? "star.slash" : "star.fill")
+                Label(isFavorite(server) ? "取消收藏" : "收藏", icon: isFavorite(server) ? .starFill : .star)
             }
             .tint(.orange)
         }
@@ -1073,8 +1073,8 @@ struct ServerBrowser: View {
                     Button("仅按人数") { applySort(mode: "players", reverse: false) }
                     Button("延迟从低到高") { applySort(mode: "ping", reverse: false) }
                     Button("延迟从高到低") { applySort(mode: "ping", reverse: true) }
-                } label: { Label(sortMenuLabel, systemImage: "arrow.up.arrow.down") }
-                Button { filterOpen = true } label: { Label("筛选", systemImage: "slider.horizontal.3") }
+                } label: { Label(sortMenuLabel, icon: .arrowsDownUp) }
+                Button { filterOpen = true } label: { Label("筛选", icon: .slidersHorizontal) }
             }
             if !pinnedKeys.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -1082,7 +1082,7 @@ struct ServerBrowser: View {
                         ForEach(pinnedChips) { chip in
                             Button { handlePinnedChip(chip.key) } label: {
                                 HStack(spacing: 4) {
-                                    Image(systemName: "star.fill").font(.caption2)
+                                    PhIcon(.starFill, size: 11)
                                     Text(chip.label).font(.subheadline)
                                 }
                                 .padding(.horizontal, 10)
@@ -1132,15 +1132,15 @@ struct ServerBrowser: View {
                 if loading || (!loaded && !error) {
                     ProgressView("正在加载服务器")
                 } else if error && servers.isEmpty {
-                    ContentUnavailableView {
-                        Label("加载失败", systemImage: "wifi.exclamationmark")
-                    } description: {
-                        Text("无法获取服务器列表。")
-                    } actions: {
-                        Button("重试") { Task { await onReload() } }
-                    }
+                    PhEmptyState(
+                        title: "加载失败",
+                        icon: .wifiSlash,
+                        message: "无法获取服务器列表。",
+                        actionTitle: "重试",
+                        action: { Task { await onReload() } }
+                    )
                 } else {
-                    ContentUnavailableView("没有匹配的服务器", systemImage: "magnifyingglass")
+                    PhEmptyState(title: "没有匹配的服务器", icon: .magnifyingGlass)
                         .allowsHitTesting(false)
                 }
             }
@@ -1157,7 +1157,7 @@ struct ServerBrowser: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { manualText = ""; manualError = ""; manualOpen = true } label: {
-                    Image(systemName: "plus")
+                    PhIcon(.plus, size: 20)
                 }
                 .accessibilityLabel("手动直连")
             }
@@ -1252,14 +1252,14 @@ struct ServerBrowser: View {
                     }
                 }
                 Section {
-                    Button("进入服务器", systemImage: "play.fill") {
+                    Button("进入服务器", icon: .playFill) {
                         recordRecent(server.pingAddress, name: server.name)
                         session.start(server: server.id)
                     }
-                    Button(isFavorite(server) ? "取消收藏" : "收藏", systemImage: isFavorite(server) ? "star.slash" : "star") {
+                    Button(isFavorite(server) ? "取消收藏" : "收藏", icon: isFavorite(server) ? .starFill : .star) {
                         toggleFavorite(server)
                     }
-                    ShareLink(item: server.id) { Label("分享服务器地址", systemImage: "square.and.arrow.up") }
+                    ShareLink(item: server.id) { Label("分享服务器地址", icon: .export) }
                 }
             }
             .navigationTitle(server.name)

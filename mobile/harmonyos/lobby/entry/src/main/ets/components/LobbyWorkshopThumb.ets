@@ -59,9 +59,11 @@ export struct ResourceThumb {
       } else if (!this.failed) {
         LoadingProgress().width(18).height(18).color(accentHexFor(this.accentIndex))
       } else {
-        SymbolGlyph($r('sys.symbol.picture'))
-          .fontSize(22)
-          .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
+        Image($r('app.media.ph_image'))
+          .width(22)
+          .height(22)
+          .objectFit(ImageFit.Contain)
+          .fillColor($r('sys.color.ohos_id_color_text_secondary'))
       }
     }
     .width(56)
@@ -128,9 +130,11 @@ export struct WorkshopPreview {
       } else if (!this.failed) {
         LoadingProgress().width(18).height(18).color(accentHexFor(this.accentIndex))
       } else {
-        SymbolGlyph($r('sys.symbol.magnifyingglass'))
-          .fontSize(22)
-          .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
+        Image($r('app.media.ph_magnifying_glass'))
+          .width(22)
+          .height(22)
+          .objectFit(ImageFit.Contain)
+          .fillColor($r('sys.color.ohos_id_color_text_secondary'))
       }
     }
     .width(56)

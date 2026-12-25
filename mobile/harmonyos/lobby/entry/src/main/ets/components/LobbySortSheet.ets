@@ -20,9 +20,11 @@ export struct LobbySortSheet {
         .fontColor($r('sys.color.ohos_id_color_text_primary'))
         .layoutWeight(1)
       if (checked) {
-        SymbolGlyph($r('sys.symbol.checkmark'))
-          .fontSize(18)
-          .fontColor([accentHexFor(this.accentIndex)])
+        Image($r('app.media.ph_check'))
+          .width(18)
+          .height(18)
+          .objectFit(ImageFit.Contain)
+          .fillColor(accentHexFor(this.accentIndex))
       }
     }
     .width('100%')

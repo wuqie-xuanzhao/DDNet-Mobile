@@ -14,11 +14,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -149,7 +144,7 @@ internal fun AdminConnectScreen(
 									onClick = { onDeleteServer(server) },
 									enabled = !sessionRunning && !saving,
 								) {
-									Icon(Icons.Filled.Delete, contentDescription = "移除")
+									Icon(Ph.Trash, contentDescription = "移除")
 								}
 							}
 						},
@@ -397,7 +392,7 @@ internal fun LiveAdminWorkspace(token: String, address: String, onExit: () -> Un
 				windowInsets = WindowInsets(0),
 				title = { Text("RCON 管理") },
 				navigationIcon = {
-					IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回观战菜单") }
+					IconButton(onClick = onExit) { Icon(Ph.ArrowLeft, contentDescription = "返回观战菜单") }
 				},
 			)
 		},
@@ -697,7 +692,7 @@ internal fun AdminConsoleScreen(
 				trailingIcon = if(command.isNotEmpty() && connected) {
 					{
 						IconButton(onClick = { onCommandChange("") }) {
-							Icon(Icons.Default.Clear, contentDescription = stringResource(R.string.rcon_command_clear))
+							Icon(Ph.X, contentDescription = stringResource(R.string.rcon_command_clear))
 						}
 					}
 				} else null,
@@ -709,7 +704,7 @@ internal fun AdminConsoleScreen(
 				enabled = connected && command.isNotBlank(),
 				modifier = Modifier.size(48.dp),
 			) {
-				Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送命令")
+				Icon(Ph.PaperPlaneRight, contentDescription = "发送命令")
 			}
 		}
 	}

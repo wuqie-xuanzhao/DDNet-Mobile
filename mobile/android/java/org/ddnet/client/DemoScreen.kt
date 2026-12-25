@@ -19,12 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -205,7 +199,7 @@ fun DemoScreen(
 			if(selecting) {
 				IconButton(onClick = { confirmSelection() }, enabled = selected.isNotEmpty() && !working) {
 					Icon(
-						if(selectionAction == DemoSelectionAction.DELETE) Icons.Filled.Delete else Icons.Filled.Share,
+						if(selectionAction == DemoSelectionAction.DELETE) Ph.Trash else Ph.Export,
 						contentDescription = if(selectionAction == DemoSelectionAction.DELETE) "确认删除" else "确认导出",
 					)
 				}
@@ -213,23 +207,23 @@ fun DemoScreen(
 					onClick = { selecting = false; selected = emptySet() },
 					enabled = !working,
 				) {
-					Icon(Icons.Filled.Close, contentDescription = "取消选择")
+					Icon(Ph.X, contentDescription = "取消选择")
 				}
 			} else {
 				IconButton(
 					onClick = { selectionAction = DemoSelectionAction.EXPORT; selecting = true; selected = emptySet() },
 					enabled = !working && (totalCount ?: 0) > 0,
 				) {
-					Icon(Icons.Filled.Share, contentDescription = "导出回放")
+					Icon(Ph.Export, contentDescription = "导出回放")
 				}
 				IconButton(
 					onClick = { selectionAction = DemoSelectionAction.DELETE; selecting = true; selected = emptySet() },
 					enabled = !working && (totalCount ?: 0) > 0,
 				) {
-					Icon(Icons.Filled.Delete, contentDescription = "删除回放")
+					Icon(Ph.Trash, contentDescription = "删除回放")
 				}
 				IconButton(onClick = { importDemo.launch(arrayOf("*/*")) }, enabled = !working) {
-					Icon(Icons.Filled.Add, contentDescription = "导入 Demo")
+					Icon(Ph.Plus, contentDescription = "导入 Demo")
 				}
 			}
 		}
@@ -283,7 +277,7 @@ fun DemoScreen(
 		}
 		if(currentFiles.values.all { it.isEmpty() }) {
 			Box(Modifier.weight(1f).fillMaxWidth()) {
-				EmptyState("暂无回放", "观战录制或导入的 Demo 会显示在这里。", Icons.Filled.PlayArrow)
+				EmptyState("暂无回放", "观战录制或导入的 Demo 会显示在这里。", Ph.PlayCircle)
 				FilledTonalButton(
 					onClick = { importDemo.launch(arrayOf("*/*")) },
 					enabled = !working,
@@ -343,7 +337,7 @@ fun DemoScreen(
 										contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
 									),
 								) {
-									Icon(Icons.Filled.PlayArrow, contentDescription = "播放")
+									Icon(Ph.PlayFill, contentDescription = "播放")
 								}
 							}
 							Column(

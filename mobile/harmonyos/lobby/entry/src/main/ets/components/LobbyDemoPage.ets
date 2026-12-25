@@ -67,9 +67,11 @@ export struct LobbyDemoPage {
   @Builder
   private empty(message: string) {
     Column({ space: 10 }) {
-      SymbolGlyph($r('sys.symbol.play_circle'))
-        .fontSize(30)
-        .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
+      Image($r('app.media.ph_play_circle'))
+        .width(30)
+        .height(30)
+        .objectFit(ImageFit.Contain)
+        .fillColor($r('sys.color.ohos_id_color_text_secondary'))
       Text(message).fontSize(15).fontColor($r('sys.color.ohos_id_color_text_secondary'))
     }
     .width('100%')
@@ -89,9 +91,11 @@ export struct LobbyDemoPage {
         if (this.selecting) {
           Column() {
             if (this.isSelected(demo)) {
-              SymbolGlyph($r('sys.symbol.checkmark'))
-                .fontSize(16)
-                .fontColor([Color.White])
+              Image($r('app.media.ph_check'))
+                .width(16)
+                .height(16)
+                .objectFit(ImageFit.Contain)
+                .fillColor(Color.White)
             }
           }
           .width(42)
@@ -101,9 +105,11 @@ export struct LobbyDemoPage {
           .borderRadius(12)
         } else {
           Column() {
-            SymbolGlyph($r('sys.symbol.play_circle'))
-              .fontSize(24)
-              .fontColor([accentHexFor(this.accentIndex)])
+            Image($r('app.media.ph_play_circle'))
+              .width(24)
+              .height(24)
+              .objectFit(ImageFit.Contain)
+              .fillColor(accentHexFor(this.accentIndex))
           }
           .width(42)
           .height(42)
@@ -163,9 +169,11 @@ export struct LobbyDemoPage {
         Blank()
         if (this.selecting) {
           Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.NORMAL }) {
-            SymbolGlyph($r('sys.symbol.checkmark'))
-              .fontSize(20)
-              .fontColor([$r('sys.color.ohos_id_color_text_primary')])
+            Image($r('app.media.ph_check'))
+              .width(20)
+              .height(20)
+              .objectFit(ImageFit.Contain)
+              .fillColor($r('sys.color.ohos_id_color_text_primary'))
           }
           .width(44)
           .height(44)
@@ -175,9 +183,11 @@ export struct LobbyDemoPage {
             this.confirmSelect();
           })
           Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.NORMAL }) {
-            SymbolGlyph($r('sys.symbol.xmark'))
-              .fontSize(20)
-              .fontColor([$r('sys.color.ohos_id_color_text_primary')])
+            Image($r('app.media.ph_x'))
+              .width(20)
+              .height(20)
+              .objectFit(ImageFit.Contain)
+              .fillColor($r('sys.color.ohos_id_color_text_primary'))
           }
           .width(44)
           .height(44)
@@ -188,9 +198,11 @@ export struct LobbyDemoPage {
           })
         } else {
           Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.NORMAL }) {
-            SymbolGlyph($r('sys.symbol.square_and_arrow_down'))
-              .fontSize(20)
-              .fontColor([$r('sys.color.ohos_id_color_text_primary')])
+            Image($r('app.media.ph_export'))
+              .width(20)
+              .height(20)
+              .objectFit(ImageFit.Contain)
+              .fillColor($r('sys.color.ohos_id_color_text_primary'))
           }
           .width(44)
           .height(44)
@@ -200,9 +212,11 @@ export struct LobbyDemoPage {
             this.startSelect('export');
           })
           Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.NORMAL }) {
-            SymbolGlyph($r('sys.symbol.trash'))
-              .fontSize(20)
-              .fontColor([$r('sys.color.ohos_id_color_text_primary')])
+            Image($r('app.media.ph_trash'))
+              .width(20)
+              .height(20)
+              .objectFit(ImageFit.Contain)
+              .fillColor($r('sys.color.ohos_id_color_text_primary'))
           }
           .width(44)
           .height(44)
@@ -212,9 +226,11 @@ export struct LobbyDemoPage {
             this.startSelect('delete');
           })
           Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.NORMAL }) {
-            SymbolGlyph($r('sys.symbol.plus'))
-              .fontSize(20)
-              .fontColor([$r('sys.color.ohos_id_color_text_primary')])
+            Image($r('app.media.ph_plus'))
+              .width(20)
+              .height(20)
+              .objectFit(ImageFit.Contain)
+              .fillColor($r('sys.color.ohos_id_color_text_primary'))
           }
           .width(44)
           .height(44)

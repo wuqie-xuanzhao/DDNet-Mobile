@@ -33,12 +33,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
@@ -319,10 +313,10 @@ private fun SpectatorDialogContent(
 			}
 			else -> {
 				val entries = buildList {
-					if(!demo) add(Triple("服务器信息", Icons.Filled.Info) { openPage(SpectatorPage.Server) })
-					add(Triple("观战设置", Icons.Filled.Settings) { openPage(SpectatorPage.Settings) })
+					if(!demo) add(Triple("服务器信息", Ph.Info) { openPage(SpectatorPage.Server) })
+					add(Triple("观战设置", Ph.GearSix) { openPage(SpectatorPage.Settings) })
 					if(!demo && serverAddress.isNotEmpty()) {
-						add(Triple("远程控制台", Icons.Filled.Build) { openPage(SpectatorPage.Admin) })
+						add(Triple("远程控制台", Ph.Wrench) { openPage(SpectatorPage.Admin) })
 					}
 				}
 				Surface(
@@ -364,7 +358,7 @@ private fun SpectatorPageHeader(title: String, onBack: (() -> Unit)?) {
 	Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
 		if(onBack != null) {
 			IconButton(onClick = onBack) {
-				Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+				Icon(Ph.ArrowLeft, contentDescription = "返回")
 			}
 		}
 		Text(title, style = MaterialTheme.typography.titleLarge)
@@ -377,7 +371,7 @@ private fun SpectatorMenuItem(title: String, icon: ImageVector, onClick: () -> U
 		colors = transparentListItemColors(),
 		headlineContent = { Text(title) },
 		leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-		trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+		trailingContent = { Icon(Ph.CaretRight, contentDescription = null) },
 		modifier = Modifier.clickable(onClick = onClick),
 	)
 }
@@ -501,7 +495,7 @@ private fun SpectatorSettings(onOpenResources: () -> Unit) {
 				shape = MaterialTheme.shapes.large,
 				color = MaterialTheme.colorScheme.surfaceContainerLow,
 			) {
-				SpectatorMenuItem("资源与工坊", Icons.Filled.Build, onOpenResources)
+				SpectatorMenuItem("资源与工坊", Ph.PaintBrush, onOpenResources)
 			}
 		}
 		item(key = "display") {

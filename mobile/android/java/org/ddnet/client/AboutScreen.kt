@@ -23,8 +23,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -734,7 +732,7 @@ private fun AboutRow(title: String, trailing: String, enabled: Boolean = true, o
 		headlineContent = { Text(title) },
 		supportingContent = { if(trailing.isNotEmpty()) Text(trailing, maxLines = 1) },
 		modifier = Modifier.pointRippleClickable(enabled = enabled, clickDelayMs = 80L, onClick = onClick),
-		trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+		trailingContent = { Icon(Ph.CaretRight, null) },
 	)
 }
 

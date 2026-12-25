@@ -35,13 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -110,11 +103,11 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 private enum class LobbyTab(val label: String, val icon: ImageVector) {
-	Servers("服务器", Icons.AutoMirrored.Filled.List),
-	Friends("好友", Icons.Filled.Person),
-	Demos("回放", Icons.Filled.PlayArrow),
-	Admin("管理", Icons.Filled.Build),
-	Settings("设置", Icons.Filled.Settings),
+	Servers("服务器", Ph.ListBullets),
+	Friends("好友", Ph.Users),
+	Demos("回放", Ph.PlayCircle),
+	Admin("管理", Ph.Wrench),
+	Settings("设置", Ph.GearSix),
 }
 
 private data class LobbyAdminRequest(val id: Long, val address: String?)
@@ -1105,7 +1098,7 @@ private fun UpdateAvailableDialog(
 					modifier = Modifier.size(48.dp),
 				) {
 					Box(contentAlignment = Alignment.Center) {
-						Icon(Icons.Filled.Notifications, contentDescription = null)
+						Icon(Ph.Bell, contentDescription = null)
 					}
 				}
 				Text("发现新版本", style = MaterialTheme.typography.headlineSmall)

@@ -391,15 +391,15 @@ struct RconView: View {
                 if model.authenticated {
                     ToolbarItemGroup(placement: .primaryAction) {
                         if let onWatchLive {
-                            Button("查看实时画面", systemImage: "eye") {
+                            Button("查看实时画面", icon: .eye) {
                                 let address = RconModel.normalize(model.address)
                                 LiveRconShare.shared.model = model
                                 onWatchLive(address)
                                 if showClose { close() }
                             }
                         }
-                        Button("刷新玩家", systemImage: "arrow.clockwise") { model.refreshPlayers() }
-                        Button("清空日志", systemImage: "trash") { model.clearLog() }
+                        Button("刷新玩家", icon: .arrowsClockwise) { model.refreshPlayers() }
+                        Button("清空日志", icon: .trash) { model.clearLog() }
                     }
                 }
             }
@@ -511,8 +511,7 @@ struct RconView: View {
                                 Text(player.name)
                                 Spacer()
                                 if player.flags & 1 != 0 {
-                                    Image(systemName: "moon.zzz")
-                                        .font(.caption)
+                                    PhIcon(.moon, size: 12)
                                         .foregroundStyle(.secondary)
                                         .accessibilityLabel("挂机")
                                 }

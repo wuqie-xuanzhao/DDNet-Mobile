@@ -38,14 +38,6 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -520,21 +512,21 @@ internal fun ResourceScreen(
 								enabled = !catalogLoading,
 								contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
 							) {
-								if(catalogLoading) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp) else Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+								if(catalogLoading) CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp) else Icon(Ph.ArrowsClockwise, contentDescription = null, modifier = Modifier.size(16.dp))
 								Spacer(Modifier.width(4.dp))
 								Text(if(catalog == null) "加载目录" else "刷新")
 							}
 							Box {
 								TextButton(onClick = { sortMenuOpen = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
 									Text(workshopSort.label)
-									Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+									Icon(Ph.CaretDown, contentDescription = null, modifier = Modifier.size(18.dp))
 								}
 								DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
 									for(option in WorkshopSort.entries) {
 										DropdownMenuItem(
 											text = { Text(option.label) },
 											trailingIcon = if(option == workshopSort) ({
-												Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+												Icon(Ph.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
 											}) else null,
 											onClick = {
 												workshopSort = option
@@ -719,7 +711,7 @@ private fun LocalLibraryCard(
 							verticalAlignment = Alignment.CenterVertically,
 							horizontalArrangement = Arrangement.spacedBy(4.dp),
 						) {
-							Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+							Icon(Ph.Check, contentDescription = null, modifier = Modifier.size(14.dp))
 							Text("使用中", style = MaterialTheme.typography.labelSmall)
 						}
 					}
@@ -783,7 +775,7 @@ private fun LocalLibraryCard(
 								verticalAlignment = Alignment.CenterVertically,
 								horizontalArrangement = Arrangement.spacedBy(4.dp),
 							) {
-								Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+								Icon(Ph.Check, contentDescription = null, modifier = Modifier.size(14.dp))
 								Text("使用中", style = MaterialTheme.typography.labelSmall)
 							}
 						}
@@ -800,7 +792,7 @@ private fun LocalLibraryCard(
 						modifier = Modifier.size(36.dp),
 					) {
 						Icon(
-							Icons.Filled.Delete,
+							Ph.Trash,
 							contentDescription = "删除",
 							tint = MaterialTheme.colorScheme.onSurfaceVariant,
 							modifier = Modifier.size(18.dp),
@@ -819,7 +811,7 @@ private fun LocalLibraryCard(
 				enabled = !busy,
 				modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
 			) {
-				Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+				Icon(Ph.Plus, contentDescription = null, modifier = Modifier.size(18.dp))
 				Spacer(Modifier.width(4.dp))
 				Text(if(slot.isMap) "导入 .map" else "导入 PNG")
 			}
@@ -870,7 +862,7 @@ private fun WorkshopMasonryImage(texture: WorkshopTexture, onClick: () -> Unit, 
 			modifier = Modifier.align(Alignment.BottomEnd).padding(3.dp).size(18.dp),
 		) {
 			Icon(
-				imageVector = Icons.Filled.Search,
+				imageVector = Ph.MagnifyingGlass,
 				contentDescription = "放大",
 				modifier = Modifier.padding(3.dp),
 			)
@@ -1086,7 +1078,7 @@ private fun ThumbnailFrame(
 				modifier = Modifier.align(Alignment.BottomEnd).padding(3.dp).size(18.dp),
 			) {
 				Icon(
-					imageVector = Icons.Filled.Search,
+					imageVector = Ph.MagnifyingGlass,
 					contentDescription = "放大",
 					modifier = Modifier.padding(3.dp),
 				)
@@ -1154,7 +1146,7 @@ private fun ResourceLightboxDialog(
 					horizontalArrangement = Arrangement.spacedBy(8.dp),
 				) {
 					IconButton(onClick = onDismiss) {
-						Icon(Icons.Filled.Close, contentDescription = "关闭预览")
+						Icon(Ph.X, contentDescription = "关闭预览")
 					}
 					Column(modifier = Modifier.weight(1f)) {
 						Text(target.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -1,6 +1,6 @@
 import { common, ConfigurationConstant, Want } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
-import { display, SymbolGlyphModifier, window } from '@kit.ArkUI';
+import { display, window } from '@kit.ArkUI';
 import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -616,15 +616,15 @@ struct Index {
   @Builder
   private tabContents() {
     TabContent() { this.serverPage() }
-      .tabBar(this.tabBarItem(0, '服务器', $r('sys.symbol.ohos_wifi')))
+      .tabBar(this.tabBarItem(0, '服务器', $r('app.media.ph_list_bullets')))
     TabContent() { this.friendPage() }
-      .tabBar(this.tabBarItem(1, '好友', $r('sys.symbol.person_crop_circle_fill_1')))
+      .tabBar(this.tabBarItem(1, '好友', $r('app.media.ph_users')))
     TabContent() { this.demoPage() }
-      .tabBar(this.tabBarItem(2, '回放', $r('sys.symbol.play_circle')))
+      .tabBar(this.tabBarItem(2, '回放', $r('app.media.ph_play_circle')))
     TabContent() { this.adminPage() }
-      .tabBar(this.tabBarItem(3, '管理', $r('sys.symbol.wrench_and_screwdriver')))
+      .tabBar(this.tabBarItem(3, '管理', $r('app.media.ph_wrench')))
     TabContent() { this.settingsPage() }
-      .tabBar(this.tabBarItem(4, '设置', $r('sys.symbol.gearshape')))
+      .tabBar(this.tabBarItem(4, '设置', $r('app.media.ph_gear_six')))
   }
 
   private selectTab(index: number): void {

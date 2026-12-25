@@ -10,9 +10,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
@@ -384,7 +381,7 @@ private fun ReleaseNoteCard(
 					)
 					Spacer(Modifier.width(2.dp))
 					Icon(
-						imageVector = if(expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+						imageVector = if(expanded) Ph.CaretUp else Ph.CaretDown,
 						contentDescription = null,
 						modifier = Modifier.size(18.dp),
 					)

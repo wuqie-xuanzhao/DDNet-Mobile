@@ -164,9 +164,11 @@ export struct LobbyServerPage {
   @Builder
   private empty(message: string) {
     Column({ space: 10 }) {
-      SymbolGlyph($r('sys.symbol.magnifyingglass'))
-        .fontSize(28)
-        .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
+      Image($r('app.media.ph_magnifying_glass'))
+        .width(28)
+        .height(28)
+        .objectFit(ImageFit.Contain)
+        .fillColor($r('sys.color.ohos_id_color_text_secondary'))
       Text(message).fontSize(15).fontColor($r('sys.color.ohos_id_color_text_secondary'))
     }
     .width('100%')
@@ -235,18 +237,22 @@ export struct LobbyServerPage {
             this.onQueryChanged();
           })
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.NORMAL }) {
-          SymbolGlyph($r('sys.symbol.list_bullet'))
-            .fontSize(20)
-            .fontColor([$r('sys.color.ohos_id_color_text_primary')])
+          Image($r('app.media.ph_list_bullets'))
+            .width(20)
+            .height(20)
+            .objectFit(ImageFit.Contain)
+            .fillColor($r('sys.color.ohos_id_color_text_primary'))
         }
         .width(44)
         .height(44)
         .accessibilityText('筛选与排序')
         .onClick(() => { this.filterSheetOpen = true; })
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.NORMAL }) {
-          SymbolGlyph($r('sys.symbol.plus'))
-            .fontSize(20)
-            .fontColor([$r('sys.color.ohos_id_color_text_primary')])
+          Image($r('app.media.ph_plus'))
+            .width(20)
+            .height(20)
+            .objectFit(ImageFit.Contain)
+            .fillColor($r('sys.color.ohos_id_color_text_primary'))
         }
         .width(44)
         .height(44)
@@ -265,9 +271,11 @@ export struct LobbyServerPage {
           if (this.busy) {
             LoadingProgress().width(20).height(20).color(accentHexFor(this.accentIndex))
           } else {
-            SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-              .fontSize(20)
-              .fontColor([$r('sys.color.ohos_id_color_text_primary')])
+            Image($r('app.media.ph_arrows_clockwise'))
+              .width(20)
+              .height(20)
+              .objectFit(ImageFit.Contain)
+              .fillColor($r('sys.color.ohos_id_color_text_primary'))
           }
         }
         .width(44)
@@ -296,10 +304,12 @@ export struct LobbyServerPage {
             .fontFamily((this.useMisans ? 'MiSans' : ''))
             .fontSize(12)
             .fontColor(accentHexFor(this.accentIndex))
-          SymbolGlyph($r(this.sortMode() === 'players' && !this.reverseSort && !this.populationSort ?
-            'sys.symbol.chevron_down' : (this.reverseSort ? 'sys.symbol.chevron_down' : 'sys.symbol.chevron_up')))
-            .fontSize(12)
-            .fontColor([accentHexFor(this.accentIndex)])
+          Image($r(this.sortMode() === 'players' && !this.reverseSort && !this.populationSort ?
+            'app.media.ph_caret_down' : (this.reverseSort ? 'app.media.ph_caret_down' : 'app.media.ph_caret_up')))
+            .width(12)
+            .height(12)
+            .objectFit(ImageFit.Contain)
+            .fillColor(accentHexFor(this.accentIndex))
         }
         .padding({ left: 10, right: 10, top: 6, bottom: 6 })
         .backgroundColor($r('sys.color.ohos_id_color_component_normal'))
@@ -336,9 +346,11 @@ export struct LobbyServerPage {
           Row({ space: 8 }) {
             ForEach(this.pinnedChips, (chip: PinnedChip) => {
               Row({ space: 4 }) {
-                SymbolGlyph($r('sys.symbol.star_fill'))
-                  .fontSize(12)
-                  .fontColor([accentHexFor(this.accentIndex)])
+                Image($r('app.media.ph_star_fill'))
+                  .width(12)
+                  .height(12)
+                  .objectFit(ImageFit.Contain)
+                  .fillColor(accentHexFor(this.accentIndex))
                 Text(chip.label)
                   .fontFamily((this.useMisans ? 'MiSans' : ''))
                   .fontSize(12)
@@ -362,9 +374,11 @@ export struct LobbyServerPage {
       }
       if (this.failed && this.servers.length > 0) {
         Row({ space: 6 }) {
-          SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
-            .fontSize(16)
-            .fontColor([$r('sys.color.ohos_id_color_alert')])
+          Image($r('app.media.ph_warning_circle'))
+            .width(16)
+            .height(16)
+            .objectFit(ImageFit.Contain)
+            .fillColor($r('sys.color.ohos_id_color_alert'))
           Text('刷新失败 · 显示上次结果')
             .fontFamily((this.useMisans ? 'MiSans' : ''))
             .fontSize(13)
@@ -408,9 +422,11 @@ export struct LobbyServerPage {
                     .alignItems(HorizontalAlign.Start)
                     .layoutWeight(1)
                     Row({ space: 4 }) {
-                      SymbolGlyph($r('sys.symbol.person_2_fill'))
-                        .fontSize(18)
-                        .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
+                      Image($r('app.media.ph_users'))
+                        .width(18)
+                        .height(18)
+                        .objectFit(ImageFit.Contain)
+                        .fillColor($r('sys.color.ohos_id_color_text_secondary'))
                       Text(this.playerLabel(server))
                         .fontFamily((this.useMisans ? 'MiSansSemibold' : ''))
                         .fontSize(13)
@@ -432,9 +448,11 @@ export struct LobbyServerPage {
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
                     }
-                    SymbolGlyph($r('sys.symbol.star_fill'))
-                      .fontSize(16)
-                      .fontColor([this.isFavorite(server) ? accentHexFor(this.accentIndex) : $r('sys.color.ohos_id_color_text_secondary')])
+                    Image(this.isFavorite(server) ? $r('app.media.ph_star_fill') : $r('app.media.ph_star'))
+                      .width(16)
+                      .height(16)
+                      .objectFit(ImageFit.Contain)
+                      .fillColor(this.isFavorite(server) ? accentHexFor(this.accentIndex) : $r('sys.color.ohos_id_color_text_secondary'))
                       .accessibilityText(this.isFavorite(server) ? '取消收藏' : '收藏')
                       .onClick(() => {
                         this.onToggleFavorite(server);

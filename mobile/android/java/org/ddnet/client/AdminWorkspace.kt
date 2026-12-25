@@ -14,8 +14,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -520,7 +518,7 @@ internal fun AdminWorkspace(
 							if(consoleVisible && !liveGame) cancelSession() else exitWorkspace()
 						}) {
 							Icon(
-								Icons.AutoMirrored.Filled.ArrowBack,
+								Ph.ArrowLeft,
 								contentDescription = if(liveGame) "返回观战菜单" else "断开连接",
 							)
 						}

@@ -41,19 +41,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Face
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -66,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -132,6 +120,7 @@ internal fun SettingsScreen(
 ) {
 	var destinationKey by rememberSaveable { mutableStateOf(DEST_ROOT) }
 	var suppressTransition by remember { mutableStateOf(false) }
+	var backInterrupt by remember { mutableIntStateOf(0) }
 	val rootListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
 	LaunchedEffect(destinationKey) {
 		if(suppressTransition) {
@@ -152,14 +141,20 @@ internal fun SettingsScreen(
 		suppressTransition = true
 		destinationKey = target
 	}
+	// 返回动画期间上一级设置页已置顶可点击：点它的条目时先打断未完成的返回提交，
+	// 再直接进入目标二级页；若目标未变化，SwipeBackContainer 会自行回弹取消返回。
+	fun openFromPreview(target: String) {
+		backInterrupt++
+		destinationKey = target
+	}
 	val rootBackground: @Composable () -> Unit = {
 		SettingsRootContent(
 			settings = settings,
 			availableUpdateVersion = availableUpdateVersion,
-			onSelectCategory = { destinationKey = "$DEST_CAT_PREFIX$it" },
-			onOpenResources = { destinationKey = DEST_RESOURCES },
-			onOpenStorage = { destinationKey = DEST_STORAGE },
-			onOpenAbout = { destinationKey = DEST_ABOUT },
+			onSelectCategory = { openFromPreview("$DEST_CAT_PREFIX$it") },
+			onOpenResources = { openFromPreview(DEST_RESOURCES) },
+			onOpenStorage = { openFromPreview(DEST_STORAGE) },
+			onOpenAbout = { openFromPreview(DEST_ABOUT) },
 			rootListState = rootListState,
 		)
 	}
@@ -184,6 +179,7 @@ internal fun SettingsScreen(
 
 	// 严格按 AnimatedContent 传入的 key 渲染，避免返回时外层可变状态提前变回 root 造成动画跳帧；
 	// 返回时让上层页保持在更高 Z 轴并向右平滑滑出。
+	CompositionLocalProvider(LocalBackAnimationInterrupt provides backInterrupt) {
 	AnimatedContent(
 		targetState = destinationKey,
 		transitionSpec = {
@@ -263,6 +259,7 @@ internal fun SettingsScreen(
 		}
 		}
 	}
+	}
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -288,10 +285,10 @@ private fun SettingsRootContent(
 			item {
 				SettingsGroup(
 					listOf(
-						SettingsEntryMeta("玩家", Icons.Filled.Person),
-						SettingsEntryMeta("外观", Icons.Filled.Edit),
-						SettingsEntryMeta("语言", Icons.Filled.Search),
-						SettingsEntryMeta("皮肤", Icons.Filled.Face),
+						SettingsEntryMeta("玩家", Ph.User),
+						SettingsEntryMeta("外观", Ph.Palette),
+						SettingsEntryMeta("语言", Ph.Translate),
+						SettingsEntryMeta("皮肤", Ph.Smiley),
 					),
 				) { onSelectCategory(it) }
 			}
@@ -299,10 +296,10 @@ private fun SettingsRootContent(
 			item {
 				SettingsGroup(
 					listOf(
-						SettingsEntryMeta("观战面板", Icons.Filled.PlayArrow),
-						SettingsEntryMeta("图像", Icons.Filled.Settings),
-						SettingsEntryMeta("声音", Icons.Filled.Notifications),
-						SettingsEntryMeta("回放", Icons.Filled.Refresh),
+						SettingsEntryMeta("观战面板", Ph.PlayCircle),
+						SettingsEntryMeta("图像", Ph.Monitor),
+						SettingsEntryMeta("声音", Ph.SpeakerHigh),
+						SettingsEntryMeta("回放", Ph.FilmStrip),
 					),
 				) { onSelectCategory(it) }
 			}
@@ -310,11 +307,11 @@ private fun SettingsRootContent(
 			item {
 				SettingsGroup(
 					listOf(
-						SettingsEntryMeta("资源与工坊", Icons.Filled.Build),
-						SettingsEntryMeta("存储与缓存", Icons.Filled.Delete),
+						SettingsEntryMeta("资源与工坊", Ph.PaintBrush),
+						SettingsEntryMeta("存储与缓存", Ph.HardDrives),
 						SettingsEntryMeta(
 							title = "关于",
-							icon = Icons.Filled.Info,
+							icon = Ph.Info,
 							badge = availableUpdateVersion?.let { "可更新 $it" },
 						),
 					),
@@ -899,8 +896,6 @@ private fun SettingsGroupRow(entry: SettingsEntryMeta, onClick: () -> Unit) {
 	val colors = MaterialTheme.colorScheme
 	val interactionSource = remember { MutableInteractionSource() }
 	val pressed by interactionSource.collectIsPressedAsState()
-	val scope = rememberCoroutineScope()
-	var navigated by remember { mutableStateOf(false) }
 	// 快速点击时页面立刻开始切换；让按下的底色至少保留一小段，避免反馈一闪即逝。
 	var flash by remember { mutableStateOf(false) }
 	LaunchedEffect(flash) {
@@ -951,14 +946,9 @@ private fun SettingsGroupRow(entry: SettingsEntryMeta, onClick: () -> Unit) {
 					indication = null,
 					role = Role.Button,
 					onClick = {
-						if(navigated) return@clickable
-						navigated = true
 						flash = true
-						// 给点按反馈一个可见帧，再启动页面切换；不阻塞新页面的点击。
-						scope.launch {
-							delay(90L)
-							onClick()
-						}
+						// 同步切换页面：不再延迟到协程里，避免返回动画交接时点击协程随旧页面被取消。
+						onClick()
 					},
 				),
 		) {
@@ -992,7 +982,7 @@ private fun SettingsGroupRow(entry: SettingsEntryMeta, onClick: () -> Unit) {
 							)
 						}
 					}
-					Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+					Icon(Ph.CaretRight, contentDescription = null)
 				}
 			},
 		)

@@ -14,9 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -170,7 +167,7 @@ internal fun StorageScreen(
 							colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
 							modifier = Modifier.fillMaxWidth(),
 						) {
-							Icon(Icons.Filled.Delete, contentDescription = null)
+							Icon(Ph.Trash, contentDescription = null)
 							Text("  清理全部缓存与自动录制")
 						}
 					}

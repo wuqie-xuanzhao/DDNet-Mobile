@@ -80,19 +80,22 @@ export struct LobbyFriendRow {
         .layoutWeight(1)
         Row({ space: 2 }) {
           Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            SymbolGlyph(this.pinned ?
-              $r('sys.symbol.pin_fill') : $r('sys.symbol.pin'))
-              .fontSize(18)
-              .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
+            Image(this.pinned ? $r('app.media.ph_push_pin_fill') : $r('app.media.ph_push_pin'))
+              .width(18)
+              .height(18)
+              .objectFit(ImageFit.Contain)
+              .fillColor($r('sys.color.ohos_id_color_text_secondary'))
           }
           .width(TOKEN_TOUCH_TARGET)
           .height(TOKEN_TOUCH_TARGET)
           .accessibilityText(this.pinned ? '取消置顶' : '置顶')
           .onClick(() => { this.onTogglePin(); })
           Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            SymbolGlyph($r('sys.symbol.trash'))
-              .fontSize(18)
-              .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
+            Image($r('app.media.ph_trash'))
+              .width(18)
+              .height(18)
+              .objectFit(ImageFit.Contain)
+              .fillColor($r('sys.color.ohos_id_color_text_secondary'))
           }
           .width(TOKEN_TOUCH_TARGET)
           .height(TOKEN_TOUCH_TARGET)

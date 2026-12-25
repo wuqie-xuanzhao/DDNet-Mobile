@@ -205,9 +205,11 @@ export struct LobbySettingsPage {
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(TOKEN_CHEVRON_SIZE)
-        .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
+      Image($r('app.media.ph_caret_right'))
+        .width(TOKEN_CHEVRON_SIZE)
+        .height(TOKEN_CHEVRON_SIZE)
+        .objectFit(ImageFit.Contain)
+        .fillColor($r('sys.color.ohos_id_color_text_secondary'))
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 12, bottom: 12 })
@@ -256,9 +258,11 @@ export struct LobbySettingsPage {
                 .fontColor($r('sys.color.ohos_id_color_text_primary'))
                 .layoutWeight(1)
               if (this.selectMenuIndex(kind) === optionIndex) {
-                SymbolGlyph($r('sys.symbol.checkmark'))
-                  .fontSize(18)
-                  .fontColor([$r('sys.color.ohos_id_color_text_primary')])
+                Image($r('app.media.ph_check'))
+                  .width(18)
+                  .height(18)
+                  .objectFit(ImageFit.Contain)
+                  .fillColor($r('sys.color.ohos_id_color_text_primary'))
               }
             }
             .width('100%')
@@ -339,9 +343,11 @@ export struct LobbySettingsPage {
         .fontFamily(lobbyFont(this.useMisans))
         .fontSize(14)
         .fontColor($r('sys.color.ohos_id_color_text_secondary'))
-      SymbolGlyph($r('sys.symbol.chevron_down'))
-        .fontSize(TOKEN_CHEVRON_SIZE)
-        .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
+      Image($r('app.media.ph_caret_down'))
+        .width(TOKEN_CHEVRON_SIZE)
+        .height(TOKEN_CHEVRON_SIZE)
+        .objectFit(ImageFit.Contain)
+        .fillColor($r('sys.color.ohos_id_color_text_secondary'))
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: padY, bottom: padY })
@@ -428,19 +434,19 @@ export struct LobbySettingsPage {
             ListItem() {
               Column({ space: 0 }) {
                 if (this.matchSkin()) {
-                  this.badgeRow('皮肤', 'skin', $r('sys.symbol.picture'), '#FF9F0A')
+                  this.badgeRow('皮肤', 'skin', $r('app.media.ph_smiley'), '#FF9F0A')
                   if (this.matchAppearance()) {
                     Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 60, right: 16 })
                   }
                 }
                 if (this.matchAppearance()) {
-                  this.badgeRow('外观', 'appearance', $r('sys.symbol.paintpalette'), '#BF5AF2')
+                  this.badgeRow('外观', 'appearance', $r('app.media.ph_palette'), '#BF5AF2')
                   if (this.matchLanguage()) {
                     Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 60, right: 16 })
                   }
                 }
                 if (this.matchLanguage()) {
-                  this.badgeRow('语言', 'language', $r('sys.symbol.textformat'), '#32ADE6')
+                  this.badgeRow('语言', 'language', $r('app.media.ph_translate'), '#32ADE6')
                 }
               }
               .width('100%')
@@ -454,13 +460,13 @@ export struct LobbySettingsPage {
             ListItem() {
               Column({ space: 0 }) {
                 if (this.matchSpectate()) {
-                  this.badgeRow('观战面板', 'spectate', $r('sys.symbol.play_circle'), '#30D158')
+                  this.badgeRow('观战面板', 'spectate', $r('app.media.ph_play_circle'), '#30D158')
                   if (this.matchWorkshop()) {
                     Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 60, right: 16 })
                   }
                 }
                 if (this.matchWorkshop()) {
-                  this.badgeRow('资源与工坊', 'workshop', $r('sys.symbol.square_and_arrow_down'), '#FF375F')
+                  this.badgeRow('资源与工坊', 'workshop', $r('app.media.ph_paint_brush'), '#FF375F')
                 }
               }
               .width('100%')
@@ -474,13 +480,13 @@ export struct LobbySettingsPage {
             ListItem() {
               Column({ space: 0 }) {
                 if (this.matchStorage()) {
-                  this.badgeRow('存储与缓存', 'storage', $r('sys.symbol.externaldrive'), '#98989F')
+                  this.badgeRow('存储与缓存', 'storage', $r('app.media.ph_hard_drives'), '#98989F')
                   if (this.matchAbout()) {
                     Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 60, right: 16 })
                   }
                 }
                 if (this.matchAbout()) {
-                  this.badgeRow('关于', 'about', $r('sys.symbol.info_circle'), '#0A84FF')
+                  this.badgeRow('关于', 'about', $r('app.media.ph_info'), '#0A84FF')
                 }
               }
               .width('100%')

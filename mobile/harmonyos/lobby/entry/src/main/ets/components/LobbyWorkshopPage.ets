@@ -385,9 +385,11 @@ export struct LobbyWorkshopPage {
     Column({ space: 0 }) {
       Row({ space: 8 }) {
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(20)
-            .fontColor([$r('sys.color.ohos_id_color_text_primary')])
+          Image($r('app.media.ph_x'))
+          .width(20)
+          .height(20)
+          .objectFit(ImageFit.Contain)
+          .fillColor($r('sys.color.ohos_id_color_text_primary'))
         }
         .width(40)
         .height(40)

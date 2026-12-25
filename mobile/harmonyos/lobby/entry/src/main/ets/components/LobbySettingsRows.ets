@@ -20,9 +20,11 @@ export struct LobbyChoiceRow {
         .fontColor($r('sys.color.ohos_id_color_text_primary'))
         .layoutWeight(1)
       if (this.checked) {
-        SymbolGlyph($r('sys.symbol.checkmark'))
-          .fontSize(18)
-          .fontColor([accentHexFor(this.accentIndex)])
+        Image($r('app.media.ph_check'))
+          .width(18)
+          .height(18)
+          .objectFit(ImageFit.Contain)
+          .fillColor(accentHexFor(this.accentIndex))
       }
     }
     .width('100%')
@@ -63,9 +65,11 @@ export struct LobbyAccentRow {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
       if (this.selected) {
-        SymbolGlyph($r('sys.symbol.checkmark'))
-          .fontSize(18)
-          .fontColor([Color.White])
+        Image($r('app.media.ph_check'))
+          .width(18)
+          .height(18)
+          .objectFit(ImageFit.Contain)
+          .fillColor(Color.White)
       }
     }
     .width('100%')
@@ -85,7 +89,7 @@ export struct LobbyBadgeRow {
   @StorageProp('lobbyAccent') accentIndex: number = 0;
   @StorageProp('lobbyUseMisans') useMisans: boolean = true;
   @Prop title: string = '';
-  @Prop symbol: Resource = $r('sys.symbol.gearshape');
+  @Prop symbol: Resource = $r('app.media.ph_gear_six');
   @Prop badgeColor: string = '#0A59F7';
   @Prop selected: boolean = false;
   @Prop showArrow: boolean = true;
@@ -95,9 +99,11 @@ export struct LobbyBadgeRow {
   build() {
     Row({ space: 12 }) {
       Column() {
-        SymbolGlyph(this.symbol)
-          .fontSize(18)
-          .fontColor([Color.White])
+        Image(this.symbol)
+          .width(18)
+          .height(18)
+          .objectFit(ImageFit.Contain)
+          .fillColor(Color.White)
       }
       .width(TOKEN_BADGE_SIZE)
       .height(TOKEN_BADGE_SIZE)
@@ -113,13 +119,17 @@ export struct LobbyBadgeRow {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
       if (this.selected) {
-        SymbolGlyph($r('sys.symbol.checkmark'))
-          .fontSize(18)
-          .fontColor([accentHexFor(this.accentIndex)])
+        Image($r('app.media.ph_check'))
+          .width(18)
+          .height(18)
+          .objectFit(ImageFit.Contain)
+          .fillColor(accentHexFor(this.accentIndex))
       } else if (this.showArrow) {
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(TOKEN_CHEVRON_SIZE)
-          .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
+        Image($r('app.media.ph_caret_right'))
+          .width(TOKEN_CHEVRON_SIZE)
+          .height(TOKEN_CHEVRON_SIZE)
+          .objectFit(ImageFit.Contain)
+          .fillColor($r('sys.color.ohos_id_color_text_secondary'))
       }
     }
     .width('100%')
@@ -149,9 +159,11 @@ export struct LobbyBackHeader {
     Row({ space: 4 }) {
       if (this.showBack) {
         Column() {
-          SymbolGlyph($r('sys.symbol.chevron_left'))
-            .fontSize(22)
-            .fontColor([$r('sys.color.ohos_id_color_text_primary')])
+          Image($r('app.media.ph_caret_left'))
+            .width(22)
+            .height(22)
+            .objectFit(ImageFit.Contain)
+            .fillColor($r('sys.color.ohos_id_color_text_primary'))
         }
         .width(TOKEN_TOUCH_TARGET)
         .height(TOKEN_TOUCH_TARGET)
@@ -181,15 +193,17 @@ export struct LobbyCapsuleActionButton {
   @StorageProp('lobbyAccent') accentIndex: number = 0;
   @StorageProp('lobbyUseMisans') useMisans: boolean = true;
   @Prop label: string = '';
-  @Prop symbol: Resource = $r('sys.symbol.play_circle');
+  @Prop symbol: Resource = $r('app.media.ph_play_circle');
   onTap: () => void = () => {
   };
 
   build() {
     Row({ space: 6 }) {
-      SymbolGlyph(this.symbol)
-        .fontSize(14)
-        .fontColor([accentHexFor(this.accentIndex)])
+      Image(this.symbol)
+        .width(14)
+        .height(14)
+        .objectFit(ImageFit.Contain)
+        .fillColor(accentHexFor(this.accentIndex))
       Text(this.label)
         .fontFamily(lobbyFont(this.useMisans))
         .fontSize(12)

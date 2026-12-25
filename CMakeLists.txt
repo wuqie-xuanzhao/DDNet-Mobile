@@ -3130,6 +3130,7 @@ if(CLIENT)
       mobile/ios/lobby/SpectatorOverlay.swift
       mobile/ios/lobby/RconView.swift
       mobile/ios/lobby/RconSavedServers.swift
+      mobile/ios/lobby/PhosphorIcons.swift
       mobile/ios/lobby/TeeAvatar.swift
     )
     set_target_properties(ios-lobby PROPERTIES

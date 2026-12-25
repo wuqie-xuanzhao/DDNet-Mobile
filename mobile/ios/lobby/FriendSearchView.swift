@@ -146,7 +146,7 @@ struct FriendSearchView: View {
             List {
                 Section {
                     HStack {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        PhIcon(.magnifyingGlass, size: 17).foregroundStyle(.secondary)
                         TextField("玩家名", text: $query)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -154,7 +154,7 @@ struct FriendSearchView: View {
                                 if trimmedQuery.count > 0 { addByName(trimmedQuery) }
                             }
                         if !query.isEmpty {
-                            Button("清除", systemImage: "xmark.circle.fill") {
+                            Button("清除", icon: .xCircleFill) {
                                 query = ""
                             }
                             .labelStyle(.iconOnly)
@@ -196,7 +196,7 @@ struct FriendSearchView: View {
                                     Button {
                                         copyPlayerId(match.client.name)
                                     } label: {
-                                        Image(systemName: "doc.on.doc")
+                                        PhIcon(.copy, size: 17)
                                     }
                                     .buttonStyle(.borderless)
                                     .accessibilityLabel("复制玩家 ID")
@@ -234,7 +234,7 @@ struct FriendSearchView: View {
                                 Button {
                                     copyPlayerId(profileName)
                                 } label: {
-                                    Image(systemName: "doc.on.doc")
+                                    PhIcon(.copy, size: 17)
                                 }
                                 .buttonStyle(.borderless)
                                 .accessibilityLabel("复制玩家 ID")

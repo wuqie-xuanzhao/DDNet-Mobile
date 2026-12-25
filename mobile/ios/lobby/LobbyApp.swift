@@ -235,7 +235,7 @@ struct LobbyTabs: View {
                 ServerBrowser(directory: directory, onReload: { await directory.reload() },
                               community: $selectedCommunity, search: $serverSearch)
             }
-            .tabItem { Label("服务器", systemImage: "server.rack") }
+            .tabItem { Label("服务器", icon: .listBullets, size: 22) }
             .tag(Tab.servers)
 
             NavigationStack {
@@ -243,20 +243,20 @@ struct LobbyTabs: View {
                            directoryGeneration: directory.generation, loading: directory.loading,
                            onRefresh: { await directory.reload() })
             }
-                .tabItem { Label("好友", systemImage: "person.2") }
+                .tabItem { Label("好友", icon: .users, size: 22) }
                 .tag(Tab.friends)
 
             NavigationStack { DemoLibrary() }
-                .tabItem { Label("回放", systemImage: "play.rectangle") }
+                .tabItem { Label("回放", icon: .playCircle, size: 22) }
                 .tag(Tab.demos)
 
             RconView(initialAddress: "", showClose: false, stopOnDisappear: false,
                      onWatchLive: { address in session.start(server: address) }) {}
-                .tabItem { Label("管理", systemImage: "wrench.and.screwdriver") }
+                .tabItem { Label("管理", icon: .wrench, size: 22) }
                 .tag(Tab.admin)
 
             NavigationStack { LobbySettings(clearPings: { _ = DDNetLobbyClearPings() }) }
-                .tabItem { Label("设置", systemImage: "gearshape") }
+                .tabItem { Label("设置", icon: .gearSix, size: 22) }
                 .tag(Tab.settings)
         }
         .task {
@@ -655,7 +655,7 @@ private struct LobbySettings: View {
                         HStack {
                             Text(["跟随系统", "浅色", "深色"][index])
                             Spacer()
-                            if appearance == index { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                            if appearance == index { PhIcon(.check, size: 16).foregroundStyle(.tint) }
                         }
                     }
                 }
@@ -667,7 +667,7 @@ private struct LobbySettings: View {
                             Circle().fill(preset.color).frame(width: 14, height: 14)
                             Text(preset.name)
                             Spacer()
-                            if accent == preset.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                            if accent == preset.id { PhIcon(.check, size: 16).foregroundStyle(.tint) }
                         }
                     }
                 }
@@ -690,7 +690,7 @@ private struct LobbySettings: View {
                         HStack {
                             Text(["官方", "社区", "不下载", "自定义 URL", "DDStats"][index])
                             Spacer()
-                            if skinSource == index { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                            if skinSource == index { PhIcon(.check, size: 16).foregroundStyle(.tint) }
                         }
                     }
                 }
@@ -710,7 +710,7 @@ private struct LobbySettings: View {
                         HStack {
                             Text(option.label)
                             Spacer()
-                            if languageFileSel == (option.file.isEmpty ? "english" : option.file) { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                            if languageFileSel == (option.file.isEmpty ? "english" : option.file) { PhIcon(.check, size: 16).foregroundStyle(.tint) }
                         }
                     }
                 }
@@ -726,7 +726,7 @@ private struct LobbySettings: View {
                         HStack {
                             Text(value == 0 ? "无限" : "\(value) 个")
                             Spacer()
-                            if autoDemoMax == value { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                            if autoDemoMax == value { PhIcon(.check, size: 16).foregroundStyle(.tint) }
                         }
                     }
                 }

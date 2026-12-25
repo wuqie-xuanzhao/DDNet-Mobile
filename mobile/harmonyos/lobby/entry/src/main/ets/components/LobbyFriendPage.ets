@@ -67,11 +67,13 @@ export struct LobbyFriendPage {
   }
 
   @Builder
-  private empty(message: string, symbol: Resource = $r('sys.symbol.magnifyingglass')) {
+  private empty(message: string, symbol: Resource = $r('app.media.ph_magnifying_glass')) {
     Column({ space: 10 }) {
-      SymbolGlyph(symbol)
-        .fontSize(28)
-        .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
+      Image(symbol)
+        .width(28)
+        .height(28)
+        .objectFit(ImageFit.Contain)
+        .fillColor($r('sys.color.ohos_id_color_text_secondary'))
       Text(message).fontSize(15).fontColor($r('sys.color.ohos_id_color_text_secondary'))
     }
     .width('100%')
@@ -252,9 +254,11 @@ export struct LobbyFriendPage {
           .backgroundColor($r('sys.color.ohos_id_color_card_bg'))
           .onChange((value: string) => { this.friendQuery = value; this.onQueryChanged(); })
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.NORMAL }) {
-          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-            .fontSize(20)
-            .fontColor([$r('sys.color.ohos_id_color_text_primary')])
+          Image($r('app.media.ph_arrows_clockwise'))
+            .width(20)
+            .height(20)
+            .objectFit(ImageFit.Contain)
+            .fillColor($r('sys.color.ohos_id_color_text_primary'))
         }
         .width(44)
         .height(44)
@@ -262,9 +266,11 @@ export struct LobbyFriendPage {
         .accessibilityText('刷新好友状态')
         .onClick(() => { this.startRefresh(); })
         Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.NORMAL }) {
-          SymbolGlyph($r('sys.symbol.square_and_arrow_down'))
-            .fontSize(20)
-            .fontColor([$r('sys.color.ohos_id_color_text_primary')])
+          Image($r('app.media.ph_download_simple'))
+            .width(20)
+            .height(20)
+            .objectFit(ImageFit.Contain)
+            .fillColor($r('sys.color.ohos_id_color_text_primary'))
         }
         .width(44)
         .height(44)
@@ -335,7 +341,7 @@ export struct LobbyFriendPage {
       Refresh({ refreshing: this.pullRefreshing }) {
         if (this.friends.length === 0 && this.friendQuery.trim().length === 0) {
           Scroll() {
-            this.empty('暂无好友', $r('sys.symbol.person_crop_circle_fill_1'))
+            this.empty('暂无好友', $r('app.media.ph_user_circle'))
           }
           .width('100%')
           .height('100%')
@@ -362,9 +368,11 @@ export struct LobbyFriendPage {
           Scroll() {
             if (this.friendQuery.trim().length > 0 && this.searchSnapshot.lookupFailed) {
               Column({ space: 10 }) {
-                SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-                  .fontSize(28)
-                  .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
+                Image($r('app.media.ph_warning'))
+                  .width(28)
+                  .height(28)
+                  .objectFit(ImageFit.Contain)
+                  .fillColor($r('sys.color.ohos_id_color_text_secondary'))
                 Text('部分玩家档案来源暂时不可用')
                   .fontSize(15)
                   .fontColor($r('sys.color.ohos_id_color_text_secondary'))

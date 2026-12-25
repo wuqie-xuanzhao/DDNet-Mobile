@@ -42,21 +42,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -239,13 +224,13 @@ internal fun ServersScreen(
 			subtitle = "${allServers.size} 个服务器 · ${totals.first}/${totals.second} 在线",
 		) {
 			IconButton(onClick = { searching = !searching; if(!searching) onQueryChange("") }) {
-				Icon(if(searching) Icons.Filled.Close else Icons.Filled.Search, if(searching) "关闭搜索" else "搜索")
+				Icon(if(searching) Ph.X else Ph.MagnifyingGlass, if(searching) "关闭搜索" else "搜索")
 			}
 			IconButton(onClick = { direct = true }) {
-				Icon(Icons.Filled.Add, "手动直连")
+				Icon(Ph.Plus, "手动直连")
 			}
 			IconButton(onClick = onRefresh, enabled = !refreshing) {
-				Icon(Icons.Filled.Refresh, "刷新")
+				Icon(Ph.ArrowsClockwise, "刷新")
 			}
 		}
 
@@ -303,7 +288,7 @@ internal fun ServersScreen(
 								selected = shortcuts == label,
 								onClick = { shortcuts = if(shortcuts == label) null else label },
 								label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-								leadingIcon = { Icon(Icons.Filled.Star, contentDescription = null, modifier = Modifier.size(16.dp)) },
+								leadingIcon = { Icon(Ph.StarFill, contentDescription = null, modifier = Modifier.size(16.dp)) },
 							)
 						}
 						key.startsWith("community:") -> {
@@ -316,7 +301,7 @@ internal fun ServersScreen(
 									shortcuts = null
 								},
 								label = { Text(community.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-								leadingIcon = { Icon(Icons.Filled.Star, contentDescription = null, modifier = Modifier.size(16.dp)) },
+								leadingIcon = { Icon(Ph.StarFill, contentDescription = null, modifier = Modifier.size(16.dp)) },
 							)
 						}
 						key.startsWith("country:") -> {
@@ -328,7 +313,7 @@ internal fun ServersScreen(
 								selected = codeSet.all { it in currentSet },
 								onClick = { toggleCountryCodes(codes) },
 								label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-								leadingIcon = { Icon(Icons.Filled.Star, contentDescription = null, modifier = Modifier.size(16.dp)) },
+								leadingIcon = { Icon(Ph.StarFill, contentDescription = null, modifier = Modifier.size(16.dp)) },
 							)
 						}
 						key.startsWith("mode:") -> {
@@ -337,7 +322,7 @@ internal fun ServersScreen(
 								selected = type in selectedMode.split(",").map { it.trim() },
 								onClick = { toggleModeType(type) },
 								label = { Text(type, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-								leadingIcon = { Icon(Icons.Filled.Star, contentDescription = null, modifier = Modifier.size(16.dp)) },
+								leadingIcon = { Icon(Ph.StarFill, contentDescription = null, modifier = Modifier.size(16.dp)) },
 							)
 						}
 					}
@@ -359,9 +344,9 @@ internal fun ServersScreen(
 						)
 						Icon(
 							imageVector = when {
-								!hasSort -> Icons.Filled.ArrowDropDown
-								ascending -> Icons.Filled.KeyboardArrowUp
-								else -> Icons.Filled.KeyboardArrowDown
+								!hasSort -> Ph.CaretDown
+								ascending -> Ph.CaretUp
+								else -> Ph.CaretDown
 							},
 							contentDescription = if(!hasSort) null else if(ascending) "升序" else "降序",
 							modifier = Modifier.size(18.dp),
@@ -385,7 +370,7 @@ internal fun ServersScreen(
 						DropdownMenuItem(
 							text = { Text(label) },
 							trailingIcon = if(isCurrent) ({
-								Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+								Icon(Ph.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
 							}) else null,
 							onClick = {
 								sortMenuOpen = false
@@ -398,7 +383,7 @@ internal fun ServersScreen(
 				}
 			}
 			IconButton(onClick = { filtersOpen = true }) {
-				Icon(Icons.AutoMirrored.Filled.List, "全部筛选")
+				Icon(Ph.ListBullets, "全部筛选")
 			}
 		}
 
@@ -544,7 +529,7 @@ private fun CommunityFilterRow(
 				if(favorite != null && onToggleFavorite != null) {
 					IconButton(onClick = onToggleFavorite) {
 						Icon(
-							imageVector = Icons.Filled.Star,
+							imageVector = if(favorite) Ph.StarFill else Ph.Star,
 							contentDescription = if(favorite) "取消收藏社区" else "收藏社区",
 							tint = if(favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
 						)
@@ -567,7 +552,7 @@ private fun LazyListScope.filterSectionHeader(key: String, title: String) {
 private fun FilterPinIcon(pinned: Boolean, onToggle: () -> Unit) {
 	IconButton(onClick = onToggle, modifier = Modifier.size(28.dp)) {
 		Icon(
-			imageVector = Icons.Filled.Star,
+			imageVector = if(pinned) Ph.StarFill else Ph.Star,
 			contentDescription = if(pinned) "取消顶栏常驻" else "顶栏常驻",
 			tint = if(pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
 			modifier = Modifier.size(16.dp),
@@ -819,7 +804,7 @@ private fun ServerCard(
 			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
 				if(server.hasPassword) {
 					Icon(
-						imageVector = Icons.Filled.Lock,
+						imageVector = Ph.Lock,
 						contentDescription = "需要密码",
 						tint = colors.onSurfaceVariant,
 						modifier = Modifier.size(15.dp),
@@ -902,7 +887,7 @@ private fun ServerCard(
 				contentAlignment = Alignment.Center,
 			) {
 				Icon(
-					imageVector = Icons.Filled.Star,
+					imageVector = if(favorite) Ph.StarFill else Ph.Star,
 					contentDescription = if(favorite) "取消收藏" else "收藏",
 					tint = if(favorite) colors.primary else colors.outline,
 				)
@@ -1032,14 +1017,14 @@ fun FriendsScreen(
 		val summary = if(presenceKnown) "$onlineCount 位在线" else "在线状态待同步"
 		ScreenHeader("好友", "${friends.size} 位好友 · $summary") {
 			IconButton(onClick = startRefresh, enabled = !refreshing) {
-				Icon(Icons.Filled.Refresh, contentDescription = "刷新好友状态")
+				Icon(Ph.ArrowsClockwise, contentDescription = "刷新好友状态")
 			}
 			IconButton(onClick = { adding = true }) {
-				Icon(Icons.Filled.Add, contentDescription = "添加好友")
+				Icon(Ph.Plus, contentDescription = "添加好友")
 			}
 			Box {
 				IconButton(onClick = { menuOpen = true }) {
-					Icon(Icons.Filled.MoreVert, contentDescription = "更多操作")
+					Icon(Ph.DotsThreeVertical, contentDescription = "更多操作")
 				}
 				DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
 					DropdownMenuItem(
@@ -1179,7 +1164,7 @@ fun FriendsScreen(
 				item {
 					Box(modifier = Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
 						Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-							EmptyState("还没有好友", "添加好友或从电脑端导入 CFG 文件。", Icons.Filled.Person)
+							EmptyState("还没有好友", "添加好友或从电脑端导入 CFG 文件。", Ph.User)
 						}
 						Row(
 							modifier = Modifier
@@ -1200,7 +1185,7 @@ fun FriendsScreen(
 				item {
 					Box(modifier = Modifier.fillParentMaxSize()) {
 						if(officialLookupFailed || statsLookupFailed) ErrorState("部分玩家档案来源暂时不可用") { lookupAttempt++ }
-						else EmptyState("没有匹配的好友", "换个关键词或状态筛选试试", Icons.Filled.Search)
+						else EmptyState("没有匹配的好友", "换个关键词或状态筛选试试", Ph.MagnifyingGlass)
 					}
 				}
 			}
@@ -1372,7 +1357,7 @@ private fun FriendCard(
 				}
 				IconButton(onClick = onTogglePin) {
 					Icon(
-						imageVector = Icons.Filled.Star,
+						imageVector = if(entry.pinned) Ph.PushPinFill else Ph.PushPin,
 						contentDescription = if(entry.pinned) "取消置顶" else "置顶",
 						tint = if(entry.pinned) MaterialTheme.colorScheme.primary
 						else MaterialTheme.colorScheme.outline,
@@ -1380,7 +1365,7 @@ private fun FriendCard(
 				}
 				IconButton(onClick = onRemove) {
 					Icon(
-						imageVector = Icons.Filled.Delete,
+						imageVector = Ph.Trash,
 						contentDescription = "移除好友",
 						tint = MaterialTheme.colorScheme.onSurfaceVariant,
 					)

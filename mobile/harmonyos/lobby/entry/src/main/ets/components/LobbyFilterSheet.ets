@@ -65,9 +65,11 @@ export struct LobbyFilterSheet {
         .onClick(() => {
           onToggle();
         })
-      SymbolGlyph($r('sys.symbol.star_fill'))
-        .fontSize(14)
-        .fontColor([pinned ? accentHexFor(this.accentIndex) : $r('sys.color.ohos_id_color_text_secondary')])
+      Image($r('app.media.ph_star_fill'))
+        .width(14)
+        .height(14)
+        .objectFit(ImageFit.Contain)
+        .fillColor(pinned ? accentHexFor(this.accentIndex) : $r('sys.color.ohos_id_color_text_secondary'))
         .onClick(() => {
           onPin();
         })
@@ -167,9 +169,11 @@ export struct LobbyFilterSheet {
               this.communityIndex = index + 1;
               this.onCommunitySelected(index + 1);
             })
-            SymbolGlyph($r('sys.symbol.star_fill'))
-              .fontSize(18)
-              .fontColor([this.pinnedKeys.includes(`community:${community.id}`) ? accentHexFor(this.accentIndex) : $r('sys.color.ohos_id_color_text_secondary')])
+            Image($r('app.media.ph_star_fill'))
+              .width(18)
+              .height(18)
+              .objectFit(ImageFit.Contain)
+              .fillColor(this.pinnedKeys.includes(`community:${community.id}`) ? accentHexFor(this.accentIndex) : $r('sys.color.ohos_id_color_text_secondary'))
               .onClick(() => {
                 this.onTogglePin(`community:${community.id}`);
               })

@@ -572,9 +572,11 @@ struct Game {
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(16)
-        .fontColor([$r('sys.color.ohos_id_color_text_secondary')])
+      Image($r('app.media.ph_caret_right'))
+        .width(16)
+        .height(16)
+        .objectFit(ImageFit.Contain)
+        .fillColor($r('sys.color.ohos_id_color_text_secondary'))
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 12, bottom: 12 })

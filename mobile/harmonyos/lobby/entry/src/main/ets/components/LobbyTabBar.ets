@@ -5,7 +5,7 @@ export struct LobbyTabBarItem {
   @StorageProp('lobbyUseMisans') useMisans: boolean = true;
   @Prop index: number = 0;
   @Prop title: string = '';
-  @Prop symbol: Resource = $r('sys.symbol.ohos_wifi');
+  @Prop symbol: Resource = $r('app.media.ph_list_bullets');
   @Prop @Watch('onSelectedChanged') selected: boolean = false;
   @State private animatedSelected: boolean = false;
 
@@ -22,10 +22,12 @@ export struct LobbyTabBarItem {
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Column({ space: 4 }) {
-        SymbolGlyph(this.symbol)
-                  .fontSize(24)
-          .fontColor([this.selected ? accentHexFor(this.accentIndex) :
-            $r('sys.color.ohos_id_color_text_secondary')])
+        Image(this.symbol)
+          .width(24)
+          .height(24)
+          .objectFit(ImageFit.Contain)
+          .fillColor(this.selected ? accentHexFor(this.accentIndex) :
+            $r('sys.color.ohos_id_color_text_secondary'))
         Text(this.title)
           .fontFamily((this.useMisans ? 'MiSans' : ''))
           .fontSize(12)
@@ -54,10 +56,12 @@ export struct LobbyTabBar {
   @Builder
   private floatingTabItem(index: number, title: string, symbol: Resource) {
     Column({ space: 3 }) {
-      SymbolGlyph(symbol)
-                .fontSize(22)
-        .fontColor([this.selectedTab === index ? accentHexFor(this.accentIndex) :
-          $r('sys.color.ohos_id_color_text_secondary')])
+      Image(symbol)
+                .width(22)
+                .height(22)
+                .objectFit(ImageFit.Contain)
+        .fillColor(this.selectedTab === index ? accentHexFor(this.accentIndex) :
+          $r('sys.color.ohos_id_color_text_secondary'))
       Text(title)
         .fontFamily((this.useMisans ? 'MiSans' : ''))
         .fontSize(12)
@@ -76,11 +80,11 @@ export struct LobbyTabBar {
 
   build() {
     Row({ space: 2 }) {
-      this.floatingTabItem(0, '服务器', $r('sys.symbol.ohos_wifi'))
-      this.floatingTabItem(1, '好友', $r('sys.symbol.person_crop_circle_fill_1'))
-      this.floatingTabItem(2, '回放', $r('sys.symbol.play_circle'))
-      this.floatingTabItem(3, '管理', $r('sys.symbol.wrench_and_screwdriver'))
-      this.floatingTabItem(4, '设置', $r('sys.symbol.gearshape'))
+      this.floatingTabItem(0, '服务器', $r('app.media.ph_list_bullets'))
+      this.floatingTabItem(1, '好友', $r('app.media.ph_users'))
+      this.floatingTabItem(2, '回放', $r('app.media.ph_play_circle'))
+      this.floatingTabItem(3, '管理', $r('app.media.ph_wrench'))
+      this.floatingTabItem(4, '设置', $r('app.media.ph_gear_six'))
     }
     .width('92%')
     .padding(6)
