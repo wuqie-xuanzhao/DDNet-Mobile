@@ -54,7 +54,7 @@ if [ $SHOW_USAGE_INFO == 1 ]; then
 	exit 1
 fi
 
-MOBILE_VERSION="${DDNET_VERSION_NAME:-0.4.3}"
+MOBILE_VERSION="${DDNET_VERSION_NAME:-0.4.4}"
 MOBILE_VERSION="${MOBILE_VERSION#[vV]}"
 MOBILE_BUILD_NUMBER="$(resolve_mobile_version_override "${MOBILE_VERSION}")"
 log_warn "Mobile version: ${MOBILE_VERSION} (build ${MOBILE_BUILD_NUMBER})"

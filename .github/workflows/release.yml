@@ -225,7 +225,7 @@ jobs:
       - name: Build iOS device app
         env:
           IOS_DEVELOPMENT_TEAM: ${{ secrets.IOS_DEVELOPMENT_TEAM }}
-          DDNET_VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || '0.4.3' }}
+          DDNET_VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || '0.4.4' }}
         run: |
           set -euo pipefail
           bash scripts/ios/cmake_ios.sh device DDNet org.ddnet.mobile Release build-ios-device

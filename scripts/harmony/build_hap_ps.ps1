@@ -59,7 +59,7 @@ if(-not $SkipEngine -and (-not (Test-Path (Join-Path $harmonyLibDir 'lib/libcurl
 	}
 }
 
-$versionName = '0.4.3'
+$versionName = '0.4.4'
 if(-not [string]::IsNullOrWhiteSpace($env:DDNET_VERSION_NAME)) {
 	$versionName = Resolve-MobileVersionName $env:DDNET_VERSION_NAME
 }
