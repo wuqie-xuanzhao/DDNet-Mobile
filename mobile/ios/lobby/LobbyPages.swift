@@ -227,9 +227,9 @@ struct DemoLibrary: View {
                                 if selecting { toggleSelection(file) } else { session.start(demo: file) }
                             } label: {
                                 HStack {
-                                    PhIcon(selecting
-                                        ? (selected.contains(file) ? .checkCircleFill : .circle)
-                                        : .playFill, size: 20)
+                                    if selecting {
+                                        PhIcon(selected.contains(file) ? .checkCircleFill : .circle, size: 20)
+                                    }
                                     Text(file.deletingPathExtension().lastPathComponent)
                                 }
                             }

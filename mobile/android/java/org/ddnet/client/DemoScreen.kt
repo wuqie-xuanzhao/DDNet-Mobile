@@ -326,10 +326,6 @@ fun DemoScreen(
 						) {
 							if(selecting) {
 								Checkbox(checked = isSelected, onCheckedChange = null)
-							} else {
-								IconButton(onClick = { onPlay(file) }, enabled = !working) {
-									Icon(Ph.PlayFill, contentDescription = "播放", tint = MaterialTheme.colorScheme.primary)
-								}
 							}
 							Column(
 								modifier = Modifier.weight(1f).padding(horizontal = 8.dp),

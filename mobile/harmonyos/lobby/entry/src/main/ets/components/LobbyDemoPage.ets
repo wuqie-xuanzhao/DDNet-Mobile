@@ -103,12 +103,6 @@ export struct LobbyDemoPage {
           .justifyContent(FlexAlign.Center)
           .backgroundColor(this.isSelected(demo) ? accentHexFor(this.accentIndex) : $r('sys.color.ohos_id_color_component_normal'))
           .borderRadius(12)
-        } else {
-          Image($r('app.media.ph_play_fill'))
-            .width(24)
-            .height(24)
-            .objectFit(ImageFit.Contain)
-            .fillColor(accentHexFor(this.accentIndex))
         }
         Text(demo.substring(demo.lastIndexOf('/') + 1))
           .fontFamily((this.useMisans ? 'MiSans' : ''))
