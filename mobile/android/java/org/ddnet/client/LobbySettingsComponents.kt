@@ -184,7 +184,8 @@ internal fun SettingsScreen(
 		targetState = destinationKey,
 		transitionSpec = {
 			if(suppressTransition) {
-				(EnterTransition.None togetherWith ExitTransition.None) using SizeTransform(clip = false)
+				((EnterTransition.None togetherWith ExitTransition.None) using SizeTransform(clip = false))
+					.apply { targetContentZIndex = 1f }
 			} else {
 				val forward = depthOf(targetState) >= depthOf(initialState)
 				val spec = if(forward) {
