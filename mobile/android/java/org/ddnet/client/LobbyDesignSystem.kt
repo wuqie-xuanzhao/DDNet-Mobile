@@ -737,6 +737,9 @@ internal fun SwipeBackContainer(
 						}
 					}
 				} catch(_: CancellationException) {
+					// settle 被触摸打断、或页面已经切换时协程会被取消；此时不能继续提交返回，
+					// 否则用户点击上一级页的触摸会被立刻切回根页面吞掉。真正提交只在上面完成。
+					return@launch
 				}
 				if(!committed) {
 					progress = 1f
