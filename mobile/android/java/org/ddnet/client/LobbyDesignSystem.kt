@@ -662,12 +662,10 @@ internal fun SwipeBackContainer(
 
 	LaunchedEffect(interruptSignal) {
 		if(interruptSignal != 0) {
-			// 返回动画期间点击了上一级页条目：直接取消返回动画并让当前页立刻回到可操作状态，
-			// 不再走回弹弹簧，避免点击后还要等动画、或再次点击被顶层拦截。
+			// 返回动画期间点击了上一级页条目：取消返回提交并平滑弹回当前页，
+			// 不能直接跳到 0，否则看起来像瞬切。
 			systemProgressed[0] = false
-			backCancelling = true
-			settleJob?.cancel()
-			progress = 0f
+			if(progress > 0f) animateBackToRest()
 		}
 	}
 
