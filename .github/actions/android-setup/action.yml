@@ -27,7 +27,7 @@ runs:
         if (-not (Test-Path $sdkmanager)) {
           throw "sdkmanager not found at $sdkmanager"
         }
-        & $sdkmanager --install 'platforms;android-37.0' 'build-tools;36.1.0' 'ndk;27.3.13750724'
+        & $sdkmanager --install 'platforms;android-37.1' 'build-tools;36.1.0' 'ndk;27.3.13750724'
         if ($LASTEXITCODE -ne 0) {
           throw "sdkmanager failed with exit code $LASTEXITCODE"
         }
@@ -67,9 +67,9 @@ runs:
       uses: actions/cache@v4
       with:
         path: |
-          build-android/tools/gradle-9.3.1
+          build-android/tools/gradle-9.9.4
           ~/.gradle/caches
           ~/.gradle/wrapper
           ~/.cargo/bin
           ~/.cargo/registry
-        key: android-${{ runner.os }}-${{ inputs.cache-abi }}-9.3.1-${{ hashFiles('mobile/android/build.gradle', 'mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
+        key: android-${{ runner.os }}-${{ inputs.cache-abi }}-9.9.4-${{ hashFiles('mobile/android/build.gradle', 'mobile/android/gradle/wrapper/gradle-wrapper.properties') }}
