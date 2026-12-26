@@ -626,7 +626,7 @@ void CQmMobileSpectator::UpdateMobileGameStatus()
 {
 	SQmMobileGameStatus Status;
 	Status.m_State = Client()->State();
-	Status.m_LoadingDetail = Client()->LoadingStateDetail();
+	Status.m_LoadingDetail = static_cast<int>(Client()->LoadingStateDetail());
 	Status.m_MapDownloadAmount = Client()->MapDownloadAmount();
 	Status.m_MapDownloadTotal = Client()->MapDownloadTotalsize();
 	Status.m_Demo = Status.m_State == IClient::STATE_DEMOPLAYBACK;
@@ -777,7 +777,7 @@ void CQmMobileSpectator::PerformBack()
 
 void CQmMobileSpectator::PerformFreeView()
 {
-	GameClient()->m_MultiViewActivated = false;
+	GameClient()->m_MultiView.SetActivated(false);
 	GameClient()->m_Spectator.Spectate(SPEC_FREEVIEW);
 	ShowToast(Localize("Free-View"));
 }
@@ -790,7 +790,7 @@ bool CQmMobileSpectator::ScoreboardOnlyControls() const
 
 bool CQmMobileSpectator::FreeViewActive() const
 {
-	if(GameClient()->m_MultiViewActivated)
+	if(GameClient()->m_MultiView.IsActivated())
 		return false;
 	if(Client()->State() == IClient::STATE_DEMOPLAYBACK)
 		return GameClient()->m_DemoSpecId == SPEC_FREEVIEW;

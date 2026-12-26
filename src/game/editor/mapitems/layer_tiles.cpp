@@ -11,6 +11,7 @@
 #include <game/editor/editor.h>
 #include <game/editor/editor_actions.h>
 #include <game/editor/enums.h>
+#include <game/mapitems.h>
 
 #include <iterator>
 #include <numeric>
@@ -117,10 +118,15 @@ void CLayerTiles::SetTileIgnoreHistory(int x, int y, CTile Tile) const
 
 void CLayerTiles::RecordStateChange(int x, int y, CTile Previous, CTile Tile)
 {
-	if(!m_TilesHistory[y][x].m_Changed)
-		m_TilesHistory[y][x] = STileStateChange{true, Previous, Tile};
+	STileStateChange &Change = m_TilesHistory[y][x];
+	if(Change.m_Changed)
+	{
+		Change.m_Current = Tile;
+	}
 	else
-		m_TilesHistory[y][x].m_Current = Tile;
+	{
+		Change = STileStateChange{true, Previous, Tile};
+	}
 }
 
 void CLayerTiles::PrepareForSave()
@@ -147,6 +153,8 @@ void CLayerTiles::MakePalette() const
 void CLayerTiles::Render(const CEditorMap *pRenderMap)
 {
 	IGraphics::CTextureHandle Texture;
+	bool RenderOpaque = false;
+	ColorRGBA Color = ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f);
 	if(m_HasGame)
 	{
 		Texture = Editor()->GetEntitiesTexture();
@@ -171,24 +179,39 @@ void CLayerTiles::Render(const CEditorMap *pRenderMap)
 	{
 		Texture = Editor()->GetTuneTexture();
 	}
-	else if(m_Image >= 0 && (size_t)m_Image < pRenderMap->m_vpImages.size())
+	else
 	{
-		const auto &pImage = pRenderMap->m_vpImages[m_Image];
-		if(pImage->m_Width % 16 == 0 && pImage->m_Height % 16 == 0)
+		if(m_Image >= 0 && (size_t)m_Image < pRenderMap->m_vpImages.size())
 		{
-			Texture = pImage->m_Texture;
+			const auto &pImage = pRenderMap->m_vpImages[m_Image];
+			if(pImage->m_Width % 16 == 0 && pImage->m_Height % 16 == 0)
+			{
+				Texture = pImage->m_Texture;
+			}
+			RenderOpaque = true;
+		}
+
+		ColorRGBA ColorEnv = ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f);
+		pRenderMap->m_EnvelopeEvaluator.EnvelopeEval(m_ColorEnvOffset, m_ColorEnv, ColorEnv, 4);
+		Color = ColorRGBA(m_Color.r / 255.0f, m_Color.g / 255.0f, m_Color.b / 255.0f, m_Color.a / 255.0f).Multiply(ColorEnv);
+		if(Color.a <= 254.0f / 255.0f)
+		{
+			RenderOpaque = false;
 		}
 	}
 	Graphics()->TextureSet(Texture);
 
-	ColorRGBA ColorEnv = ColorRGBA(1.0f, 1.0f, 1.0f, 1.0f);
-	pRenderMap->m_EnvelopeEvaluator.EnvelopeEval(m_ColorEnvOffset, m_ColorEnv, ColorEnv, 4);
-	const ColorRGBA Color = ColorRGBA(m_Color.r / 255.0f, m_Color.g / 255.0f, m_Color.b / 255.0f, m_Color.a / 255.0f).Multiply(ColorEnv);
-
-	Graphics()->BlendNone();
-	Editor()->RenderMap()->RenderTilemap(m_pTiles, m_Width, m_Height, 32.0f, Color, LAYERRENDERFLAG_OPAQUE);
-	Graphics()->BlendNormal();
-	Editor()->RenderMap()->RenderTilemap(m_pTiles, m_Width, m_Height, 32.0f, Color, LAYERRENDERFLAG_TRANSPARENT);
+	if(RenderOpaque)
+	{
+		Graphics()->BlendNone();
+		Editor()->RenderMap()->RenderTilemap(m_pTiles, m_Width, m_Height, 32.0f, Color, LAYERRENDERFLAG_OPAQUE);
+		Graphics()->BlendNormal();
+		Editor()->RenderMap()->RenderTilemap(m_pTiles, m_Width, m_Height, 32.0f, Color, LAYERRENDERFLAG_TRANSPARENT);
+	}
+	else
+	{
+		Editor()->RenderMap()->RenderTilemap(m_pTiles, m_Width, m_Height, 32.0f, Color, 0);
+	}
 
 	// Render DDRace Layers
 	if(m_RenderOverlays)
@@ -255,6 +278,21 @@ void CLayerTiles::Clamp(CIntRect *pRect) const
 bool CLayerTiles::IsEntitiesLayer() const
 {
 	return Map()->m_pGameLayer.get() == this || Map()->m_pTeleLayer.get() == this || Map()->m_pSpeedupLayer.get() == this || Map()->m_pFrontLayer.get() == this || Map()->m_pSwitchLayer.get() == this || Map()->m_pTuneLayer.get() == this;
+}
+
+int CLayerTiles::TilemapFlags() const
+{
+	if(m_HasTele)
+		return TILESLAYERFLAG_TELE;
+	if(m_HasSpeedup)
+		return TILESLAYERFLAG_SPEEDUP;
+	if(m_HasFront)
+		return TILESLAYERFLAG_FRONT;
+	if(m_HasSwitch)
+		return TILESLAYERFLAG_SWITCH;
+	if(m_HasTune)
+		return TILESLAYERFLAG_TUNE;
+	return m_HasGame ? TILESLAYERFLAG_GAME : 0;
 }
 
 bool CLayerTiles::IsEmpty() const
@@ -945,6 +983,11 @@ bool CLayerTiles::CanFillGameTiles() const
 
 	std::shared_ptr<CLayerGroup> pGroup = Map()->m_vpGroups[Map()->m_SelectedGroup];
 
+	// Check the required size in game layer coordinates before creating or resizing any layers.
+	if(m_Width - pGroup->m_OffsetX / 32 > MAX_TILE_LAYER_DIMENSION ||
+		m_Height - pGroup->m_OffsetY / 32 > MAX_TILE_LAYER_DIMENSION)
+		return false;
+
 	// Game tiles can only be constructed if the layer is relative to the game layer
 	return !(pGroup->m_OffsetX % 32) && !(pGroup->m_OffsetY % 32) && pGroup->m_ParallaxX == 100 && pGroup->m_ParallaxY == 100;
 }
@@ -1031,8 +1074,8 @@ CUi::EPopupMenuFunctionResult CLayerTiles::RenderProperties(CUIRect *pToolBox)
 	}
 
 	CProperty aProps[] = {
-		{"Width", m_Width, PROPTYPE_INT, 2, 100000},
-		{"Height", m_Height, PROPTYPE_INT, 2, 100000},
+		{"Width", m_Width, PROPTYPE_INT, 2, MAX_TILE_LAYER_DIMENSION},
+		{"Height", m_Height, PROPTYPE_INT, 2, MAX_TILE_LAYER_DIMENSION},
 		{"Shift", 0, PROPTYPE_SHIFT, 0, 0},
 		{"Shift by", Map()->m_ShiftBy, PROPTYPE_INT, 1, 100000},
 		{"Image", m_Image, PROPTYPE_IMAGE, 0, 0},
@@ -1283,8 +1326,8 @@ CUi::EPopupMenuFunctionResult CLayerTiles::RenderCommonProperties(SCommonPropSta
 	}
 
 	CProperty aProps[] = {
-		{"Width", State.m_Width, PROPTYPE_INT, 2, 100000},
-		{"Height", State.m_Height, PROPTYPE_INT, 2, 100000},
+		{"Width", State.m_Width, PROPTYPE_INT, 2, MAX_TILE_LAYER_DIMENSION},
+		{"Height", State.m_Height, PROPTYPE_INT, 2, MAX_TILE_LAYER_DIMENSION},
 		{"Shift", 0, PROPTYPE_SHIFT, 0, 0},
 		{"Shift by", pEditorMap->m_ShiftBy, PROPTYPE_INT, 1, 100000},
 		{"Color", State.m_Color, PROPTYPE_COLOR, 0, 0},

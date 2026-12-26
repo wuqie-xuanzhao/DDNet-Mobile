@@ -368,22 +368,9 @@ void CMapView::Render(CUIRect View)
 						// draw with brush
 						for(size_t k = 0; k < NumEditLayers; k++)
 						{
-							size_t BrushIndex = k % Editor()->m_pBrush->m_vpLayers.size();
-							if(apEditLayers[k].second->m_Type == Editor()->m_pBrush->m_vpLayers[BrushIndex]->m_Type)
-							{
-								if(apEditLayers[k].second->m_Type == LAYERTYPE_TILES)
-								{
-									std::shared_ptr<CLayerTiles> pLayer = std::static_pointer_cast<CLayerTiles>(apEditLayers[k].second);
-									std::shared_ptr<CLayerTiles> pBrushLayer = std::static_pointer_cast<CLayerTiles>(Editor()->m_pBrush->m_vpLayers[BrushIndex]);
-
-									if((!pLayer->m_HasTele || pBrushLayer->m_HasTele) && (!pLayer->m_HasSpeedup || pBrushLayer->m_HasSpeedup) && (!pLayer->m_HasFront || pBrushLayer->m_HasFront) && (!pLayer->m_HasGame || pBrushLayer->m_HasGame) && (!pLayer->m_HasSwitch || pBrushLayer->m_HasSwitch) && (!pLayer->m_HasTune || pBrushLayer->m_HasTune))
-										pLayer->BrushDraw(pBrushLayer.get(), vec2(wx, wy));
-								}
-								else
-								{
-									apEditLayers[k].second->BrushDraw(Editor()->m_pBrush->m_vpLayers[BrushIndex].get(), vec2(wx, wy));
-								}
-							}
+							const auto &pLayer = apEditLayers[k].second;
+							if(CLayer *pBrushLayer = Editor()->m_pBrush->FindBrushLayer(*pLayer, k))
+								pLayer->BrushDraw(pBrushLayer, vec2(wx, wy));
 						}
 					}
 				}
@@ -430,13 +417,13 @@ void CMapView::Render(CUIRect View)
 				{
 					if(!Ui()->MouseButton(0))
 					{
+						const bool Empty = Editor()->m_pBrush->IsEmpty();
 						for(size_t k = 0; k < NumEditLayers; k++)
 						{
-							size_t BrushIndex = k;
-							if(Editor()->m_pBrush->m_vpLayers.size() != NumEditLayers)
-								BrushIndex = 0;
-							std::shared_ptr<CLayer> pBrush = Editor()->m_pBrush->IsEmpty() ? nullptr : Editor()->m_pBrush->m_vpLayers[BrushIndex];
-							apEditLayers[k].second->FillSelection(Editor()->m_pBrush->IsEmpty(), pBrush.get(), r);
+							const auto &pLayer = apEditLayers[k].second;
+							CLayer *pBrushLayer = Editor()->m_pBrush->FindBrushLayer(*pLayer, k);
+							if(Empty || pBrushLayer)
+								pLayer->FillSelection(Empty, pBrushLayer, r);
 						}
 						std::shared_ptr<IEditorAction> Action = std::make_shared<CEditorBrushDrawAction>(Map(), Map()->m_SelectedGroup);
 						Map()->m_EditorHistory.RecordAction(Action);
@@ -469,12 +456,9 @@ void CMapView::Render(CUIRect View)
 						Map()->m_MapViewState.m_ActiveOp = EActiveOp::BRUSH_DRAW;
 						for(size_t k = 0; k < NumEditLayers; k++)
 						{
-							size_t BrushIndex = k;
-							if(Editor()->m_pBrush->m_vpLayers.size() != NumEditLayers)
-								BrushIndex = 0;
-
-							if(apEditLayers[k].second->m_Type == Editor()->m_pBrush->m_vpLayers[BrushIndex]->m_Type)
-								apEditLayers[k].second->BrushPlace(Editor()->m_pBrush->m_vpLayers[BrushIndex].get(), vec2(wx, wy));
+							const auto &pLayer = apEditLayers[k].second;
+							if(CLayer *pBrushLayer = Editor()->m_pBrush->FindBrushLayer(*pLayer, k))
+								pLayer->BrushPlace(pBrushLayer, vec2(wx, wy));
 						}
 					}
 
@@ -542,17 +526,61 @@ void CMapView::Render(CUIRect View)
 						}
 						else
 						{
-							Editor()->UpdateHotQuadPoint(pLayer.get());
-
 							Graphics()->TextureClear();
 							Graphics()->QuadsBegin();
-							for(size_t i = 0; i < pLayer->m_vQuads.size(); i++)
-							{
-								for(int v = 0; v < 4; v++)
-									Editor()->DoQuadPoint(LayerIndex, pLayer, &pLayer->m_vQuads[i], i, v);
 
-								Editor()->DoQuad(LayerIndex, pLayer, &pLayer->m_vQuads[i], i);
+							// Interactions, i.e. selection, deletions, move operations
+							for(size_t QuadIndex = 0; QuadIndex < pLayer->m_vQuads.size(); QuadIndex++)
+							{
+								Editor()->DoQuadPivotInteraction(LayerIndex, pLayer, &pLayer->m_vQuads[QuadIndex], QuadIndex);
 							}
+
+							for(size_t QuadIndex = 0; QuadIndex < pLayer->m_vQuads.size(); QuadIndex++)
+							{
+								for(int CornerIndex = 0; CornerIndex < 4; CornerIndex++)
+								{
+									Editor()->DoQuadPointInteraction(LayerIndex, pLayer, &pLayer->m_vQuads[QuadIndex], QuadIndex, CornerIndex);
+								}
+							}
+
+							// buffer selection, so this is not searched up over and over again
+							const size_t NumQuads = pLayer->m_vQuads.size();
+							std::vector<bool> vQuadSelected(NumQuads, false);
+							for(int Selected : Map()->m_vSelectedQuads)
+							{
+								if(Selected >= 0 && Selected < (int)NumQuads)
+								{
+									vQuadSelected[Selected] = true;
+								}
+							}
+
+							// Compute the hot item for the next frame from the final
+							// selection and positions, preferring selected quads on ties.
+							Editor()->UpdateHotQuadPoint(pLayer.get(), vQuadSelected);
+
+							// Draw unselected handles before selected ones
+							for(bool Selected : {false, true})
+							{
+								for(size_t QuadIndex = 0; QuadIndex < NumQuads; QuadIndex++)
+								{
+									if(vQuadSelected[QuadIndex] == Selected)
+									{
+										Editor()->DrawQuadPivotHandle(&pLayer->m_vQuads[QuadIndex], Selected);
+									}
+								}
+
+								for(size_t QuadIndex = 0; QuadIndex < NumQuads; QuadIndex++)
+								{
+									if(vQuadSelected[QuadIndex] == Selected)
+									{
+										for(int CornerIndex = 0; CornerIndex < 4; CornerIndex++)
+										{
+											Editor()->DrawQuadPointHandle(&pLayer->m_vQuads[QuadIndex], CornerIndex, Selected);
+										}
+									}
+								}
+							}
+
 							Graphics()->QuadsEnd();
 						}
 					}

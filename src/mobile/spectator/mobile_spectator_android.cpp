@@ -405,19 +405,19 @@ void CQmMobileSpectator::RenderAndroidLoadingOverlay(const vec2 &Screen, const c
 	{
 		switch(Client()->LoadingStateDetail())
 		{
-		case IClient::LOADING_STATE_DETAIL_INITIAL:
+		case IClient::ELoadingStateDetail::INITIAL:
 			str_copy(aTitle, Localize("Getting game info"), sizeof(aTitle));
 			break;
-		case IClient::LOADING_STATE_DETAIL_LOADING_MAP:
+		case IClient::ELoadingStateDetail::LOADING_MAP:
 			str_copy(aTitle, Localize("Loading map file from storage"), sizeof(aTitle));
 			break;
-		case IClient::LOADING_STATE_DETAIL_LOADING_DEMO:
+		case IClient::ELoadingStateDetail::LOADING_DEMO:
 			str_copy(aTitle, Localize("Loading demo file from storage"), sizeof(aTitle));
 			break;
-		case IClient::LOADING_STATE_DETAIL_SENDING_READY:
+		case IClient::ELoadingStateDetail::SENDING_READY:
 			str_copy(aTitle, Localize("Requesting to join the game"), sizeof(aTitle));
 			break;
-		case IClient::LOADING_STATE_DETAIL_GETTING_READY:
+		case IClient::ELoadingStateDetail::GETTING_READY:
 			str_copy(aTitle, Localize("Sending initial client info"), sizeof(aTitle));
 			break;
 		}
