@@ -78,6 +78,29 @@ namespace DefaultConfig
 #undef MACRO_CONFIG_STR
 }
 
+/**
+ * Declared limits of integer config variables. Equal limits disable clamping.
+ * Otherwise a maximum of zero leaves the value unbounded above.
+ */
+namespace ConfigLimits
+{
+	class CIntLimits
+	{
+	public:
+		int m_Min = 0;
+		int m_Max = 0;
+	};
+
+#define MACRO_CONFIG_INT(Name, ScriptName, Def, Min, Max, Flags, Desc) \
+	inline constexpr CIntLimits Name{.m_Min = Min, .m_Max = Max};
+#define MACRO_CONFIG_COL(Name, ScriptName, Def, Flags, Desc)
+#define MACRO_CONFIG_STR(Name, ScriptName, Len, Def, Flags, Desc)
+#include "config_variables.h"
+#undef MACRO_CONFIG_INT
+#undef MACRO_CONFIG_COL
+#undef MACRO_CONFIG_STR
+}
+
 // Note: The values of some of these flags cannot be changed because they are recorded to Teehistorian files.
 enum
 {
@@ -137,6 +160,7 @@ struct SConfigVariable
 	virtual void Register() = 0;
 	virtual bool IsDefault() const = 0;
 	virtual void Serialize(char *pOut, size_t Size) const = 0;
+	virtual void SerializeHumanReadable(char *pOut, size_t Size) const = 0;
 	virtual void ResetToDefault() = 0;
 	virtual void ResetToOld() = 0;
 
@@ -171,6 +195,7 @@ struct SIntConfigVariable : public SConfigVariable
 	bool IsDefault() const override;
 	void Serialize(char *pOut, size_t Size, int Value) const;
 	void Serialize(char *pOut, size_t Size) const override;
+	void SerializeHumanReadable(char *pOut, size_t Size) const override;
 	void SetValue(int Value);
 	void ResetToDefault() override;
 	void ResetToOld() override;
@@ -213,6 +238,7 @@ struct SColorConfigVariable : public SConfigVariable
 	bool IsDefault() const override;
 	void Serialize(char *pOut, size_t Size, unsigned Value) const;
 	void Serialize(char *pOut, size_t Size) const override;
+	void SerializeHumanReadable(char *pOut, size_t Size) const override;
 	void SetValue(unsigned Value);
 	void ResetToDefault() override;
 	void ResetToOld() override;
@@ -233,6 +259,7 @@ struct SStringConfigVariable : public SConfigVariable
 	bool IsDefault() const override;
 	void Serialize(char *pOut, size_t Size, const char *pValue) const;
 	void Serialize(char *pOut, size_t Size) const override;
+	void SerializeHumanReadable(char *pOut, size_t Size) const override;
 	void SetValue(const char *pValue);
 	void ResetToDefault() override;
 	void ResetToOld() override;
@@ -286,6 +313,8 @@ public:
 	void StoreUnknownCommand(const char *pCommand) override;
 
 	void PossibleConfigVariables(const char *pStr, int FlagMask, POSSIBLECFGFUNC pfnCallback, void *pUserData) override;
+
+	const SConfigVariable *FindVariable(const char *pScriptName) const override;
 };
 
 #endif

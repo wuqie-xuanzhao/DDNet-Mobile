@@ -9,7 +9,7 @@
 
 #include <game/client/gameclient.h>
 
-int CGameClient::TranslateSnap(CSnapshotBuffer *pSnapDstSix, CSnapshot *pSnapSrcSeven, int Conn, bool Dummy)
+int CGameClient::TranslateSnap(CSnapshotBuffer *pSnapDstSix, const CSnapshot *pSnapSrcSeven, int Conn, bool Dummy)
 {
 	CSnapshotBuilder Builder;
 	Builder.Init();
@@ -18,11 +18,11 @@ int CGameClient::TranslateSnap(CSnapshotBuffer *pSnapDstSix, CSnapshot *pSnapSrc
 	int GameTick = Client()->GameTick(g_Config.m_ClDummy);
 	CTranslationContext &TranslationContext = Client()->m_TranslationContext;
 
-	for(auto &PlayerInfosRace : TranslationContext.m_apPlayerInfosRace)
-		PlayerInfosRace = nullptr;
+	std::fill(std::begin(TranslationContext.m_apPlayerInfosRace), std::end(TranslationContext.m_apPlayerInfosRace), nullptr);
 
 	int SpectatorId = -3;
 
+	std::bitset<CSnapshot::MAX_ITEMS> InvalidItems;
 	for(int i = 0; i < pSnapSrcSeven->NumItems(); i++)
 	{
 		const CSnapshotItem *pItem7 = (CSnapshotItem *)pSnapSrcSeven->GetItem(i);
@@ -67,7 +67,7 @@ int CGameClient::TranslateSnap(CSnapshotBuffer *pSnapDstSix, CSnapshot *pSnapSrc
 				GetNetObjHandler7()->GetObjName(ItemType),
 				Size,
 				pItem7->Id());
-			pSnapSrcSeven->InvalidateItem(i);
+			InvalidItems.set(i);
 			continue;
 		}
 
@@ -160,6 +160,11 @@ int CGameClient::TranslateSnap(CSnapshotBuffer *pSnapDstSix, CSnapshot *pSnapSrc
 
 	for(int i = 0; i < pSnapSrcSeven->NumItems(); i++)
 	{
+		if(InvalidItems.test(i))
+		{
+			continue;
+		}
+
 		const CSnapshotItem *pItem7 = pSnapSrcSeven->GetItem(i);
 		const int ItemType = pSnapSrcSeven->GetItemType(i);
 		const int Size = pSnapSrcSeven->GetItemSize(i);
@@ -437,7 +442,7 @@ int CGameClient::TranslateSnap(CSnapshotBuffer *pSnapDstSix, CSnapshot *pSnapSrc
 	return Builder.FinishIfNoDroppedItems(pSnapDstSix);
 }
 
-int CGameClient::OnDemoRecSnap7(CSnapshot *pFrom, CSnapshotBuffer *pTo, int Conn)
+int CGameClient::OnDemoRecSnap7(const CSnapshot *pFrom, CSnapshotBuffer *pTo, int Conn)
 {
 	CSnapshotBuilder Builder;
 	Builder.Init7(pFrom);

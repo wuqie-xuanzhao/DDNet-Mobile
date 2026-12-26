@@ -45,20 +45,19 @@ void CQmMobileSpectator::RenderIsland(const vec2 &Screen)
 	// 宽度跟着内容走，两侧不留空白；命中判定用同一矩形，避免和显示错位。
 	char aBuf[128];
 	const int SpectatorId = GameClient()->m_Snap.m_SpecInfo.m_SpectatorId;
-	const bool MultiView = GameClient()->m_MultiViewActivated;
+	const bool MultiView = GameClient()->m_MultiView.IsActivated();
 	const bool Following = !MultiView && GameClient()->m_Snap.m_SpecInfo.m_Active &&
 			       SpectatorId >= 0 && SpectatorId < MAX_CLIENTS && GameClient()->m_aClients[SpectatorId].m_Active;
 
 	std::vector<int> vLockedIds;
 	if(MultiView)
 	{
-		const bool AnyExplicit = std::any_of(std::begin(GameClient()->m_aMultiViewId), std::end(GameClient()->m_aMultiViewId), [](bool Active) { return Active; });
 		for(int Id = 0; Id < MAX_CLIENTS; ++Id)
 		{
 			const auto *pInfo = GameClient()->m_Snap.m_apPlayerInfos[Id];
 			if(!pInfo || pInfo->m_Team == TEAM_SPECTATORS || !GameClient()->m_aClients[Id].m_Active)
 				continue;
-			if(AnyExplicit ? GameClient()->m_aMultiViewId[Id] : GameClient()->m_Teams.Team(Id) == GameClient()->m_MultiViewTeam)
+			if(GameClient()->m_MultiView.IsViewed(Id))
 				vLockedIds.push_back(Id);
 		}
 		if(vLockedIds.empty())

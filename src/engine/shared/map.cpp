@@ -254,10 +254,16 @@ int CMap::Size() const
 
 bool CMap::ValidateMapVersion(CDataFileReader &NewDataFile)
 {
-	const int VersionItemIndex = NewDataFile.FindItemIndex(MAPITEMTYPE_VERSION, 0);
-	if(VersionItemIndex < 0)
+	int VersionItemIndex, VersionItemNum;
+	NewDataFile.GetType(MAPITEMTYPE_VERSION, &VersionItemIndex, &VersionItemNum);
+	if(VersionItemNum == 0)
 	{
 		log_error("map/load", "Map version item is missing.");
+		return false;
+	}
+	if(VersionItemNum > 1)
+	{
+		log_error("map/load", "Map has multiple map version items (%d).", VersionItemNum);
 		return false;
 	}
 	const size_t VersionItemSize = NewDataFile.GetItemSize(VersionItemIndex);
@@ -314,14 +320,14 @@ bool CMap::ExtractTiles(CTile *pDest, size_t DestSize, const CTile *pSrc, size_t
 
 static bool EnsureTileLayerProperties(int GroupIndex, int LayerIndex, CMapItemLayerTilemap &LayerTilemap)
 {
-	if(LayerTilemap.m_Width < 2)
+	if(!in_range(LayerTilemap.m_Width, 2, MAX_TILE_LAYER_DIMENSION))
 	{
 		log_error("map/load", "Tile layer %d in group %d has invalid width %d.",
 			LayerIndex, GroupIndex, LayerTilemap.m_Width);
 		return false;
 	}
 
-	if(LayerTilemap.m_Height < 2)
+	if(!in_range(LayerTilemap.m_Height, 2, MAX_TILE_LAYER_DIMENSION))
 	{
 		log_error("map/load", "Tile layer %d in group %d has invalid height %d.",
 			LayerIndex, GroupIndex, LayerTilemap.m_Height);

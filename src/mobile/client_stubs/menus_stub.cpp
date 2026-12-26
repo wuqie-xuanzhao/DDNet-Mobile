@@ -155,6 +155,11 @@ void CMenus::ForceRefreshLanPage()
 {
 }
 
+void CMenus::Connect(const char *pAddress)
+{
+	Client()->Connect(pAddress);
+}
+
 void CMenus::GhostlistPopulate()
 {
 	m_vGhosts.clear();

@@ -41,7 +41,8 @@ void CPlayerMapping::Tick()
 	// Walk the character list ONCE per tick, not once per legacy client
 	int aCharacterIds[MAX_CLIENTS];
 	int NumCharacters = 0;
-	for(CCharacter *pChar = (CCharacter *)GameServer()->m_World.FindFirst(CGameWorld::ENTTYPE_CHARACTER); pChar; pChar = (CCharacter *)pChar->TypeNext())
+	CGameWorld::CEntityIterator Iterator(&GameServer()->m_World, CGameWorld::ENTTYPE_CHARACTER);
+	while(CCharacter *pChar = static_cast<CCharacter *>(Iterator.Next()))
 	{
 		aCharacterIds[NumCharacters++] = pChar->GetPlayer()->GetCid();
 	}
@@ -569,8 +570,7 @@ void CPlayerMapping::CPlayerMap::DoSeeOthers()
 	if(m_NumSeeOthers == 0)
 	{
 		// Reset these for the next cycle so we can get the fresh page we had before
-		for(bool &WasSeeOthers : m_aWasSeeOthers)
-			WasSeeOthers = false;
+		std::fill(std::begin(m_aWasSeeOthers), std::end(m_aWasSeeOthers), false);
 		CycleSeeOthers();
 		ResetSeeOthers();
 	}
@@ -584,8 +584,7 @@ void CPlayerMapping::CPlayerMap::ResetSeeOthers()
 {
 	m_SeeOthersPage = -1;
 	m_NumSeeOthers = 0;
-	for(bool &WasSeeOthers : m_aWasSeeOthers)
-		WasSeeOthers = false;
+	std::fill(std::begin(m_aWasSeeOthers), std::end(m_aWasSeeOthers), false);
 	m_UpdateTeamsState = true;
 	UpdateSeeOthers();
 }

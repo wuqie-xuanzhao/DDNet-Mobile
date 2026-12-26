@@ -42,6 +42,13 @@ void CScore::ExecPlayerThread(
 	const char *pName,
 	int Offset)
 {
+	constexpr int MaxOffset = 1000000000;
+	if(Offset < -MaxOffset || Offset > MaxOffset)
+	{
+		GameServer()->SendChatTarget(ClientId, "Rank offset is out of bounds");
+		return;
+	}
+
 	auto pResult = NewSqlPlayerResult(ClientId);
 	if(pResult == nullptr)
 		return;
@@ -148,6 +155,8 @@ void CScore::LoadPlayerData(int ClientId, const char *pName)
 
 void CScore::LoadPlayerTimeCp(int ClientId, const char *pName)
 {
+	if(RateLimitPlayer(ClientId))
+		return;
 	ExecPlayerThread(CScoreWorker::LoadPlayerTimeCp, "load player timecp", ClientId, pName, 0);
 }
 

@@ -4,6 +4,7 @@
 #include <base/io.h>
 #include <base/log.h>
 #include <base/mem.h>
+#include <base/str.h>
 
 #include <png.h>
 
@@ -151,37 +152,35 @@ bool CImageLoader::LoadPng(CByteBufferReader &Reader, const char *pContextName, 
 		return false;
 	}
 
-	// The decoder error callback longjmps. Store mutable cleanup state outside
-	// the setjmp frame so malformed input cannot invalidate the saved pointers.
-	struct SDecodeState
+	png_infop pPngInfo = png_create_info_struct(pPngStruct);
+	if(pPngInfo == nullptr)
 	{
-		png_infop m_pInfo = nullptr;
-		std::vector<png_byte> m_vPixels;
-		std::vector<png_bytep> m_vRowPointers;
-	};
-	const auto pDecode = std::make_unique<SDecodeState>();
-	const auto &&Cleanup = [&]() {
-		png_destroy_read_struct(&pPngStruct, &pDecode->m_pInfo, nullptr);
-	};
-	if(setjmp(UserErrorStruct.m_JmpBuf))
-	{
-		Cleanup();
+		png_destroy_read_struct(&pPngStruct, nullptr, nullptr);
+		log_error("png", "libpng internal failure: png_create_info_struct failed.");
 		return false;
 	}
 
-	pDecode->m_pInfo = png_create_info_struct(pPngStruct);
-	const png_infop pPngInfo = pDecode->m_pInfo;
-	if(pPngInfo == nullptr)
+	// Written after setjmp and read by Cleanup after longjmp, which is only defined for volatile locals
+	volatile png_bytepp pRowPointers = nullptr;
+	const auto &&Cleanup = [&](bool Success) {
+		delete[] pRowPointers;
+		png_destroy_info_struct(pPngStruct, &pPngInfo);
+		png_destroy_read_struct(&pPngStruct, nullptr, nullptr);
+		if(!Success)
+		{
+			Image.Free();
+		}
+	};
+	if(setjmp(UserErrorStruct.m_JmpBuf))
 	{
-		Cleanup();
-		log_error("png", "libpng internal failure: png_create_info_struct failed.");
+		Cleanup(false);
 		return false;
 	}
 
 	png_byte aSignature[8];
 	if(!Reader.Read(aSignature, sizeof(aSignature)) || png_sig_cmp(aSignature, 0, sizeof(aSignature)) != 0)
 	{
-		Cleanup();
+		Cleanup(false);
 		log_error("png", "file is not a valid PNG file (signature mismatch).");
 		return false;
 	}
@@ -194,24 +193,25 @@ bool CImageLoader::LoadPng(CByteBufferReader &Reader, const char *pContextName, 
 	if(Reader.Error())
 	{
 		// error already logged
-		Cleanup();
+		Cleanup(false);
 		return false;
 	}
 
-	const int Width = png_get_image_width(pPngStruct, pPngInfo);
-	const int Height = png_get_image_height(pPngStruct, pPngInfo);
+	const size_t Width = png_get_image_width(pPngStruct, pPngInfo);
+	const size_t Height = png_get_image_height(pPngStruct, pPngInfo);
 	const png_byte BitDepth = png_get_bit_depth(pPngStruct, pPngInfo);
 	const int ColorType = png_get_color_type(pPngStruct, pPngInfo);
+	const int Incompatible = PngliteIncompatibility(pPngStruct, pPngInfo);
 
 	if(Width == 0 || Height == 0)
 	{
-		log_error("png", "image has width (%d) or height (%d) of 0.", Width, Height);
-		Cleanup();
+		log_error("png", "image has width (%" PRIzu ") or height (%" PRIzu ") of 0.", Width, Height);
+		Cleanup(false);
 		return false;
 	}
-	if(MaxDimension != 0 && (static_cast<unsigned>(Width) > MaxDimension || static_cast<unsigned>(Height) > MaxDimension))
+	if(MaxDimension != 0 && (Width > MaxDimension || Height > MaxDimension))
 	{
-		Cleanup();
+		Cleanup(false);
 		return false;
 	}
 
@@ -222,7 +222,7 @@ bool CImageLoader::LoadPng(CByteBufferReader &Reader, const char *pContextName, 
 	else if(BitDepth > 8 || BitDepth == 0)
 	{
 		log_error("png", "bit depth %d not supported.", BitDepth);
-		Cleanup();
+		Cleanup(false);
 		return false;
 	}
 
@@ -244,31 +244,30 @@ bool CImageLoader::LoadPng(CByteBufferReader &Reader, const char *pContextName, 
 	png_read_update_info(pPngStruct, pPngInfo);
 
 	const int ColorChannelCount = png_get_channels(pPngStruct, pPngInfo);
-	const int BytesInRow = png_get_rowbytes(pPngStruct, pPngInfo);
+	const size_t BytesInRow = png_get_rowbytes(pPngStruct, pPngInfo);
 	dbg_assert(BytesInRow == Width * ColorChannelCount, "bytes in row incorrect.");
 
-	pDecode->m_vPixels.resize(static_cast<size_t>(Height) * BytesInRow);
-	pDecode->m_vRowPointers.resize(Height);
-	for(int y = 0; y < Height; ++y)
-		pDecode->m_vRowPointers[y] = pDecode->m_vPixels.data() + static_cast<size_t>(y) * BytesInRow;
+	Image.m_Width = Width;
+	Image.m_Height = Height;
+	Image.m_Format = ImageFormatFromChannelCount(ColorChannelCount);
+	Image.Allocate();
 
-	png_read_image(pPngStruct, pDecode->m_vRowPointers.data());
+	pRowPointers = new png_bytep[Height];
+	for(size_t y = 0; y < Height; ++y)
+	{
+		pRowPointers[y] = &Image.m_pData[y * BytesInRow];
+	}
+	png_read_image(pPngStruct, pRowPointers);
 	if(MaxDimension != 0)
 		png_read_end(pPngStruct, nullptr);
 
-	if(!Reader.Error())
+	const bool Success = !Reader.Error();
+	if(Success)
 	{
-		Image.m_Width = Width;
-		Image.m_Height = Height;
-		Image.m_Format = ImageFormatFromChannelCount(ColorChannelCount);
-		Image.Allocate();
-		mem_copy(Image.m_pData, pDecode->m_vPixels.data(), pDecode->m_vPixels.size());
-		PngliteIncompatible = PngliteIncompatibility(pPngStruct, pPngInfo);
+		PngliteIncompatible = Incompatible;
 	}
-
-	Cleanup();
-
-	return !Reader.Error();
+	Cleanup(Success);
+	return Success;
 }
 
 bool CImageLoader::LoadPng(IOHANDLE File, const char *pFilename, CImageInfo &Image, int &PngliteIncompatible)
@@ -359,23 +358,12 @@ bool CImageLoader::SavePng(CByteBufferWriter &Writer, const CImageInfo &Image)
 	png_set_IHDR(pPngStruct, pPngInfo, Image.m_Width, Image.m_Height, 8, PngColorTypeFromFormat(Image.m_Format), PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
 	png_write_info(pPngStruct, pPngInfo);
 
-	png_bytepp pRowPointers = new png_bytep[Image.m_Height];
 	const size_t WidthBytes = Image.m_Width * Image.PixelSize();
-	ptrdiff_t BufferOffset = 0;
 	for(size_t y = 0; y < Image.m_Height; ++y)
 	{
-		pRowPointers[y] = new png_byte[WidthBytes];
-		mem_copy(pRowPointers[y], Image.m_pData + BufferOffset, WidthBytes);
-		BufferOffset += (ptrdiff_t)WidthBytes;
+		png_write_row(pPngStruct, Image.m_pData + y * WidthBytes);
 	}
-	png_write_image(pPngStruct, pRowPointers);
 	png_write_end(pPngStruct, pPngInfo);
-
-	for(size_t y = 0; y < Image.m_Height; ++y)
-	{
-		delete[] pRowPointers[y];
-	}
-	delete[] pRowPointers;
 
 	png_destroy_info_struct(pPngStruct, &pPngInfo);
 	png_destroy_write_struct(&pPngStruct, nullptr);

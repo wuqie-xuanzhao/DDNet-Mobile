@@ -436,7 +436,7 @@ extern "C" QmSpectatorStatus qm_spectator_validate_demo(const char *p_path, int3
 	CTimelineMarkers Markers;
 	CMapInfo Map;
 	IOHANDLE File;
-	if(!CDemoPlayer::ReadDemoInfo(io_open(p_path, IOFLAG_READ), nullptr, &Header, &Markers, &Map, &File))
+	if(!CDemoPlayer::ReadDemoInfo(io_open(p_path, IOFLAG_READ), &Header, &Markers, &Map, &File))
 	{
 		return QM_SPECTATOR_STATUS_OK;
 	}
