@@ -122,7 +122,7 @@ if(-not $javaHome -or -not (Test-Path (Join-Path $javaHome 'bin/java.exe'))) {
 }
 
 if(-not (Test-Path 'ddnet-libs/curl/android')) {
-	throw "ddnet-libs is missing. Fetch the submodule at commit 1a649aa6 or run the Android library setup first."
+	throw "ddnet-libs is missing. Fetch the submodule at commit 60a6410b or run the Android library setup first."
 }
 
 $env:ANDROID_HOME = $androidHome
