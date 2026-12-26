@@ -1804,7 +1804,7 @@ Save failed!
 == 
 
 Hold Shift to be more precise.
-== 
+==
 
 Auto-sync player camera
 == 
@@ -1833,7 +1833,7 @@ Loading maps…
 == 
 
 Dummy is not connected
-== 
+==
 
 [Spectating]
 Following %d: %s
@@ -1849,7 +1849,7 @@ AUTO
 
 [Important alert message]
 Tap to dismiss…
-== 
+==
 
 [Important alert message]
 Press Esc or Tab to dismiss…
@@ -1871,7 +1871,7 @@ Loading map
 == 
 
 Initializing layers
-== 
+==
 
 Joining Tutorial server
 == 
@@ -2434,7 +2434,7 @@ Tee
 == 
 
 Credits
-== 
+==
 
 Show spectator cursor
 == 
@@ -2560,16 +2560,16 @@ Converse
 == 
 
 Teleport to cursor
-== 
+==
 
 Teleport dummy to cursor
-== 
+==
 
 Scoreboard cursor
 == 
 
 Practice
-== 
+==
 
 Custom
 == 
@@ -2648,7 +2648,7 @@ Unable to delete skin
 == 
 
 Join
-== 
+==
 
 Download
 == 
@@ -2665,10 +2665,10 @@ Team %d (%d/%d)
 == 
 
 not bound
-== 
+==
 
 Show cursor
-== 
+==
 
 Unmute
 == 

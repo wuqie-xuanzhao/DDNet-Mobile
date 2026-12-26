@@ -1168,7 +1168,7 @@ Save failed!
 == 
 
 Hold Shift to be more precise.
-== 
+==
 
 Auto-sync player camera
 == 
@@ -1227,7 +1227,7 @@ Loading maps…
 == 
 
 Dummy is not connected
-== 
+==
 
 Position:
 == 
@@ -1255,7 +1255,7 @@ AUTO
 
 [Important alert message]
 Tap to dismiss…
-== 
+==
 
 [Important alert message]
 Press Esc or Tab to dismiss…
@@ -2135,7 +2135,7 @@ Appearance
 == 
 
 Credits
-== 
+==
 
 Name Plate
 == 
@@ -2390,10 +2390,10 @@ Chat command
 == 
 
 Teleport to cursor
-== 
+==
 
 Teleport dummy to cursor
-== 
+==
 
 Scoreboard cursor
 == 
@@ -2414,7 +2414,7 @@ Dummy
 == 
 
 Practice
-== 
+==
 
 Custom
 == 
@@ -2642,7 +2642,7 @@ Tutorial
 == 
 
 Join
-== 
+==
 
 Download
 == 
@@ -2665,10 +2665,10 @@ Team %d (%d/%d)
 == 
 
 not bound
-== 
+==
 
 Show cursor
-== 
+==
 
 Unmute
 == 

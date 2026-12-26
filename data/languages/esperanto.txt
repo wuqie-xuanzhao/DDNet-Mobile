@@ -1774,7 +1774,7 @@ Sending initial client info
 == 
 
 Hold Shift to be more precise.
-== 
+==
 
 Auto-sync player camera
 == 
@@ -1783,11 +1783,11 @@ Match %d of %d
 == 
 
 Dummy is not connected
-== 
+==
 
 [Important alert message]
 Tap to dismiss…
-== 
+==
 
 Moderator alert
 == 
@@ -2276,7 +2276,7 @@ The extra menu with the given number is activated.
 == 
 
 Credits
-== 
+==
 
 HUD
 == 
@@ -2506,10 +2506,10 @@ Hammerfly dummy
 == 
 
 Teleport to cursor
-== 
+==
 
 Teleport dummy to cursor
-== 
+==
 
 Scoreboard cursor
 == 
@@ -2527,7 +2527,7 @@ Are you sure that you want to reset the controls to their defaults?
 == 
 
 Practice
-== 
+==
 
 Controller jitter tolerance
 == 
@@ -2689,7 +2689,7 @@ Basic
 == 
 
 Join
-== 
+==
 
 Loading race demo files
 == 
@@ -2698,10 +2698,10 @@ Super
 == 
 
 not bound
-== 
+==
 
 Show cursor
-== 
+==
 
 Auto
 == 
