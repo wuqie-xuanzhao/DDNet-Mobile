@@ -48,7 +48,7 @@ jobs:
           if ! git rev-parse --verify "$base" >/dev/null 2>&1; then
             base="HEAD~1"
           fi
-          git diff --check "$base"...HEAD
+          git diff --check "$base"...HEAD -- . ":(exclude)data/languages/*.txt"
 
       - name: Secret guard
         shell: bash

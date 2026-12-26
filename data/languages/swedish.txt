@@ -2465,14 +2465,14 @@ Save failed!
 == 
 
 Hold Shift to be more precise.
-==
+== 
 
 Dummy is not connected
-==
+== 
 
 [Important alert message]
 Tap to dismiss…
-==
+== 
 
 [Important alert message]
 Press Esc or Tab to dismiss…
@@ -2485,7 +2485,7 @@ Moderator alert
 == 
 
 Initializing layers
-==
+== 
 
 Joining Tutorial server
 == 
@@ -2637,7 +2637,7 @@ The extra menu with the given number is activated.
 == 
 
 Credits
-==
+== 
 
 Colors of the hook collision line:
 == 
@@ -2659,16 +2659,16 @@ Hook collision line tip
 == 
 
 Teleport to cursor
-==
+== 
 
 Teleport dummy to cursor
-==
+== 
 
 Scoreboard cursor
 == 
 
 Practice
-==
+== 
 
 Show background quads
 == 
@@ -2704,13 +2704,13 @@ No country flags match your filter criteria
 == 
 
 Join
-==
+== 
 
 not bound
-==
+== 
 
 Show cursor
-==
+== 
 
 Unmute
 == 

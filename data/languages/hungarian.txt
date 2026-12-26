@@ -1545,7 +1545,7 @@ Add friend
 == Barát hozzáadása
 
 The width of texture %s is not divisible by %d, or the height is not divisible by %d, which might cause visual bugs.
-==
+== 
 
 Team successfully saved by %s. The database connection failed, using generated save code instead to avoid collisions. Use '/load %s' on %s to continue
 == 
@@ -1554,7 +1554,7 @@ Save failed!
 == 
 
 Hold Shift to be more precise.
-==
+== 
 
 Auto-sync player camera
 == 
@@ -1613,7 +1613,7 @@ Loading maps…
 == 
 
 Dummy is not connected
-==
+== 
 
 Multi-View
 == 
@@ -1632,7 +1632,7 @@ AUTO
 
 [Important alert message]
 Tap to dismiss…
-==
+== 
 
 [Important alert message]
 Press Esc or Tab to dismiss…
@@ -1660,7 +1660,7 @@ Loading map
 == 
 
 Initializing layers
-==
+== 
 
 Some map sounds could not be loaded. Check the local console for details.
 == 
@@ -2380,7 +2380,7 @@ Tee
 == 
 
 Credits
-==
+== 
 
 Info Messages
 == 
@@ -2542,16 +2542,16 @@ Dragger Inner Color
 == 
 
 Teleport to cursor
-==
+== 
 
 Teleport dummy to cursor
-==
+== 
 
 Scoreboard cursor
 == 
 
 Practice
-==
+== 
 
 Custom
 == 
@@ -2651,7 +2651,7 @@ Unable to delete skin
 == 
 
 Join
-==
+== 
 
 Download
 == 
@@ -2668,10 +2668,10 @@ Team %d (%d/%d)
 == 
 
 not bound
-==
+== 
 
 Show cursor
-==
+== 
 
 Unmute
 == 

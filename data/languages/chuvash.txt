@@ -645,7 +645,7 @@ Search
 == 
 
 Hold Shift to be more precise.
-==
+== 
 
 Auto-sync player camera
 == 
@@ -704,7 +704,7 @@ Loading maps…
 == 
 
 Dummy is not connected
-==
+== 
 
 Debug mode enabled. Press Ctrl+Shift+D to disable debug mode.
 == 
@@ -744,7 +744,7 @@ Personal best:
 
 [Important alert message]
 Tap to dismiss…
-==
+== 
 
 [Important alert message]
 Press Esc or Tab to dismiss…
@@ -1792,7 +1792,7 @@ Assets
 == 
 
 Credits
-==
+== 
 
 DDNet Client needs to be restarted to complete update!
 == 
@@ -2149,10 +2149,10 @@ Hammerfly dummy
 == 
 
 Teleport to cursor
-==
+== 
 
 Teleport dummy to cursor
-==
+== 
 
 Scoreboard cursor
 == 
@@ -2185,7 +2185,7 @@ Dummy
 == 
 
 Practice
-==
+== 
 
 Custom
 == 
@@ -2572,7 +2572,7 @@ Website
 == 
 
 Join
-==
+== 
 
 Stop server
 == 
@@ -2614,10 +2614,10 @@ Team %d (%d/%d)
 == 
 
 not bound
-==
+== 
 
 Show cursor
-==
+== 
 
 Manual
 == 

@@ -2302,7 +2302,7 @@ Live
 
 [Demo playback]
 Go to Live
-==
+== 
 
 Layout
 == 
@@ -2607,7 +2607,7 @@ The extra menu with the given number is activated.
 == 
 
 Credits
-==
+== 
 
 Censor profanity
 == 
@@ -2644,16 +2644,16 @@ Dragger Inner Color
 == 
 
 Teleport to cursor
-==
+== 
 
 Teleport dummy to cursor
-==
+== 
 
 Scoreboard cursor
 == 
 
 Practice
-==
+== 
 
 Show background quads
 == 
@@ -2701,16 +2701,16 @@ No skins match your filter criteria
 == 
 
 Join
-==
+== 
 
 Download
 == 
 
 not bound
-==
+== 
 
 Show cursor
-==
+== 
 
 Unmute
 == 

@@ -2169,10 +2169,10 @@ Save failed!
 == 
 
 Hold Shift to be more precise.
-==
+== 
 
 Dummy is not connected
-==
+== 
 
 [Spectating]
 Following %d: %s
@@ -2180,7 +2180,7 @@ Following %d: %s
 
 [Important alert message]
 Tap to dismiss…
-==
+== 
 
 [Important alert message]
 Press Esc or Tab to dismiss…
@@ -2199,7 +2199,7 @@ Loading map
 == 
 
 Initializing layers
-==
+== 
 
 Joining Tutorial server
 == 
@@ -2607,7 +2607,7 @@ The extra menu with the given number is activated.
 == 
 
 Credits
-==
+== 
 
 Censor profanity
 == 
@@ -2644,16 +2644,16 @@ Dragger Inner Color
 == 
 
 Teleport to cursor
-==
+== 
 
 Teleport dummy to cursor
-==
+== 
 
 Scoreboard cursor
 == 
 
 Practice
-==
+== 
 
 Show background quads
 == 
@@ -2701,16 +2701,16 @@ No skins match your filter criteria
 == 
 
 Join
-==
+== 
 
 Download
 == 
 
 not bound
-==
+== 
 
 Show cursor
-==
+== 
 
 Unmute
 == 

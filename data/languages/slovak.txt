@@ -2490,14 +2490,14 @@ Team successfully saved by %s. The database connection failed, using generated s
 == 
 
 Dummy is not connected
-==
+== 
 
 [Important alert message]
 Tap to dismiss…
-==
+== 
 
 Initializing layers
-==
+== 
 
 There's an unsaved change in the touch controls editor, you might want to save it.
 == 
@@ -2637,7 +2637,7 @@ The extra menu with the given number is activated.
 == 
 
 Credits
-==
+== 
 
 Colors of the hook collision line:
 == 
@@ -2659,16 +2659,16 @@ Hook collision line tip
 == 
 
 Teleport to cursor
-==
+== 
 
 Teleport dummy to cursor
-==
+== 
 
 Scoreboard cursor
 == 
 
 Practice
-==
+== 
 
 Show background quads
 == 
@@ -2704,13 +2704,13 @@ No country flags match your filter criteria
 == 
 
 Join
-==
+== 
 
 not bound
-==
+== 
 
 Show cursor
-==
+== 
 
 Unmute
 == 
