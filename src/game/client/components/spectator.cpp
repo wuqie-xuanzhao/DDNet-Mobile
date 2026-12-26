@@ -752,7 +752,7 @@ void CSpectator::RenderMobile()
 {
 	Ui()->MapScreen();
 	const auto &Snap = GameClient()->m_Snap;
-	const int Active = GameClient()->m_MultiView.IsActivated()           ? MULTI_VIEW :
+	const int Active = GameClient()->m_MultiView.IsActivated()          ? MULTI_VIEW :
 			   Client()->State() == IClient::STATE_DEMOPLAYBACK ? GameClient()->m_DemoSpecId :
 									      Snap.m_SpecInfo.m_SpectatorId;
 	m_MobilePlayerCount = 0;
