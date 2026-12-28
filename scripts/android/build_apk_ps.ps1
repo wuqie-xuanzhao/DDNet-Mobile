@@ -55,12 +55,12 @@ if($Release) {
 	$env:DDNET_KEYSTORE = (Resolve-Path -LiteralPath $keystorePath).Path
 }
 
-$versionName = '0.4.4'
+$versionName = '0.4.5'
 $versionNameOverride = [Environment]::GetEnvironmentVariable('DDNET_VERSION_NAME')
 if(-not [string]::IsNullOrWhiteSpace($versionNameOverride)) {
 	$versionName = Resolve-MobileVersionName $versionNameOverride
 } elseif($Release) {
-	$versionName = '0.4.4'
+	$versionName = '0.4.5'
 }
 
 # Version code follows the semantic version, not the build date, so multiple
