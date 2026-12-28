@@ -20,7 +20,7 @@ void CDamageInd::Create(vec2 Pos, vec2 Dir, float Alpha)
 	if(m_vItems.size() >= MAX_ITEMS)
 		return;
 
-	m_vItems.emplace_back(Pos, -Dir, 0.75f, -random_angle(), ColorRGBA(1.0f, 1.0f, 1.0f, Alpha));
+	m_vItems.push_back({Pos, -Dir, 0.75f, -random_angle(), ColorRGBA(1.0f, 1.0f, 1.0f, Alpha)});
 }
 
 void CDamageInd::OnRender()
