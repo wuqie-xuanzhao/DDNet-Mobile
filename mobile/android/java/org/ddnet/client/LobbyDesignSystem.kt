@@ -605,17 +605,15 @@ internal fun SwipeBackContainer(
 	val context = LocalContext.current
 	val activity = remember(context) { context.findHostActivity() }
 	val scope = rememberCoroutineScope()
-	// 进度直接用普通状态同步更新，避免每个手势事件都启动协程和触发 Animatable 互斥调度。
-	var progress by remember { mutableFloatStateOf(0f) }
-	var backCancelling by remember { mutableStateOf(false) }
+	// 进度与手势生命周期统一收敛在 PredictiveBackUiState，所有中间态都必须有动画收尾。
+	var backState by remember { mutableStateOf(PredictiveBackUiState()) }
 	var swipeSign by remember { mutableFloatStateOf(1f) }
 	var settleJob by remember { mutableStateOf<Job?>(null) }
-	val commitGuardUntil = remember { longArrayOf(0L) }
-	val systemProgressed = remember { booleanArrayOf(false) }
+	val stallWatchdog = remember { arrayOfNulls<Job>(1) }
 	val commitCallback = rememberUpdatedState<() -> Boolean>(onPredictiveBack ?: { onBack(); true })
 	val fallbackBack = rememberUpdatedState(onBack)
 	val interruptSignal = LocalBackAnimationInterrupt.current
-	val rootOnTop by remember { derivedStateOf { progress > 0f } }
+	val rootOnTop by remember { derivedStateOf { backState.progress > 0f } }
 	// 页面离屏位图缓存：静止时把前后两级页面各栅格化一次，手势期间只混合/平移两张纹理，
 	// 避免每帧重放整页显示列表接近 8.3ms 预算导致掉帧。
 	val bgLayer = rememberGraphicsLayer()
@@ -629,37 +627,94 @@ internal fun SwipeBackContainer(
 	val hasBackground = background != null
 	val rootInteraction = remember { MutableInteractionSource() }
 
+	fun cancelStallWatchdog() {
+		stallWatchdog[0]?.cancel()
+		stallWatchdog[0] = null
+	}
+
 	fun animateBackToRest() {
+		cancelStallWatchdog()
 		settleJob?.cancel()
 		// 取消/回弹期间当前二级页已经重新成为操作目标，顶层一级页交互层必须立刻让出触摸。
-		backCancelling = true
+		val started = backState.restStarted()
+		backState = started
 		settleJob = scope.launch {
 			animate(
-				initialValue = progress,
+				initialValue = started.progress,
 				targetValue = 0f,
 				animationSpec = spring(
 					dampingRatio = Spring.DampingRatioNoBouncy,
 					stiffness = Spring.StiffnessMediumLow,
 				),
 			) { value, _ ->
-				progress = value
+				backState = backState.restProgress(value)
 			}
+			// 弹簧可能停在极小的非零值附近，这里显式归零，避免 rootOnTop 永久为真。
+			backState = backState.rested()
 		}
 	}
 
-	// 返回 true 表示已接受提交（发生导航）；false 表示拒绝（如忙碌/弹窗），调用方需回弹。
-	fun commitFromGesture(): Boolean {
-		val now = System.currentTimeMillis()
-		// 300ms 内重复提交视为已处理，避免回弹干扰已经在进行的退出过渡。
-		if(now < commitGuardUntil[0]) return true
-		commitGuardUntil[0] = now + 300L
-		return commitCallback.value()
+	fun settleAndCommit() {
+		cancelStallWatchdog()
+		settleJob?.cancel()
+		settleJob = scope.launch {
+			var accepted: Boolean? = null
+			try {
+				if(backState.progress < 1f) {
+					animate(
+						initialValue = backState.progress,
+						targetValue = 1f,
+						// 保持无回弹弹簧曲线；只在视觉已完成（≥98.5%）时提前落地并提交，
+						// 不改变动画形态，只切掉肉眼不可见的最后一点尾段。
+						animationSpec = spring(
+							dampingRatio = Spring.DampingRatioNoBouncy,
+							stiffness = Spring.StiffnessMediumLow,
+						),
+					) { value, _ ->
+						if(value >= 0.985f) {
+							backState = backState.settled()
+							val (next, ok) = backState.commit(System.currentTimeMillis()) { commitCallback.value() }
+							backState = next
+							accepted = ok
+							throw CancellationException("predictive back settled")
+						}
+						backState = backState.settleProgress(value)
+					}
+				}
+			} catch(_: CancellationException) {
+				// settle 被触摸打断、或页面已经切换时协程会被取消；此时不能继续提交返回，
+				// 否则用户点击上一级页的触摸会被立刻切回根页面吞掉。
+				// 上面到达阈值后主动抛出的情况协程仍 active，accepted 已记录提交结果。
+				if(!isActive) return@launch
+			}
+			if(accepted == null) {
+				if(!isActive) return@launch
+				backState = backState.settled()
+				val (next, ok) = backState.commit(System.currentTimeMillis()) { commitCallback.value() }
+				backState = next
+				accepted = ok
+			}
+			// 回调因忙碌/弹窗等原因拒绝本次返回时弹回当前页，不能把 progress 留在 1。
+			if(accepted == false) animateBackToRest()
+		}
+	}
+
+	fun armStallWatchdog() {
+		cancelStallWatchdog()
+		stallWatchdog[0] = scope.launch {
+			delay(PredictiveBackUiState.GESTURE_STALL_TIMEOUT_MILLIS)
+			val (next, restore) = backState.stalled()
+			if(next != backState) backState = next
+			if(restore) animateBackToRest()
+		}
 	}
 
 	LaunchedEffect(enabled) {
 		if(!enabled) {
-			systemProgressed[0] = false
-			if(progress > 0f) animateBackToRest()
+			cancelStallWatchdog()
+			val (next, restore) = backState.interrupted()
+			backState = next
+			if(restore) animateBackToRest()
 		}
 	}
 
@@ -667,8 +722,10 @@ internal fun SwipeBackContainer(
 		if(interruptSignal != 0) {
 			// 返回动画期间点击了上一级页条目：取消返回提交并平滑弹回当前页，
 			// 不能直接跳到 0，否则看起来像瞬切。
-			systemProgressed[0] = false
-			if(progress > 0f) animateBackToRest()
+			cancelStallWatchdog()
+			val (next, restore) = backState.interrupted()
+			backState = next
+			if(restore) animateBackToRest()
 		}
 	}
 
@@ -680,13 +737,13 @@ internal fun SwipeBackContainer(
 		}
 		// 等二级页进入过渡（220ms）完全结束再栅格化，缓存本身不会落在切页动画里。
 		delay(260)
-		if(progress > 0f) return@LaunchedEffect
+		if(backState.progress > 0f) return@LaunchedEffect
 		val pageVersion = pageDrawVersion[0]
 		val bgVersion = bgDrawVersion[0]
 		if(pageVersion == 0L || bgVersion == 0L) return@LaunchedEffect
 		val pageImage = runCatching { pageLayer.toImageBitmap() }.getOrNull()
 		val bgImage = runCatching { bgLayer.toImageBitmap() }.getOrNull()
-		if(progress <= 0f) {
+		if(backState.progress <= 0f) {
 			pageSnapshot = pageImage
 			bgSnapshot = bgImage
 			pageCapturedVersion[0] = pageVersion
@@ -695,63 +752,31 @@ internal fun SwipeBackContainer(
 	}
 
 	val onStarted: () -> Unit = {
-		systemProgressed[0] = false
-		backCancelling = false
+		// 新一次系统手势开始前，先取消上一次尚未落地的提交，并清掉残留中间进度。
 		settleJob?.cancel()
+		backState = backState.gestureStarted()
+		armStallWatchdog()
 	}
 	val onProgress: (Float) -> Unit = { value ->
 		if(enabled) {
-			systemProgressed[0] = true
-			backCancelling = false
-			// 系统进度略放大到 1.5 倍；完成约需 0.67 屏宽。
-			progress = (value * 1.5f).coerceIn(0f, 1f)
+			backState = backState.gestureProgressed(value)
+			armStallWatchdog()
 		}
 	}
 	val onCancelled: () -> Unit = {
-		if(systemProgressed[0] || progress > 0f) animateBackToRest()
+		cancelStallWatchdog()
+		val (next, restore) = backState.gestureCancelled()
+		backState = next
+		if(restore) animateBackToRest()
 	}
 	val onInvoked: () -> Unit = {
-		if(systemProgressed[0]) {
-			backCancelling = false
-			settleJob?.cancel()
-			settleJob = scope.launch {
-				var accepted: Boolean? = null
-				try {
-					if(progress < 1f) {
-						animate(
-							initialValue = progress,
-							targetValue = 1f,
-							// 保持无回弹弹簧曲线；只在视觉已完成（≥98.5%）时提前落地并提交，
-							// 不改变动画形态，只切掉肉眼不可见的最后一点尾段。
-							animationSpec = spring(
-								dampingRatio = Spring.DampingRatioNoBouncy,
-								stiffness = Spring.StiffnessMediumLow,
-							),
-						) { value, _ ->
-							if(value >= 0.985f) {
-								progress = 1f
-								accepted = commitFromGesture()
-								throw CancellationException("predictive back settled")
-							}
-							progress = value
-						}
-					}
-				} catch(_: CancellationException) {
-					// settle 被触摸打断、或页面已经切换时协程会被取消；此时不能继续提交返回，
-					// 否则用户点击上一级页的触摸会被立刻切回根页面吞掉。
-					// 上面到达阈值后主动抛出的情况协程仍 active，accepted 已记录提交结果。
-					if(!isActive) return@launch
-				}
-				if(accepted == null) {
-					if(!isActive) return@launch
-					progress = 1f
-					accepted = commitFromGesture()
-				}
-				// 回调因忙碌/弹窗等原因拒绝本次返回时弹回当前页，不能把 progress 留在 1。
-				if(accepted == false) animateBackToRest()
-			}
-		} else if(System.currentTimeMillis() >= commitGuardUntil[0]) {
-			fallbackBack.value()
+		cancelStallWatchdog()
+		val (next, action) = backState.invoked(System.currentTimeMillis())
+		backState = next
+		when(action) {
+			BackInvokeAction.Settle -> settleAndCommit()
+			BackInvokeAction.Fallback -> fallbackBack.value()
+			BackInvokeAction.Ignore -> Unit
 		}
 	}
 
@@ -798,28 +823,20 @@ internal fun SwipeBackContainer(
 								val velocityTracker = VelocityTracker()
 								while(true) {
 									val event = awaitPointerEvent()
-									val change = event.changes.firstOrNull { it.id == down.id } ?: break
+									val change = event.changes.firstOrNull { it.id == down.id } ?: run {
+										// 指针流被系统取消/打断时事件里可能不再包含起点指针，
+										// 必须按取消处理，否则进度会永远停在中间。
+										cancelled = true
+										break
+									}
 									if(!change.pressed) {
 										if(dragging) {
 											val vx = velocityTracker.calculateVelocity().x
 											val width = size.width.toFloat().coerceAtLeast(1f)
 											val velocityCommits = if(swipeSign > 0f) vx >= commitVelocity else vx <= -commitVelocity
 											val distanceCommits = abs(totalDx) >= minOf(triggerDistance, width * 0.25f)
-											if(progress >= 0.25f || distanceCommits || velocityCommits) {
-												settleJob?.cancel()
-												settleJob = scope.launch {
-													animate(
-														initialValue = progress,
-														targetValue = 1f,
-														animationSpec = spring(
-															dampingRatio = Spring.DampingRatioNoBouncy,
-															stiffness = Spring.StiffnessMediumLow,
-														),
-													) { value, _ ->
-														progress = value
-													}
-													commitFromGesture()
-												}
+											if(backState.progress >= 0.25f || distanceCommits || velocityCommits) {
+												settleAndCommit()
 											} else {
 												animateBackToRest()
 											}
@@ -855,10 +872,10 @@ internal fun SwipeBackContainer(
 										velocityTracker.addPosition(change.uptimeMillis, change.position)
 										val width = size.width.toFloat().coerceAtLeast(1f)
 										val fraction = (abs(totalDx) / width).coerceIn(0f, 1f)
-										progress = fraction
+										backState = backState.gestureDragged(fraction)
 									}
 								}
-								if(cancelled && progress > 0f) animateBackToRest()
+								if(cancelled && backState.progress > 0f) animateBackToRest()
 							}
 						}
 					}
@@ -892,7 +909,7 @@ internal fun SwipeBackContainer(
 					.fillMaxSize()
 					.zIndex(0f)
 					.graphicsLayer {
-						val p = progress.coerceIn(0f, 1f)
+						val p = backState.progress.coerceIn(0f, 1f)
 						translationX = -size.width * 0.35f * (1f - backEase(p))
 					}
 					.drawWithContent {
@@ -908,24 +925,29 @@ internal fun SwipeBackContainer(
 					},
 			)
 			// 顶层交互一级页：只负责命中测试与点击，不参与绘制；取消返回时主动让出触摸。
-			if(!backCancelling) {
+			if(!backState.backCancelling) {
 				Box(
 				Modifier
 					.fillMaxSize()
 					.zIndex(2f)
 					.graphicsLayer {
-						val p = progress.coerceIn(0f, 1f)
+						val p = backState.progress.coerceIn(0f, 1f)
 						translationX = -size.width * 0.35f * (1f - backEase(p))
 					}
 					.pointerInput(Unit) {
 						// 返回动画期间触摸上一级页：在 Initial 阶段、子项处理点击之前就取消未完成的返回提交。
 						awaitEachGesture {
 							awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-							systemProgressed[0] = false
+							cancelStallWatchdog()
+							val (next, _) = backState.interrupted()
+							backState = next
 							settleJob?.cancel()
 							do {
 								val event = awaitPointerEvent(PointerEventPass.Initial)
 							} while(event.changes.any { it.pressed })
+							// 拖动/取消等没有触发条目点击的触摸结束后也必须回弹，
+							// 否则 settle 被取消会把页面永久停在中间进度留下残影。
+							if(backState.progress > 0f) animateBackToRest()
 						}
 					}
 					.clickable(
@@ -933,7 +955,7 @@ internal fun SwipeBackContainer(
 						indication = null,
 					) {
 						// 只点空白区时回弹取消返回；点中条目时子项会消费点击，这里不会触发。
-						if(progress > 0f && settleJob?.isActive != true) animateBackToRest()
+						if(backState.progress > 0f && settleJob?.isActive != true) animateBackToRest()
 					}
 					.drawWithContent {}
 					.clearAndSetSemantics {},
@@ -946,7 +968,7 @@ internal fun SwipeBackContainer(
 			.fillMaxSize()
 			.zIndex(1f)
 			.graphicsLayer {
-				val p = progress.coerceIn(0f, 1f)
+				val p = backState.progress.coerceIn(0f, 1f)
 				val eased = backEase(p)
 				// 当前页向右轻移（35% 屏宽）并淡出，露出一级页底层；取消返回时反向淡入。
 				translationX = size.width * 0.35f * eased
@@ -955,7 +977,7 @@ internal fun SwipeBackContainer(
 				alpha = if(usingSnapshot) 1f else 1f - eased
 			}
 			.drawWithContent {
-				val p = progress.coerceIn(0f, 1f)
+				val p = backState.progress.coerceIn(0f, 1f)
 				if(p > 0f) {
 					val snap = pageSnapshot
 					if(snap != null && pageDrawVersion[0] == pageCapturedVersion[0]) {
