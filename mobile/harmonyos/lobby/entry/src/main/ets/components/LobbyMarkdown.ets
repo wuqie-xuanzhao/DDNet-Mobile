@@ -162,7 +162,12 @@ export function parseMarkdownBlocks(body: string): MdBlock[] {
         rows.push(cells.slice(0, header.length));
         i++;
       }
-      blocks.push({ kind: 'table', lines: [], header, rows });
+      const headerText = header.join(' ');
+      const artifactTable = (headerText.includes('平台') || headerText.toLowerCase().includes('platform')) &&
+        (headerText.includes('构建产物') || headerText.includes('产物') || headerText.toLowerCase().includes('artifact'));
+      if (!artifactTable) {
+        blocks.push({ kind: 'table', lines: [], header, rows });
+      }
       continue;
     }
     buffer.push(lines[i]);

@@ -1,12 +1,29 @@
 import { bundleManager, common } from '@kit.AbilityKit';
 import { accentHexFor, lobbyFont, lobbyFontSemibold, lobbySpring, TOKEN_CARD_RADIUS, TOKEN_CHEVRON_SIZE, TOKEN_ROW_PAD_Y_DOUBLE, TOKEN_ROW_PAD_Y_SINGLE, TOKEN_ROW_TITLE_SIZE, TOKEN_SCROLL_GAP, TOKEN_TOUCH_TARGET } from '../LobbyTheme';
 import { LobbyBackHeader } from './LobbySettingsRows';
-import { connection, http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
 import { fileIo } from '@kit.CoreFileKit';
 import { collectLogFiles, copyLogText, exportCrashLogs, loadLogContent } from './LogExport';
 import { clearPendingCrashLog } from '../CrashLogs';
 import { loadLobbyProxyConfig, parseLobbyManualProxy, saveLobbyProxyConfig } from '../LobbyProxy';
+import {
+  checkLobbyUpdateRelease,
+  compareLobbyReleaseVersions,
+  fetchLobbyUpdateTextWithSource,
+  isValidLobbyMirrorPrefix,
+  LOBBY_UPDATE_INTERVALS,
+  LOBBY_UPDATE_SOURCES,
+  loadLobbyUpdateConfig,
+  lobbyUpdateIntervalLabel,
+  lobbyUpdateSourceLabel,
+  lobbyUpdateSummary,
+  LobbyUpdateConfig,
+  LobbyUpdateSource,
+  markLobbyUpdateChecked,
+  resolveLobbyMirrorPrefix,
+  rewriteLobbyUpdateUrl,
+  saveLobbyUpdateConfig
+} from '../LobbyUpdate';
 import { MdBlock, MdRelease, MdSeg, parseMarkdownBlocks, parseMarkdownInline } from './LobbyMarkdown';
 
 interface StorageRow {
@@ -27,11 +44,18 @@ export struct LobbyStorageAboutPage {
   };
   onOpenProxy: () => void = () => {
   };
+  onOpenUpdate: () => void = () => {
+  };
   @State private storageRows: StorageRow[] = [];
   @State private storageTotal: string = '';
   @State private storageTotalBytes: number = 0;
   @State private aboutVersion: string = '';
   @State private updateStatus: string = '';
+  @State private updateAutoCheck: boolean = true;
+  @State private updateInterval: string = '24h';
+  @State private updateSource: LobbyUpdateSource = 'direct';
+  @State private updateCustomMirror: string = '';
+  @State private updateCustomDraft: string = '';
   @State private autoProxy: boolean = true;
   @State private manualProxy: string = '';
   @State private manualProxyDraft: string = '';
@@ -39,6 +63,7 @@ export struct LobbyStorageAboutPage {
   @State private changelogReleases: MdRelease[] = [];
   @State private newRelease: MdRelease | null = null;
   @State private newReleaseUrl: string = '';
+  @State private newReleaseSource: string = '';
   @State private changelogLoading: boolean = false;
   @State private changelogOpacity: number = 1;
   @State private changelogSlideY: number = 0;
@@ -59,6 +84,7 @@ export struct LobbyStorageAboutPage {
     if (this.newReleaseJson.length === 0) {
       this.newRelease = null;
       this.newReleaseUrl = '';
+      this.newReleaseSource = '';
       return;
     }
     try {
@@ -70,9 +96,11 @@ export struct LobbyStorageAboutPage {
         blocks: parseMarkdownBlocks(body.length > 0 ? body : '发现新版本')
       };
       this.newReleaseUrl = payload['url'] ?? '';
+      this.newReleaseSource = payload['source'] ?? '';
     } catch {
       this.newRelease = null;
       this.newReleaseUrl = '';
+      this.newReleaseSource = '';
     }
   }
 
@@ -82,10 +110,15 @@ export struct LobbyStorageAboutPage {
     } else if (this.mode === 'about') {
       this.loadAboutVersion();
       this.loadProxyState();
+      this.loadUpdateState();
     } else if (this.mode === 'changelog') {
       void this.loadChangelog();
     } else if (this.mode === 'proxy') {
       this.loadProxyState();
+    } else if (this.mode === 'update') {
+      this.loadUpdateState();
+    } else if (this.mode === 'newRelease') {
+      this.loadUpdateState();
     }
   }
 
@@ -115,33 +148,36 @@ export struct LobbyStorageAboutPage {
     return this.autoProxy ? '自动识别' : '已关闭';
   }
 
-  private async detectSystemProxy(): Promise<connection.HttpProxy | null> {
-    try {
-      const proxy = await connection.getDefaultHttpProxy();
-      if (proxy && proxy.host.length > 0 && proxy.port > 0 && proxy.port <= 65535) {
-        return proxy;
-      }
-    } catch {
-    }
-    return null;
+  private updateConfig(): LobbyUpdateConfig {
+    return {
+      autoCheck: this.updateAutoCheck,
+      interval: this.updateInterval,
+      source: this.updateSource,
+      customMirror: this.updateCustomMirror
+    };
   }
 
-  private async proxyAttempts(): Promise<(boolean | connection.HttpProxy)[]> {
-    const manual = parseLobbyManualProxy(this.manualProxy);
-    const manualProxy: connection.HttpProxy | null = manual === null ? null :
-      { host: manual.host, port: manual.port, exclusionList: [] };
-    if (this.autoProxy) {
-      const system = await this.detectSystemProxy();
-      if (system !== null) {
-        const attempts: (boolean | connection.HttpProxy)[] = [true];
-        if (manualProxy !== null) {
-          attempts.push(manualProxy);
-        }
-        return attempts;
-      }
-      return manualProxy === null ? [false] : [manualProxy];
-    }
-    return manualProxy === null ? [false] : [manualProxy];
+  private loadUpdateState(): void {
+    const config = loadLobbyUpdateConfig(this.hostContext());
+    this.updateAutoCheck = config.autoCheck;
+    this.updateInterval = config.interval;
+    this.updateSource = config.source;
+    this.updateCustomMirror = config.customMirror;
+    this.updateCustomDraft = config.customMirror;
+  }
+
+  private saveUpdateState(): void {
+    saveLobbyUpdateConfig(this.hostContext(), this.updateConfig());
+  }
+
+  private updateSourceLabelFor(source: LobbyUpdateSource): string {
+    return lobbyUpdateSourceLabel(source, this.updateCustomMirror);
+  }
+
+  private updateSourceOptions(): SelectOption[] {
+    return LOBBY_UPDATE_SOURCES.map((source: LobbyUpdateSource): SelectOption => {
+      return { value: this.updateSourceLabelFor(source) };
+    });
   }
 
   private formatBytes(bytes: number): string {
@@ -304,49 +340,6 @@ export struct LobbyStorageAboutPage {
     }
   }
 
-  private async fetchJsonTextMirrors(url: string, limit: number): Promise<string> {
-    const prefixes: string[] = ['', 'https://gh-proxy.org/', 'https://ghfast.top/'];
-    const attempts = await this.proxyAttempts();
-    let lastError = '';
-    for (const usingProxy of attempts) {
-      for (const prefix of prefixes) {
-        try {
-          return await this.fetchJsonText(prefix + url, limit, usingProxy);
-        } catch (error) {
-          lastError = `${error}`;
-        }
-      }
-    }
-    throw new Error(lastError.length > 0 ? lastError : 'fetch failed');
-  }
-
-  private async fetchJsonText(
-    url: string,
-    limit: number,
-    usingProxy: boolean | connection.HttpProxy,
-  ): Promise<string> {
-    const client = http.createHttp();
-    try {
-      const response = await client.request(url, {
-        method: http.RequestMethod.GET,
-        expectDataType: http.HttpDataType.STRING,
-        connectTimeout: 8000,
-        readTimeout: 15000,
-        usingProxy: usingProxy,
-      });
-      if (response.responseCode !== 200) {
-        throw new Error(`HTTP ${response.responseCode}`);
-      }
-      const text = response.result as string;
-      if (text.length > limit) {
-        return text.substring(0, limit);
-      }
-      return text;
-    } finally {
-      client.destroy();
-    }
-  }
-
   private showAboutDialog(title: string, message: string): void {
     AlertDialog.show({
       title,
@@ -360,127 +353,30 @@ export struct LobbyStorageAboutPage {
     });
   }
 
-  private compareReleaseVersions(a: string, b: string): number {
-    interface ParsedVersion {
-      core: string[];
-      suffix: string[];
-    }
-    const parseVersion = (value: string): ParsedVersion | null => {
-      const raw = value.startsWith('v') ? value.substring(1) : value;
-      const dash = raw.indexOf('-');
-      const coreText = dash >= 0 ? raw.substring(0, dash) : raw;
-      if (!/^[0-9]+(\.[0-9]+)*$/.test(coreText)) {
-        return null;
-      }
-      const core = coreText.split('.');
-      if (dash < 0) {
-        return { core, suffix: [] };
-      }
-      const suffixText = raw.substring(dash + 1);
-      if (!/^[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$/.test(suffixText)) {
-        return null;
-      }
-      return { core, suffix: suffixText.split('.') };
-    };
-    const compareNumbers = (x: string, y: string): number => {
-      const left = x.replace(/^0+/, '');
-      const right = y.replace(/^0+/, '');
-      if (left.length !== right.length) {
-        return left.length > right.length ? 1 : -1;
-      }
-      if (left === right) {
-        return 0;
-      }
-      return left > right ? 1 : -1;
-    };
-    const left = parseVersion(a);
-    const right = parseVersion(b);
-    if (left === null || right === null) {
-      return (left !== null ? 1 : 0) - (right !== null ? 1 : 0);
-    }
-    const coreSize = Math.max(left.core.length, right.core.length);
-    for (let i = 0; i < coreSize; i++) {
-      const difference = compareNumbers(left.core[i] ?? '0', right.core[i] ?? '0');
-      if (difference !== 0) {
-        return difference;
-      }
-    }
-    if (left.suffix.length === 0 || right.suffix.length === 0) {
-      if (left.suffix.length === 0 && right.suffix.length === 0) {
-        return 0;
-      }
-      return left.suffix.length === 0 ? 1 : -1;
-    }
-    const suffixSize = Math.min(left.suffix.length, right.suffix.length);
-    for (let i = 0; i < suffixSize; i++) {
-      const x = left.suffix[i];
-      const y = right.suffix[i];
-      const xNumeric = /^[0-9]+$/.test(x);
-      const yNumeric = /^[0-9]+$/.test(y);
-      let difference = 0;
-      if (xNumeric && yNumeric) {
-        difference = compareNumbers(x, y);
-      } else if (xNumeric) {
-        difference = -1;
-      } else if (yNumeric) {
-        difference = 1;
-      } else {
-        difference = x === y ? 0 : (x > y ? 1 : -1);
-      }
-      if (difference !== 0) {
-        return difference;
-      }
-    }
-    if (left.suffix.length === right.suffix.length) {
-      return 0;
-    }
-    return left.suffix.length > right.suffix.length ? 1 : -1;
-  }
-
   private async checkUpdates(): Promise<void> {
     this.updateStatus = '检查中…';
     try {
-      const raw = await this.fetchJsonTextMirrors(
-        'https://api.github.com/repos/wuqie-xuanzhao/DDNet-Mobile/releases?per_page=30', 1024 * 1024);
+      const release = await checkLobbyUpdateRelease(this.hostContext());
+      markLobbyUpdateChecked(this.hostContext());
       if (!this.active) {
         return;
       }
-      const releases = JSON.parse(raw) as Record<string, Object>[];
-      let item: Record<string, Object> | null = null;
-      let tag = '';
-      for (const release of releases) {
-        if (release['draft'] === true) {
-          continue;
-        }
-        const candidate = `${release['tag_name'] ?? ''}`;
-        if (candidate.length === 0) {
-          continue;
-        }
-        if (item === null || this.compareReleaseVersions(candidate, tag) > 0) {
-          item = release;
-          tag = candidate;
-        }
-      }
-      if (item === null) {
+      if (release === null) {
         this.updateStatus = '尚未发布可更新版本';
         this.showAboutDialog('检查更新', this.updateStatus);
         return;
       }
-      const body = `${item['body'] ?? ''}`;
-      if (this.aboutVersion.length > 0 && this.compareReleaseVersions(tag, this.aboutVersion) <= 0) {
+      if (this.aboutVersion.length > 0 && compareLobbyReleaseVersions(release.tag, this.aboutVersion) <= 0) {
         this.updateStatus = '当前已是最新';
         return;
       }
-      this.updateStatus = `发现新版本 ${tag}`;
-      if (!this.active) {
-        return;
-      }
-      const pageUrl = `${item['html_url'] ?? 'https://github.com/wuqie-xuanzhao/DDNet-Mobile/releases'}`;
+      this.updateStatus = `发现新版本 ${release.tag}`;
       this.onNewReleaseData(JSON.stringify({
-        tag: tag,
-        date: `${item['published_at'] ?? ''}`.substring(0, 10),
-        body: body,
-        url: pageUrl
+        tag: release.tag,
+        date: release.date,
+        body: release.body,
+        url: release.url,
+        source: release.source
       }));
     } catch {
       this.updateStatus = '无法获取版本信息';
@@ -496,7 +392,7 @@ export struct LobbyStorageAboutPage {
     }
     this.changelogLoading = true;
     try {
-      const raw = await this.fetchJsonTextMirrors(
+      const raw = await fetchLobbyUpdateTextWithSource(this.hostContext(),
         'https://api.github.com/repos/wuqie-xuanzhao/DDNet-Mobile/releases?per_page=30', 1024 * 1024);
       const items = JSON.parse(raw) as Object[];
       const releases: MdRelease[] = [];
@@ -759,6 +655,140 @@ export struct LobbyStorageAboutPage {
     .scrollBar(BarState.Auto)
   }
 
+  private updateCustomValid(): boolean {
+    const trimmed = this.updateCustomDraft.trim();
+    return trimmed.length === 0 || isValidLobbyMirrorPrefix(trimmed);
+  }
+
+  private selectUpdateSource(source: LobbyUpdateSource): void {
+    this.updateSource = source;
+    this.saveUpdateState();
+  }
+
+  @Builder
+  private updatePage() {
+    Scroll() {
+      Row() {
+        Column({ space: 12 }) {
+          this.backHeader('更新设置')
+          Column({ space: 12 }) {
+            Row({ space: 12 }) {
+              Text('自动检查更新')
+                .fontFamily(lobbyFont(this.useMisans))
+                .fontSize(16)
+                .fontColor($r('sys.color.ohos_id_color_text_primary'))
+                .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.updateAutoCheck })
+                .selectedColor(accentHexFor(this.accentIndex))
+                .onChange((value: boolean) => {
+                  this.updateAutoCheck = value;
+                  this.saveUpdateState();
+                })
+            }
+            .width('100%')
+            .padding(16)
+            .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
+            .borderRadius(TOKEN_CARD_RADIUS)
+            Column({ space: 10 }) {
+              Text('检查间隔')
+                .fontFamily(lobbyFont(this.useMisans))
+                .fontSize(14)
+                .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+                .width('100%')
+              Row({ space: 8 }) {
+                ForEach(LOBBY_UPDATE_INTERVALS, (item: string) => {
+                  Text(lobbyUpdateIntervalLabel(item))
+                    .fontFamily(lobbyFont(this.useMisans))
+                    .fontSize(14)
+                    .fontColor(this.updateInterval === item ? Color.White : $r('sys.color.ohos_id_color_text_primary'))
+                    .backgroundColor(this.updateInterval === item ? accentHexFor(this.accentIndex) : $r('sys.color.ohos_id_color_sub_background'))
+                    .borderRadius(18)
+                    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                    .onClick(() => {
+                      this.updateInterval = item;
+                      this.saveUpdateState();
+                    })
+                }, (item: string) => item)
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .padding(16)
+            .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
+            .borderRadius(TOKEN_CARD_RADIUS)
+            Column({ space: 4 }) {
+              Text('更新源')
+                .fontFamily(lobbyFont(this.useMisans))
+                .fontSize(14)
+                .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+                .width('100%')
+              ForEach(LOBBY_UPDATE_SOURCES, (source: LobbyUpdateSource) => {
+                Row({ space: 10 }) {
+                  Text(this.updateSource === source ? '●' : '○')
+                    .fontSize(16)
+                    .fontColor(this.updateSource === source ? accentHexFor(this.accentIndex) : $r('sys.color.ohos_id_color_text_secondary'))
+                  Text(this.updateSourceLabelFor(source))
+                    .fontFamily(lobbyFont(this.useMisans))
+                    .fontSize(15)
+                    .fontColor($r('sys.color.ohos_id_color_text_primary'))
+                    .layoutWeight(1)
+                }
+                .width('100%')
+                .height(TOKEN_TOUCH_TARGET)
+                .onClick(() => {
+                  this.selectUpdateSource(source);
+                })
+              }, (source: LobbyUpdateSource) => source)
+              if (this.updateSource === 'custom') {
+                TextInput({ text: this.updateCustomDraft, placeholder: 'https://gh-proxy.org' })
+                  .fontFamily(lobbyFont(this.useMisans))
+                  .fontSize(15)
+                  .height(48)
+                  .onChange((value: string) => {
+                    this.updateCustomDraft = value.length > 512 ? value.substring(0, 512) : value;
+                  })
+                if (!this.updateCustomValid()) {
+                  Text('需为 HTTPS 前缀，例如 https://gh-proxy.org')
+                    .fontFamily(lobbyFont(this.useMisans))
+                    .fontSize(12)
+                    .fontColor($r('sys.color.ohos_id_color_alert'))
+                }
+                Button('保存自定义镜像')
+                  .enabled(this.updateCustomValid())
+                  .backgroundColor(accentHexFor(this.accentIndex))
+                  .fontColor(Color.White)
+                  .onClick(() => {
+                    this.updateCustomMirror = this.updateCustomDraft.trim().replace(/\/+$/, '');
+                    this.updateCustomDraft = this.updateCustomMirror;
+                    this.saveUpdateState();
+                  })
+              }
+            }
+            .width('100%')
+            .padding(16)
+            .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
+            .borderRadius(TOKEN_CARD_RADIUS)
+            Text('更新源同时用于检查更新与加载更新日志。自动检查在应用打开后于后台运行；系统代理可在「系统代理」中配置。')
+              .fontFamily(lobbyFont(this.useMisans))
+              .fontSize(12)
+              .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+              .padding({ left: 4, right: 4 })
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .padding({ left: this.contentPadding, right: this.contentPadding + (this.isWide ? TOKEN_SCROLL_GAP : 0), top: this.contentPadding, bottom: this.contentPadding })
+        .constraintSize({ maxWidth: this.isWide ? 10000 : this.contentMaxWidth })
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
+    }
+    .width('100%')
+    .height('100%')
+    .margin({ right: this.isWide ? TOKEN_SCROLL_GAP : 0 })
+    .scrollBar(BarState.Auto)
+  }
+
   private proxyDraftValid(): boolean {
     const trimmed = this.manualProxyDraft.trim();
     return trimmed.length === 0 || parseLobbyManualProxy(trimmed) !== null;
@@ -905,6 +935,10 @@ export struct LobbyStorageAboutPage {
           Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
           this.actionRow('系统代理', this.proxyModeLabel(), () => {
             this.onOpenProxy();
+          }, true)
+          Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
+          this.actionRow('更新设置', lobbyUpdateSummary(this.updateConfig()), () => {
+            this.onOpenUpdate();
           }, true)
           Divider().color($r('sys.color.ohos_id_color_list_separator')).margin({ left: 16, right: 16 })
           this.actionRow('检查更新', this.updateStatus, () => {
@@ -1230,6 +1264,25 @@ export struct LobbyStorageAboutPage {
           .backgroundColor($r('sys.color.ohos_id_color_list_card_bg'))
           .borderRadius(TOKEN_CARD_RADIUS)
         }
+        Row({ space: 8 }) {
+          Text('下载源')
+            .fontFamily(lobbyFont(this.useMisans))
+            .fontSize(14)
+            .fontColor($r('sys.color.ohos_id_color_text_primary'))
+          Blank()
+          Select(this.updateSourceOptions())
+            .selected(Math.max(0, LOBBY_UPDATE_SOURCES.indexOf(this.updateSource)))
+            .value(this.updateSourceLabelFor(this.updateSource))
+            .font({ size: 13 })
+            .fontColor($r('sys.color.ohos_id_color_text_secondary'))
+            .backgroundColor(Color.Transparent)
+            .onSelect((index: number) => {
+              this.updateSource = LOBBY_UPDATE_SOURCES[index];
+              this.saveUpdateState();
+            })
+        }
+        .width('100%')
+        .padding({ left: 4, right: 4 })
         Button('打开发布页')
           .width('100%')
           .height(48)
@@ -1237,7 +1290,9 @@ export struct LobbyStorageAboutPage {
           .fontColor(Color.White)
           .borderRadius(24)
           .onClick(() => {
-            this.openExternalUrl(this.newReleaseUrl);
+            const config = loadLobbyUpdateConfig(this.hostContext());
+            const prefix = resolveLobbyMirrorPrefix(config.source, config.customMirror);
+            this.openExternalUrl(rewriteLobbyUpdateUrl(this.newReleaseUrl, prefix));
           })
         }
         .width('100%')
@@ -1262,6 +1317,8 @@ export struct LobbyStorageAboutPage {
       this.changelogPage()
     } else if (this.mode === 'proxy') {
       this.proxyPage()
+    } else if (this.mode === 'update') {
+      this.updatePage()
     } else {
       this.aboutPage()
     }

@@ -2,6 +2,7 @@ package org.ddnet.client
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -18,10 +19,13 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +36,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -41,6 +46,8 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -84,6 +91,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.core.view.WindowCompat
@@ -1079,6 +1088,22 @@ private fun UpdateAvailableDialog(
 	onLater: () -> Unit,
 	onIgnore: () -> Unit,
 ) {
+	val context = LocalContext.current
+	val preferences = remember(context) { context.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE) }
+	val initialSource = remember(preferences) { loadMirrorConfig(preferences) }
+	var mirrorChannel by remember { mutableStateOf(initialSource.first) }
+	val customMirror = initialSource.second
+	var sourceMenuExpanded by remember { mutableStateOf(false) }
+	fun selectSource(channel: UpdateMirrorChannel) {
+		val resolved = if(channel == UpdateMirrorChannel.CUSTOM && customMirror.trim().isEmpty()) {
+			UpdateMirrorChannel.GH_PROXY
+		} else channel
+		mirrorChannel = resolved
+		preferences.edit()
+			.putString("mirror_channel", resolved.storageKey)
+			.putString("mirror", customMirror)
+			.apply()
+	}
 	Dialog(onDismissRequest = onLater) {
 		Surface(
 			shape = MaterialTheme.shapes.extraLarge,
@@ -1116,13 +1141,72 @@ private fun UpdateAvailableDialog(
 				Surface(
 					shape = MaterialTheme.shapes.medium,
 					color = MaterialTheme.colorScheme.surfaceContainerLow,
-					modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp),
+					modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp),
 				) {
 					val rawNotes = release.notes.ifBlank { "包含界面与交互优化、性能改进及问题修复。" }
 					MarkdownContent(
 						markdown = rawNotes,
 						modifier = Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
 					)
+				}
+				Row(
+					modifier = Modifier.fillMaxWidth(),
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(10.dp),
+				) {
+					Text("下载源", style = MaterialTheme.typography.bodyMedium)
+					Spacer(Modifier.weight(1f))
+					Box {
+						Row(
+							modifier = Modifier
+								.clip(MaterialTheme.shapes.small)
+								.clickable { sourceMenuExpanded = true }
+								.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+							verticalAlignment = Alignment.CenterVertically,
+							horizontalArrangement = Arrangement.spacedBy(4.dp),
+						) {
+							Text(
+								text = resolveMirrorChannelDisplay(mirrorChannel, customMirror),
+								style = MaterialTheme.typography.bodySmall,
+								maxLines = 1,
+								overflow = TextOverflow.Ellipsis,
+								modifier = Modifier.widthIn(max = 112.dp),
+							)
+							Icon(
+								imageVector = Ph.CaretDown,
+								contentDescription = null,
+								tint = MaterialTheme.colorScheme.onSurfaceVariant,
+								modifier = Modifier.size(14.dp),
+							)
+						}
+						DropdownMenu(
+							expanded = sourceMenuExpanded,
+							onDismissRequest = { sourceMenuExpanded = false },
+							modifier = Modifier.widthIn(min = 152.dp).heightIn(max = 320.dp),
+						) {
+							for(option in UpdateMirrorChannel.entries) {
+								val selected = option == mirrorChannel
+								DropdownMenuItem(
+									text = {
+										Text(
+											text = option.label,
+											style = MaterialTheme.typography.bodySmall,
+											fontWeight = if(selected) FontWeight.SemiBold else FontWeight.Normal,
+										)
+									},
+									trailingIcon = if(selected) {
+										{ Icon(Ph.Check, contentDescription = null, modifier = Modifier.size(14.dp)) }
+									} else null,
+									contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+									modifier = Modifier.height(38.dp),
+									onClick = {
+										sourceMenuExpanded = false
+										selectSource(option)
+									},
+								)
+							}
+						}
+					}
 				}
 				Row(
 					modifier = Modifier.fillMaxWidth().padding(top = 4.dp),

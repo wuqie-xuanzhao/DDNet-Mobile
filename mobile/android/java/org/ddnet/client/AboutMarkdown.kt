@@ -159,10 +159,18 @@ internal fun MarkdownContent(
 						modifier = Modifier.horizontalScroll(rememberScrollState()).padding(10.dp),
 					)
 				}
-				is MarkdownBlock.Table -> MarkdownTableView(block, primary, codeBg, textStyle)
+				is MarkdownBlock.Table -> if(!isArtifactTable(block)) MarkdownTableView(block, primary, codeBg, textStyle)
 			}
 		}
 	}
+}
+
+private fun isArtifactTable(table: MarkdownBlock.Table): Boolean {
+	val header = table.headers.joinToString(" ")
+	val hasPlatform = header.contains("平台") || header.contains("Platform", ignoreCase = true)
+	val hasArtifact = header.contains("构建产物") || header.contains("产物") ||
+		header.contains("Artifact", ignoreCase = true)
+	return hasPlatform && hasArtifact
 }
 
 @Composable

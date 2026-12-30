@@ -62,6 +62,7 @@ export struct LobbySettingsPage {
   onBackPressHandled: () => void = () => {
   };
   @Link @Watch('onDestChanged') dest: string;
+  @Link @Watch('onPendingReleaseChanged') pendingReleaseJson: string;
   @State private pageSlideX: number = 0;
   @State private pageOpacity: number = 1;
   @State private lastDest: string = '';
@@ -98,9 +99,18 @@ export struct LobbySettingsPage {
     }
   }
 
+  private onPendingReleaseChanged(): void {
+    if (this.pendingReleaseJson.length === 0) {
+      return;
+    }
+    this.newReleaseJson = this.pendingReleaseJson;
+    this.pendingReleaseJson = '';
+    this.selectDest('newRelease');
+  }
+
   onBackPress(): boolean {
     if (this.dest.length === 0) { return false; }
-    if (this.dest === 'changelog' || this.dest === 'newRelease') {
+    if (this.dest === 'changelog' || this.dest === 'newRelease' || this.dest === 'update') {
       this.dest = 'about';
       this.paneDetail = 'about';
       this.onDestChanged();
@@ -621,6 +631,11 @@ export struct LobbySettingsPage {
     this.accentIndex = accentSelectedIndex();
     this.useMisans = AppStorage.get<boolean>('lobbyUseMisans') ?? true;
     this.oledDark = oledDarkEnabled();
+    if (this.pendingReleaseJson.length > 0) {
+      this.newReleaseJson = this.pendingReleaseJson;
+      this.pendingReleaseJson = '';
+      this.dest = 'newRelease';
+    }
     this.lastDest = this.dest;
     if (this.dest.length > 0) {
       this.paneDetail = this.dest;
@@ -952,7 +967,7 @@ export struct LobbySettingsPage {
 
   // 详情深度：根列表 0、一级详情 1、关于下的更新日志/新版本 2；深度增加为前进（自右滑入），减小为后退（自左滑入）。
   private destDepth(dest: string): number {
-    if (dest === 'changelog' || dest === 'newRelease' || dest === 'proxy') { return 2; }
+    if (dest === 'changelog' || dest === 'newRelease' || dest === 'proxy' || dest === 'update') { return 2; }
     return dest.length === 0 ? 0 : 1;
   }
 
@@ -1023,6 +1038,11 @@ export struct LobbySettingsPage {
           this.paneDetail = 'proxy';
           this.onDestChanged();
         },
+        onOpenUpdate: () => {
+          this.dest = 'update';
+          this.paneDetail = 'update';
+          this.onDestChanged();
+        },
         onOpenNewRelease: () => {
           this.dest = 'newRelease';
           this.paneDetail = 'newRelease';
@@ -1057,6 +1077,17 @@ export struct LobbySettingsPage {
           this.onDestChanged();
         }
       })
+    } else if (this.dest === 'update') {
+      LobbyStorageAboutPage({
+        mode: 'update',
+        isWide: this.isWide,
+        contentPadding: this.contentPadding,
+        contentMaxWidth: this.contentMaxWidth,
+        onBack: () => {
+          this.dest = 'about';
+          this.onDestChanged();
+        }
+      })
     } else if (this.dest === 'newRelease') {
       LobbyStorageAboutPage({
         mode: 'newRelease',
@@ -1067,6 +1098,11 @@ export struct LobbySettingsPage {
         onBack: () => {
           this.dest = 'about';
           this.paneDetail = 'about';
+          this.onDestChanged();
+        },
+        onOpenUpdate: () => {
+          this.dest = 'update';
+          this.paneDetail = 'update';
           this.onDestChanged();
         }
       })

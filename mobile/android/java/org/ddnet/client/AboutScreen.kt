@@ -68,12 +68,18 @@ private const val RELEASE_PAGE = "https://github.com/wuqie-xuanzhao/DDNet-Mobile
 private const val APK_NAME = "DDNet-mobile.apk"
 private const val CHANNEL_STABLE = "stable"
 private const val CHANNEL_PREVIEW = "preview"
-private const val UPDATE_PREFS = "app_updates"
+internal const val UPDATE_PREFS = "app_updates"
 private const val KEY_AUTO_PROXY = "auto_proxy"
 private const val KEY_MANUAL_PROXY = "manual_proxy"
+internal const val KEY_AUTO_CHECK = "auto_check"
+internal const val KEY_CHECK_INTERVAL = "check_interval"
+internal const val CHECK_INTERVAL_LAUNCH = "launch"
+internal const val CHECK_INTERVAL_6H = "6h"
+internal const val CHECK_INTERVAL_24H = "24h"
+internal val CHECK_INTERVAL_OPTIONS = listOf(CHECK_INTERVAL_LAUNCH, CHECK_INTERVAL_6H, CHECK_INTERVAL_24H)
 private val RELEASE_VERSION = Regex("v?([0-9]+(?:\\.[0-9]+){1,3})(?:-([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?")
 
-private enum class AboutPage { CHANGELOG, PROXY }
+private enum class AboutPage { CHANGELOG, PROXY, UPDATE }
 
 internal enum class UpdateMirrorChannel(
 	val storageKey: String,
@@ -117,7 +123,7 @@ internal fun resolveUpdateMirrorPrefix(channel: UpdateMirrorChannel, customPrefi
 internal fun rewriteWithMirror(rawUrl: String, mirrorPrefix: String?): String {
 	val prefix = mirrorPrefix?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: return rawUrl
 	val host = runCatching { URI(rawUrl).host?.lowercase() }.getOrNull()
-	return if(host == "github.com" || host == "raw.githubusercontent.com") "$prefix/$rawUrl" else rawUrl
+	return if(host == "github.com" || host == "api.github.com" || host == "raw.githubusercontent.com") "$prefix/$rawUrl" else rawUrl
 }
 
 internal fun resolveMirrorChannelDisplay(channel: UpdateMirrorChannel, customPrefix: String): String = when(channel) {
@@ -125,10 +131,36 @@ internal fun resolveMirrorChannelDisplay(channel: UpdateMirrorChannel, customPre
 	else -> channel.label
 }
 
-private fun loadMirrorConfig(prefs: SharedPreferences): Pair<UpdateMirrorChannel, String> {
+internal fun loadMirrorConfig(prefs: SharedPreferences): Pair<UpdateMirrorChannel, String> {
 	val custom = prefs.getString("mirror", "").orEmpty()
 	val channel = UpdateMirrorChannel.fromStorage(prefs.getString("mirror_channel", null), custom)
 	return channel to custom
+}
+
+internal fun resolveCheckInterval(prefs: SharedPreferences): String {
+	val stored = prefs.getString(KEY_CHECK_INTERVAL, CHECK_INTERVAL_24H).orEmpty()
+	return stored.takeIf { it in CHECK_INTERVAL_OPTIONS } ?: CHECK_INTERVAL_24H
+}
+
+internal fun checkIntervalLabel(interval: String): String = when(interval) {
+	CHECK_INTERVAL_LAUNCH -> "每次打开"
+	CHECK_INTERVAL_6H -> "每 6 小时"
+	else -> "每 24 小时"
+}
+
+internal fun updateSettingsSummary(autoCheck: Boolean, interval: String, channel: UpdateMirrorChannel, customPrefix: String): String {
+	val source = resolveMirrorChannelDisplay(channel, customPrefix)
+	return if(autoCheck) "${checkIntervalLabel(interval)} · $source" else "自动检查已关闭 · $source"
+}
+
+internal fun shouldRunStartupUpdateCheckForInterval(
+	lastCheckedMs: Long,
+	nowMs: Long,
+	interval: String,
+): Boolean = when(interval) {
+	CHECK_INTERVAL_LAUNCH -> true
+	CHECK_INTERVAL_6H -> shouldRunStartupUpdateCheck(lastCheckedMs, nowMs, 6L * 60 * 60 * 1000L)
+	else -> shouldRunStartupUpdateCheck(lastCheckedMs, nowMs, STARTUP_CHECK_INTERVAL_MS)
 }
 
 class UpdateFileProvider : FileProvider()
@@ -140,6 +172,7 @@ internal data class AndroidRelease(
 	val mirror: String?,
 	val prerelease: Boolean,
 	val notes: String = "",
+	val checkSource: String = "",
 )
 
 private object UpdateDownload {
@@ -217,10 +250,13 @@ internal fun AboutScreen(
 	var autoProxy by remember { mutableStateOf(preferences.getBoolean(KEY_AUTO_PROXY, true)) }
 	var manualProxy by remember { mutableStateOf(preferences.getString(KEY_MANUAL_PROXY, "").orEmpty()) }
 	var manualProxyDraft by remember { mutableStateOf(manualProxy) }
+	var autoCheck by remember { mutableStateOf(preferences.getBoolean(KEY_AUTO_CHECK, true)) }
+	var checkInterval by remember { mutableStateOf(resolveCheckInterval(preferences)) }
 	var channel by remember { mutableStateOf(preferences.getString("channel", CHANNEL_STABLE).orEmpty().ifBlank { CHANNEL_STABLE }) }
 	var mirrorDialogChannel by rememberSaveable { mutableStateOf<UpdateMirrorChannel?>(null) }
 	var mirrorDraft by rememberSaveable { mutableStateOf("") }
 	val activeMirrorPrefix = resolveUpdateMirrorPrefix(mirrorChannel, customMirror)
+	val activeSourceLabel = resolveMirrorChannelDisplay(mirrorChannel, customMirror)
 	var release by remember { mutableStateOf<AndroidRelease?>(null) }
 	var checking by remember { mutableStateOf(false) }
 	val busy = checking || UpdateDownload.busy
@@ -270,10 +306,24 @@ internal fun AboutScreen(
 	fun refresh() = run {
 		release = null
 		val found = withContext(Dispatchers.IO) {
-			findAndroidRelease(channel, activeMirrorPrefix, context.applicationContext, autoProxy)
+			findAndroidRelease(channel, activeMirrorPrefix, context.applicationContext, autoProxy, activeSourceLabel)
 		}
 		if(found != null && compareReleaseVersions(found.version, app.versionName.orEmpty()) > 0) release = found
 		else status = if(found == null) "尚未发布可更新版本" else ""
+		val now = System.currentTimeMillis()
+		preferences.edit().putLong("last_check", now).putLong("startup_check", now).apply()
+	}
+	LaunchedEffect(active) {
+		if(active) {
+			val (storedChannel, storedCustom) = loadMirrorConfig(preferences)
+			mirrorChannel = storedChannel
+			customMirror = storedCustom
+			autoProxy = preferences.getBoolean(KEY_AUTO_PROXY, true)
+			manualProxy = preferences.getString(KEY_MANUAL_PROXY, "").orEmpty()
+			manualProxyDraft = manualProxy
+			autoCheck = preferences.getBoolean(KEY_AUTO_CHECK, true)
+			checkInterval = resolveCheckInterval(preferences)
+		}
 	}
 	LaunchedEffect(aboutPage) {
 		if(suppressTransition) {
@@ -291,7 +341,7 @@ internal fun AboutScreen(
 		val valid = selectedChannel != UpdateMirrorChannel.CUSTOM || isValidHttpsMirrorPrefix(mirrorDraft)
 		AlertDialog(
 			onDismissRequest = { mirrorDialogChannel = null },
-			title = { Text("更新镜像") },
+			title = { Text("更新源") },
 			text = {
 				Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
 					for(option in UpdateMirrorChannel.entries) {
@@ -316,11 +366,11 @@ internal fun AboutScreen(
 					if(selectedChannel == UpdateMirrorChannel.CUSTOM) {
 						OutlinedTextField(
 							value = mirrorDraft,
-							onValueChange = { mirrorDraft = it.take(512) },
-							label = { Text("HTTPS 下载代理前缀") },
+							onValueChange = { it.take(512) },
+							label = { Text("HTTPS 镜像前缀") },
 							singleLine = true,
 							isError = !valid,
-							supportingText = { Text("例如 https://gh-proxy.org；留空视为禁用") },
+							supportingText = { Text("检查更新与下载均使用该源；例如 https://gh-proxy.org，留空视为直连") },
 							modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
 						)
 					}
@@ -341,7 +391,7 @@ internal fun AboutScreen(
 						.putString("mirror", customMirror)
 						.apply()
 					mirrorDialogChannel = null
-					if(resolvedChannel != UpdateMirrorChannel.DIRECT) refresh()
+					refresh()
 				}) { Text("保存") }
 			},
 			dismissButton = { TextButton(onClick = { mirrorDialogChannel = null }) { Text("取消") } },
@@ -425,12 +475,11 @@ internal fun AboutScreen(
 					) { refresh() }
 					HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 					AboutRow(
-						title = "更新镜像",
-						trailing = resolveMirrorChannelDisplay(mirrorChannel, customMirror),
+						title = "更新设置",
+						trailing = updateSettingsSummary(autoCheck, checkInterval, mirrorChannel, customMirror),
 						enabled = !busy,
 					) {
-						mirrorDraft = customMirror
-						mirrorDialogChannel = mirrorChannel
+						navigateForward(AboutPage.UPDATE)
 					}
 					HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 					AboutRow(
@@ -476,6 +525,11 @@ internal fun AboutScreen(
 								Text(
 									text = "可更新至 ${update.version}${if(update.prerelease) "（预览版）" else ""}",
 									style = MaterialTheme.typography.titleMedium,
+								)
+								Text(
+									text = "检查源：${update.checkSource.ifBlank { activeSourceLabel }} · 当前更新源：$activeSourceLabel",
+									style = MaterialTheme.typography.bodySmall,
+									color = MaterialTheme.colorScheme.onSurfaceVariant,
 								)
 								val mirrorUrl = activeMirrorPrefix?.let { rewriteWithMirror(update.apk, it) } ?: update.mirror
 								val sources = if(mirrorUrl != null && activeMirrorPrefix != null) {
@@ -588,6 +642,66 @@ internal fun AboutScreen(
 					},
 					onBack = { aboutPage = null },
 				)
+			}
+		} else if(showPage == AboutPage.UPDATE) {
+			SwipeBackContainer(
+				enabled = active,
+				onBack = { aboutPage = null },
+				onPredictiveBack = {
+					suppressTransition = true
+					aboutPage = null
+					true
+				},
+				background = aboutListContent,
+			) {
+				Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+					BackTitleHeader("更新设置", onBack = { aboutPage = null })
+					Column(
+						Modifier
+							.fillMaxSize()
+							.verticalScroll(rememberScrollState())
+							.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+						verticalArrangement = Arrangement.spacedBy(12.dp),
+					) {
+						SectionCard("自动检查") {
+							SettingSwitch(
+								title = "自动检查更新",
+								checked = autoCheck,
+							) { enabled ->
+								autoCheck = enabled
+								preferences.edit().putBoolean(KEY_AUTO_CHECK, enabled).apply()
+							}
+							HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+							SettingChoices(
+								title = "检查间隔",
+								values = listOf("每次打开", "每 6 小时", "每 24 小时"),
+								selected = CHECK_INTERVAL_OPTIONS.indexOf(checkInterval).coerceAtLeast(0),
+							) { index ->
+								if(!busy) {
+									val value = CHECK_INTERVAL_OPTIONS[index]
+									checkInterval = value
+									preferences.edit().putString(KEY_CHECK_INTERVAL, value).apply()
+								}
+							}
+						}
+						SectionCard("更新源") {
+							AboutRow(
+								title = "检查与下载源",
+								trailing = activeSourceLabel,
+								enabled = !busy,
+							) {
+								mirrorDraft = customMirror
+								mirrorDialogChannel = mirrorChannel
+							}
+						}
+						Text(
+							text = "更新源同时用于检查更新与下载安装包；镜像在前缀后拼接 GitHub 原始地址。系统代理在「关于 > 系统代理」中配置。",
+							style = MaterialTheme.typography.bodySmall,
+							color = MaterialTheme.colorScheme.onSurfaceVariant,
+							modifier = Modifier.padding(horizontal = 4.dp),
+						)
+					}
+				}
 			}
 		} else if(showPage == AboutPage.PROXY) {
 			val manualValid = manualProxyDraft.isBlank() || parseManualProxy(manualProxyDraft) != null
@@ -866,15 +980,31 @@ private fun findAndroidRelease(
 	mirrorPrefix: String? = null,
 	context: Context? = null,
 	autoProxy: Boolean = true,
+	sourceLabel: String = "GitHub 直连",
 ): AndroidRelease? {
-	val apiError = try {
-		return findAndroidReleaseApi(channel, context, autoProxy)
-	} catch(error: Exception) {
-		error
+	val candidates = mutableListOf(mirrorPrefix to sourceLabel)
+	if(mirrorPrefix != null) {
+		candidates += null to UpdateMirrorChannel.DIRECT.label
+	} else {
+		candidates += UpdateMirrorChannel.GH_PROXY.prefix to UpdateMirrorChannel.GH_PROXY.label
 	}
-	val canFallbackFeed = mirrorPrefix != null || (apiError is ReleaseHttpError && apiError.code in listOf(403, 429))
-	if(!canFallbackFeed) throw apiError
-	return findAndroidReleaseFeed(channel, mirrorPrefix, context, autoProxy)
+	var lastError: Exception? = null
+	for((prefix, label) in candidates) {
+		try {
+			val release = try {
+				findAndroidReleaseApi(channel, prefix, context, autoProxy)
+			} catch(error: Exception) {
+				val canFallbackFeed = prefix != null || (error is ReleaseHttpError && error.code in listOf(403, 429))
+				if(!canFallbackFeed) throw error
+				findAndroidReleaseFeed(channel, prefix, context, autoProxy)
+			}
+			if(release != null) return release.copy(checkSource = label)
+		} catch(error: Exception) {
+			lastError = error
+		}
+	}
+	if(lastError != null) throw lastError
+	return null
 }
 
 private fun findAndroidReleaseFeed(
@@ -910,11 +1040,12 @@ private fun findAndroidReleaseFeed(
 
 private fun findAndroidReleaseApi(
 	channel: String,
+	mirrorPrefix: String? = null,
 	context: Context? = null,
 	autoProxy: Boolean = true,
 ): AndroidRelease? {
-	val text = releaseTextOrNull(if(channel == CHANNEL_PREVIEW) RELEASES_LIST else RELEASES_LATEST, 512 * 1024, context, autoProxy)
-		?: return null
+	val url = rewriteWithMirror(if(channel == CHANNEL_PREVIEW) RELEASES_LIST else RELEASES_LATEST, mirrorPrefix)
+	val text = releaseTextOrNull(url, 512 * 1024, context, autoProxy) ?: return null
 	return parseAndroidReleaseFromJson(text, channel)
 }
 
@@ -1013,20 +1144,23 @@ internal fun compareReleaseVersions(a: String, b: String): Int {
 
 internal suspend fun checkStartupRelease(context: Context): AndroidRelease? = withContext(Dispatchers.IO) {
 	val prefs = context.getSharedPreferences("app_updates", Context.MODE_PRIVATE)
+	if(!prefs.getBoolean(KEY_AUTO_CHECK, true)) return@withContext null
 	val now = System.currentTimeMillis()
-	if(!shouldRunStartupUpdateCheck(prefs.getLong("startup_check", 0L), now)) return@withContext null
+	val interval = resolveCheckInterval(prefs)
+	if(!shouldRunStartupUpdateCheckForInterval(prefs.getLong("startup_check", 0L), now, interval)) return@withContext null
 	val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
 	val channel = prefs.getString("channel", CHANNEL_STABLE).orEmpty().ifBlank { CHANNEL_STABLE }
 	val (mirrorChannel, customMirror) = loadMirrorConfig(prefs)
 	val mirrorPrefix = resolveUpdateMirrorPrefix(mirrorChannel, customMirror)
+	val sourceLabel = resolveMirrorChannelDisplay(mirrorChannel, customMirror)
 	val autoProxy = prefs.getBoolean("auto_proxy", true)
 	val ignored = prefs.getString("ignored_version", null)
 	val release = try {
-		findAndroidRelease(channel, mirrorPrefix, context.applicationContext, autoProxy)
+		findAndroidRelease(channel, mirrorPrefix, context.applicationContext, autoProxy, sourceLabel)
 	} catch(exception: Exception) {
 		return@withContext null
 	}
-	prefs.edit().putLong("startup_check", now).apply()
+	prefs.edit().putLong("startup_check", now).putLong("last_check", now).apply()
 	if(release == null) return@withContext null
 	release.takeIf { isUpdateEligible(version, it.version, ignored) }
 }

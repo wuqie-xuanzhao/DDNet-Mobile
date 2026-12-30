@@ -1292,6 +1292,7 @@ private func attributedMarkdown(_ source: String) -> AttributedString {
 }
 
 func changelogBodyAttributed(_ item: ReleaseNoteItem) -> AttributedString {
-    attributedMarkdown(item.body.isEmpty ? "暂无更新说明" : item.body)
+    let body = stripLobbyArtifactTable(item.body)
+    return attributedMarkdown(body.isEmpty ? "暂无更新说明" : body)
 }
 

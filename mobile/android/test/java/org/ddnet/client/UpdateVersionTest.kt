@@ -125,9 +125,23 @@ class UpdateVersionTest {
 			rewriteWithMirror("https://github.com/wuqie-xuanzhao/DDNet-Mobile/releases.atom", "https://gh-proxy.org/"),
 		)
 		assertEquals(
-			"https://api.github.com/repos/wuqie-xuanzhao/DDNet-Mobile/releases/latest",
+			"https://gh-proxy.org/https://api.github.com/repos/wuqie-xuanzhao/DDNet-Mobile/releases/latest",
 			rewriteWithMirror("https://api.github.com/repos/wuqie-xuanzhao/DDNet-Mobile/releases/latest", "https://gh-proxy.org"),
 		)
+		assertEquals(
+			"https://gh-proxy.org/https://github.com/wuqie-xuanzhao/DDNet-Mobile/releases/download/v1/SHA256SUMS.txt",
+			rewriteWithMirror("https://github.com/wuqie-xuanzhao/DDNet-Mobile/releases/download/v1/SHA256SUMS.txt", "https://gh-proxy.org"),
+		)
+	}
+
+	@Test
+	fun respectsAutoCheckIntervalOptions() {
+		val now = 1_000_000_000L
+		assertTrue(shouldRunStartupUpdateCheckForInterval(now - 60_000L, now, CHECK_INTERVAL_LAUNCH))
+		assertFalse(shouldRunStartupUpdateCheckForInterval(now - 60_000L, now, CHECK_INTERVAL_6H))
+		assertTrue(shouldRunStartupUpdateCheckForInterval(now - 6L * 60 * 60 * 1000L, now, CHECK_INTERVAL_6H))
+		assertFalse(shouldRunStartupUpdateCheckForInterval(now - 7L * 60 * 60 * 1000L, now, CHECK_INTERVAL_24H))
+		assertTrue(shouldRunStartupUpdateCheckForInterval(now - STARTUP_CHECK_INTERVAL_MS, now, CHECK_INTERVAL_24H))
 	}
 
 	@Test

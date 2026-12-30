@@ -20,6 +20,7 @@ import { EMPTY_FRIEND_SEARCH_SNAPSHOT, FriendPlayerController, FriendPlayerSearc
 import { LobbyTabBar, LobbyTabBarItem } from '../components/LobbyTabBar';
 import { RconAdmin } from '../components/RconAdmin';
 import { LobbySettingsPage } from '../components/LobbySettingsPage';
+import { LobbyUpdateRelease, promptLobbyStartupUpdate } from '../LobbyUpdate';
 import { LobbyDemoPage } from '../components/LobbyDemoPage';
 import { LobbyServerPage } from '../components/LobbyServerPage';
 import { accentSelectedIndex, setAccentIndex, setOledDark, setUseMisans, TOKEN_CONTENT_MAX_WIDTH } from '../LobbyTheme';
@@ -125,6 +126,7 @@ struct Index {
   @State private tab: number = 0;
   @State private selectedTab: number = 0;
   @State private dest: string = '';
+  @State private pendingReleaseJson: string = '';
   @State private importing: boolean = false;
   @State private profileWarning: string = '';
   @State private viewportWidth: number = 360;
@@ -264,12 +266,24 @@ struct Index {
     this.registerDisplayRefresh();
     this.registerWindowSize();
     this.refreshServers();
+    this.promptStartupUpdate();
+  }
+
+  private promptStartupUpdate(): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    promptLobbyStartupUpdate(context, (release: LobbyUpdateRelease) => {
+      this.pendingReleaseJson = JSON.stringify({
+        tag: release.tag, date: release.date, body: release.body, url: release.url, source: release.source
+      });
+      this.tabsController.changeIndex(4);
+      this.dest = 'newRelease';
+    });
   }
 
   onBackPress(): boolean {
     if (this.selectedTab !== 4 || this.dest.length === 0) { return false; }
     // 只改 dest；转场动画由 LobbySettingsPage 的 dest @Watch 统一触发。
-    if (this.dest === 'changelog' || this.dest === 'newRelease') { this.dest = 'about'; return true; }
+    if (this.dest === 'changelog' || this.dest === 'newRelease' || this.dest === 'update') { this.dest = 'about'; return true; }
     if (this.viewportWidth >= 600) { return false; }
     this.dest = ''; return true;
   }
@@ -300,7 +314,6 @@ struct Index {
     }
     this.tryResumePendingGameRetry();
   }
-
   private tryResumePendingGameRetry(): void {
     if (this.store === undefined || this.launching) {
       return;
@@ -317,7 +330,6 @@ struct Index {
       }
     }, 1500);
   }
-
   private async launchGameWithParameters(parameters: Record<string, Object>): Promise<void> {
     if (this.launching) {
       return;
@@ -337,13 +349,11 @@ struct Index {
       this.launching = false;
     }
   }
-
   onPageHide(): void {
     this.active = false;
     this.stopFriendRefresh();
     this.unregisterDisplayRefresh();
   }
-
   private readFrameRatePreference(): void {
     try {
       const saved = (this.store?.getSync('frameRate', 0) ?? 0) as number;
@@ -359,7 +369,6 @@ struct Index {
       this.preferredFrameRate = 0;
     }
   }
-
   private refreshFrameRateOptions(): void {
     let current = 0;
     let rates: number[] = [];
@@ -380,7 +389,6 @@ struct Index {
     hilog.info(0, 'DDNet', 'Frame rate options: screen=%{public}d selected=%{public}d manual=%{public}d rates=%{public}s',
       this.currentRefreshRate, this.frameRate, this.frameRateManual ? 1 : 0, JSON.stringify(rates));
   }
-
   private registerDisplayRefresh(): void {
     this.unregisterDisplayRefresh();
     this.displayChangeListener = registerDisplayRefresh(() => {
@@ -389,12 +397,10 @@ struct Index {
       }
     });
   }
-
   private unregisterDisplayRefresh(): void {
     unregisterDisplayRefresh(this.displayChangeListener);
     this.displayChangeListener = undefined;
   }
-
   private registerWindowSize(): void {
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -428,7 +434,6 @@ struct Index {
       hilog.warn(0, 'DDNet', 'Could not read lobby window size: %{public}s', String(error));
     }
   }
-
   private unregisterWindowSize(): void {
     try {
       if (this.lobbyWindow !== undefined && this.windowSizeListener !== undefined) {
@@ -448,7 +453,6 @@ struct Index {
     this.windowVisibilityListener = undefined;
     this.lobbyWindow = undefined;
   }
-
   private applyViewportSize(widthPx: number, heightPx: number): void {
     const width = this.getUIContext().px2vp(widthPx);
     const height = this.getUIContext().px2vp(heightPx);
@@ -459,14 +463,11 @@ struct Index {
       this.viewportHeight = height;
     }
   }
-
   private isLandscape(): boolean { return this.viewportWidth > this.viewportHeight; }
-
   private isExpanded(): boolean {
     // 竖屏一律底部浮动页签；横屏且宽>=600vp 才走左侧栏（见 EntryAbility 方向跟随桌面）。
     return this.isLandscape() && this.viewportWidth >= 600;
   }
-
   // 设置以 ABI 快照为运行时真值；preferences 只做持久化镜像（与 Android/iOS 同模式）。
   private applySettingsToAbi(): boolean {
     try {
@@ -485,26 +486,21 @@ struct Index {
       return false;
     }
   }
-
   private initializeSettings(): void {
     if (!this.settingsInitialized) {
       this.settingsInitialized = this.applySettingsToAbi();
     }
   }
-
   private syncSettings(): void {
     this.settingsInitialized = this.applySettingsToAbi();
   }
-
   private isCompact(): boolean { return this.viewportWidth < 600; }
-
   private contentPadding(): number {
     if (this.isExpanded()) {
       return 32;
     }
     return this.isCompact() ? 16 : 24;
   }
-
   private pageTopPadding(): number { return this.viewportHeight < 600 ? 4 : 8; }
 
   private serverColumns(): string {
@@ -1408,6 +1404,7 @@ struct Index {
   private settingsPage() {
     LobbySettingsPage({
       dest: $dest,
+      pendingReleaseJson: $pendingReleaseJson,
       appearance: $appearance,
       languageFileSel: $languageFileSel,
       languages: this.languageOptions,

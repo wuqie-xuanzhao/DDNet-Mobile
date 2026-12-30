@@ -13,6 +13,7 @@ private struct LobbyRoot: View {
     @State private var crashMissing = false
     @State private var crashShareItems: [URL] = []
     @State private var crashSharePresented = false
+    @State private var startupUpdateAnnouncement: LobbyUpdateAnnouncement?
 
     var body: some View {
         let accentColor = LobbyTheme.color(at: accent)
@@ -23,6 +24,18 @@ private struct LobbyRoot: View {
             .preferredColorScheme(appearance == 1 ? .light : appearance == 2 ? .dark : nil)
             .onAppear {
                 applyLobbyGameOptions()
+                Task {
+                    if let result = await lobbyCheckStartupUpdate() {
+                        await MainActor.run {
+                            startupUpdateAnnouncement = LobbyUpdateAnnouncement(
+                                tag: result.release.tag,
+                                date: result.release.date,
+                                notes: stripLobbyArtifactTable(result.release.body),
+                                source: result.source
+                            )
+                        }
+                    }
+                }
                 if CrashLogStore.hasPending() {
                     crashAlert = true
                 }
@@ -39,6 +52,16 @@ private struct LobbyRoot: View {
                     Self.testOverlayShown = true
                     ddnetShowSpectatorOverlay()
                 }
+            }
+            .sheet(item: $startupUpdateAnnouncement) { item in
+                LobbyUpdateAnnouncementView(
+                    item: item,
+                    onDismiss: { startupUpdateAnnouncement = nil },
+                    onIgnore: {
+                        lobbyIgnoreVersion(item.tag)
+                        startupUpdateAnnouncement = nil
+                    }
+                )
             }
             .alert("观战", isPresented: Binding(get: { session.error != nil }, set: { if !$0 { session.error = nil } })) {
                 if session.canRetry {
@@ -357,6 +380,7 @@ private struct LobbySettings: View {
     @AppStorage("manualProxy") private var manualProxy = ""
     @State private var updateCheckStatus = ""
     @State private var updateAlertText: String?
+    @State private var updateAnnouncement: LobbyUpdateAnnouncement?
     @State private var soundActive = false
     @State private var soundImportPresented = false
     @State private var soundError = ""
@@ -509,10 +533,11 @@ private struct LobbySettings: View {
         changelogLoading = true
         Task {
             defer { changelogLoading = false }
-            guard let url = URL(string: "https://api.github.com/repos/wuqie-xuanzhao/DDNet-Mobile/releases?per_page=30"),
-                  let (data, response) = await fetchLobbyReleaseList(from: url),
-                  (response as? HTTPURLResponse)?.statusCode == 200,
-                  let items = try? JSONDecoder().decode([ReleaseNoteItem].self, from: data) else {
+            guard let fetched = await lobbyFetchUpdateData(urlString: lobbyUpdateAPIURL,
+                                                           manualProxy: manualProxy,
+                                                           autoProxy: autoProxy),
+                  (fetched.response as? HTTPURLResponse)?.statusCode == 200,
+                  let items = try? JSONDecoder().decode([ReleaseNoteItem].self, from: fetched.data) else {
                 await MainActor.run { changelogItems = [] }
                 return
             }
@@ -522,113 +547,28 @@ private struct LobbySettings: View {
         }
     }
 
-    private func fetchLobbyReleaseList(from url: URL) async -> (Data, URLResponse)? {
-        let manual = parseLobbyManualProxy(manualProxy)
-        if autoProxy {
-            if let result = try? await URLSession.shared.data(from: url) {
-                return result
-            }
-            if let manual, let result = try? await lobbyManualProxySession(manual).data(from: url) {
-                return result
-            }
-            return nil
-        }
-        if let manual, let result = try? await lobbyManualProxySession(manual).data(from: url) {
-            return result
-        }
-        return try? await lobbyDirectSession().data(from: url)
-    }
-
-    private func compareReleaseVersions(_ a: String, _ b: String) -> ComparisonResult {
-        func isAsciiDigit(_ character: Character) -> Bool { character.isASCII && character.isNumber }
-        func parseVersion(_ value: String) -> (core: [String], suffix: [String])? {
-            var raw = value
-            if raw.hasPrefix("v") { raw.removeFirst() }
-            let dash = raw.firstIndex(of: "-")
-            let coreText = dash.map { String(raw[..<$0]) } ?? raw
-            let suffixText = dash.map { String(raw[raw.index(after: $0)...]) }
-            let core = coreText.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-            guard !core.isEmpty, core.allSatisfy({ !$0.isEmpty && $0.allSatisfy(isAsciiDigit) }) else { return nil }
-            if let suffixText {
-                let suffix = suffixText.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-                guard !suffix.isEmpty, suffix.allSatisfy({ part in
-                    !part.isEmpty && part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
-                }) else { return nil }
-                return (core, suffix)
-            }
-            return (core, [])
-        }
-        func compareNumbers(_ x: String, _ y: String) -> ComparisonResult {
-            let left = x.drop(while: { $0 == "0" })
-            let right = y.drop(while: { $0 == "0" })
-            if left.count != right.count { return left.count < right.count ? .orderedAscending : .orderedDescending }
-            if left == right { return .orderedSame }
-            return left < right ? .orderedAscending : .orderedDescending
-        }
-        let left = parseVersion(a)
-        let right = parseVersion(b)
-        if left == nil || right == nil {
-            if left == nil && right == nil { return .orderedSame }
-            return left == nil ? .orderedAscending : .orderedDescending
-        }
-        guard let left, let right else { return .orderedSame }
-        for index in 0..<max(left.core.count, right.core.count) {
-            let result = compareNumbers(index < left.core.count ? left.core[index] : "0",
-                                        index < right.core.count ? right.core[index] : "0")
-            if result != .orderedSame { return result }
-        }
-        if left.suffix.isEmpty || right.suffix.isEmpty {
-            if left.suffix.isEmpty && right.suffix.isEmpty { return .orderedSame }
-            return left.suffix.isEmpty ? .orderedDescending : .orderedAscending
-        }
-        for index in 0..<min(left.suffix.count, right.suffix.count) {
-            let l = left.suffix[index]
-            let r = right.suffix[index]
-            let lNumeric = l.allSatisfy(isAsciiDigit)
-            let rNumeric = r.allSatisfy(isAsciiDigit)
-            let result: ComparisonResult
-            if lNumeric && rNumeric {
-                result = compareNumbers(l, r)
-            } else if lNumeric {
-                result = .orderedAscending
-            } else if rNumeric {
-                result = .orderedDescending
-            } else {
-                result = l == r ? .orderedSame : (l < r ? .orderedAscending : .orderedDescending)
-            }
-            if result != .orderedSame { return result }
-        }
-        if left.suffix.count == right.suffix.count { return .orderedSame }
-        return left.suffix.count < right.suffix.count ? .orderedAscending : .orderedDescending
-    }
-
     private func checkForUpdates() {
         Task {
-            guard let url = URL(string: "https://api.github.com/repos/wuqie-xuanzhao/DDNet-Mobile/releases?per_page=30"),
-                  let (data, response) = await fetchLobbyReleaseList(from: url),
-                  (response as? HTTPURLResponse)?.statusCode == 200,
-                  let releases = try? JSONDecoder().decode([ReleaseNoteItem].self, from: data) else {
+            guard let result = await lobbyCheckUpdate() else {
                 await MainActor.run {
                     updateCheckStatus = "无法获取版本信息"
                     updateAlertText = "无法获取版本信息，请稍后重试"
                 }
                 return
             }
-            let latest = releases.filter { !$0.isDraft && !$0.tag.isEmpty }
-                .max { compareReleaseVersions($0.tag, $1.tag) == .orderedAscending }
-            guard let latest else {
-                await MainActor.run { updateCheckStatus = "尚未发布可更新版本" }
-                return
-            }
+            let latest = result.release
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "updateLastCheck")
             await MainActor.run {
-                if compareReleaseVersions(latest.tag, aboutVersion) != .orderedDescending {
+                if compareLobbyReleaseVersions(latest.tag, aboutVersion) != .orderedDescending {
                     updateCheckStatus = "当前已是最新"
                 } else {
                     updateCheckStatus = "发现新版本 \(latest.tag)"
-                    updateAlertText = "发现新版本 \(latest.tag)"
-                    if let pageURL = URL(string: "https://github.com/wuqie-xuanzhao/DDNet-Mobile/releases") {
-                        UIApplication.shared.open(pageURL)
-                    }
+                    updateAnnouncement = LobbyUpdateAnnouncement(
+                        tag: latest.tag,
+                        date: latest.date,
+                        notes: stripLobbyArtifactTable(latest.body),
+                        source: result.source
+                    )
                 }
             }
         }
@@ -884,6 +824,7 @@ private struct LobbySettings: View {
                     Text("作者 DYL · DDraceNetwork 观战、回放与服务器管理")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                NavigationLink("更新设置") { LobbyUpdateSettingsView() }
                 NavigationLink("系统代理") { LobbyProxySettingsView() }
                 Button {
                     checkForUpdates()
@@ -934,6 +875,16 @@ private struct LobbySettings: View {
             Button("好", role: .cancel) {}
         } message: {
             Text(updateAlertText ?? "")
+        }
+        .sheet(item: $updateAnnouncement) { item in
+            LobbyUpdateAnnouncementView(
+                item: item,
+                onDismiss: { updateAnnouncement = nil },
+                onIgnore: {
+                    lobbyIgnoreVersion(item.tag)
+                    updateAnnouncement = nil
+                }
+            )
         }
         .fileImporter(isPresented: $soundImportPresented, allowedContentTypes: [.zip], allowsMultipleSelection: false) { result in
             switch result {
@@ -1074,7 +1025,7 @@ func parseLobbyManualProxy(_ raw: String) -> LobbyProxyEndpoint? {
     return LobbyProxyEndpoint(host: host.trimmingCharacters(in: .whitespacesAndNewlines), port: port)
 }
 
-private func lobbyDirectSession() -> URLSession {
+func lobbyDirectSession() -> URLSession {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.connectionProxyDictionary = [
         kCFNetworkProxiesHTTPEnable as String: false,
@@ -1082,7 +1033,7 @@ private func lobbyDirectSession() -> URLSession {
     return URLSession(configuration: configuration)
 }
 
-private func lobbyManualProxySession(_ endpoint: LobbyProxyEndpoint) -> URLSession {
+func lobbyManualProxySession(_ endpoint: LobbyProxyEndpoint) -> URLSession {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.connectionProxyDictionary = [
         kCFNetworkProxiesHTTPEnable as String: true,
@@ -1149,5 +1100,166 @@ private struct LobbyProxySettingsView: View {
                 draft = manualProxy
             }
         }
+    }
+}
+
+private struct LobbyUpdateSettingsView: View {
+    @AppStorage("autoUpdateCheck") private var autoCheck = true
+    @AppStorage("updateCheckInterval") private var interval = "24h"
+    @AppStorage("updateSource") private var source = LobbyUpdateSource.direct.rawValue
+    @AppStorage("updateCustomMirror") private var customMirror = ""
+    @State private var customDraft = ""
+    @State private var initialized = false
+
+    private var trimmedDraft: String {
+        customDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var customValid: Bool {
+        trimmedDraft.isEmpty || isValidLobbyMirrorPrefix(trimmedDraft)
+    }
+
+    var body: some View {
+        Form {
+            Section("自动检查") {
+                Toggle("自动检查更新", isOn: $autoCheck)
+                Picker("检查间隔", selection: $interval) {
+                    ForEach(LobbyUpdateInterval.options, id: \.self) { option in
+                        Text(LobbyUpdateInterval.label(option)).tag(option)
+                    }
+                }
+            }
+            Section("更新源") {
+                ForEach(LobbyUpdateSource.ordered, id: \.rawValue) { option in
+                    Button {
+                        source = option.rawValue
+                        if option == .custom {
+                            customDraft = customMirror
+                        }
+                    } label: {
+                        HStack {
+                            Text(lobbyUpdateSourceLabel(option, customMirror: customMirror))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            if source == option.rawValue {
+                                Image(systemName: "checkmark").foregroundStyle(.tint)
+                            }
+                        }
+                    }
+                }
+                if source == LobbyUpdateSource.custom.rawValue {
+                    TextField("https://gh-proxy.org", text: $customDraft)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    if !customValid {
+                        Text("需为 HTTPS 前缀，例如 https://gh-proxy.org")
+                            .font(.caption).foregroundStyle(.red)
+                    }
+                    Button("保存自定义镜像") {
+                        let trimmed = trimmedDraft.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                        customMirror = trimmed
+                        customDraft = trimmed
+                    }
+                    .disabled(!customValid || trimmedDraft == customMirror)
+                }
+            }
+            Section {
+                Text("更新源同时用于检查更新与加载更新日志；发布页链接同样跟随所选源。自动检查在应用打开后于后台运行。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("更新设置")
+        .onAppear {
+            if !initialized {
+                initialized = true
+                customDraft = customMirror
+            }
+        }
+    }
+}
+
+private struct LobbyUpdateAnnouncementView: View {
+    let item: LobbyUpdateAnnouncement
+    let onDismiss: () -> Void
+    let onIgnore: () -> Void
+    @AppStorage("updateSource") private var updateSource = LobbyUpdateSource.direct.rawValue
+    @AppStorage("updateCustomMirror") private var updateCustomMirror = ""
+
+    private var source: LobbyUpdateSource {
+        LobbyUpdateSource(rawValue: updateSource) ?? .direct
+    }
+
+    private var notes: String {
+        let trimmed = item.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "包含界面与交互优化、性能改进及问题修复。" : trimmed
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "bell")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(.tint)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(Color.accentColor.opacity(0.14)))
+            Text("发现新版本")
+                .font(.title2.bold())
+            Text("\(item.tag) · \(item.tag.contains("-") ? "预览版" : "正式版")")
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(Color.secondary.opacity(0.16)))
+            ScrollView {
+                Text(notes)
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            .padding(12)
+            .frame(maxHeight: 140)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color(uiColor: .secondarySystemBackground))
+            )
+            HStack {
+                Text("下载源")
+                    .font(.subheadline)
+                Spacer()
+                Menu {
+                    ForEach(LobbyUpdateSource.ordered, id: \.rawValue) { option in
+                        Button {
+                            updateSource = option.rawValue
+                        } label: {
+                            if option == source {
+                                Label(lobbyUpdateSourceLabel(option, customMirror: updateCustomMirror), systemImage: "checkmark")
+                            } else {
+                                Text(lobbyUpdateSourceLabel(option, customMirror: updateCustomMirror))
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(lobbyUpdateSourceLabel(source, customMirror: updateCustomMirror))
+                        Image(systemName: "chevron.down")
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                Button("忽略") { onIgnore() }
+                Spacer()
+                Button("稍后") { onDismiss() }
+                Button("立即查看") {
+                    openLobbyReleasePage(tag: item.tag, source: source, customMirror: updateCustomMirror)
+                    onDismiss()
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(24)
+        .presentationDetents([.height(390)])
+        .presentationCornerRadius(28)
+        .presentationDragIndicator(.hidden)
     }
 }
